@@ -1361,7 +1361,7 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
 
 170. **勾选列与原生单选解耦: 在 `LButtonDown` 里命中测试并吞掉消息**(`datatable.go`):
      - **现象**: 勾选模式下点行(不是复选框)会让整行亮成 Table 的"选中"底色, 与勾选态混在一起, 翻页后还残留。
-     - **修法**: 勾选模式给表格注册 `AddEvent_LButtonDown`, 用 `List.HitTestOffset`(入参是**元素客户区坐标**, 不是窗口/屏幕坐标)取 `(row, sub)`; 第 0 列(勾选列)切勾选, 其它列回 `OnCellClick` / `OnRowClick`, 最后 `*pbHandled = true` 吞掉消息 —— 原生不再改选中行, 行高亮完全由勾选集合决定(单元格扩展里铺 `Muted`)。勾选行整行高亮也是这么来的: 扩展回调逐格铺底色 = 整行。
+     - **修法**: 勾选模式给表格注册 `AddEvent_LButtonDown`, 用 `List.HitTestOffset`(入参是**元素客户区坐标**, 不是窗口/屏幕坐标)取 `(row, sub)`; 第 0 列(勾选列)切勾选, 其它列回 `OnCellClick` / `OnRowClick`, 最后 `*pbHandled = true` 吞掉消息 —— 原生不再改选中行, 行高亮完全由勾选集合决定(单元格扩展里铺 `Muted`)。勾选行整行高亮也是这么来的: 扩展回调逐格铺底色 = 整行。**只吞行内的左键不够**: 右键按下、空白处按下后拖动、键盘导航仍会改原生选中行, 那层底色还要关掉(见 219)。
      - **表头全选**: 复用 `AddEvent_List_Header_Click`(与排序一个回调), 第 0 列普通点击切"整页全选/清空", Shift+点击切**整个筛选结果**(跨页); 其余列映射到 `d.cols` 再判可排序 / 可隐藏。整页口径同 TanStack 的 `getIsAllPageRowsSelected`, 跨页口径同 `selectAllRows`; 页脚计数一律用"勾选 ∩ 筛选结果"(`getFilteredSelectedRowModel`)。
      - **Tree 勾选模式复用同一做法**(`tree.go`): `AddEvent_LButtonDown` + `Tree.HitTestOffset` 取项 ID(坐标同为**元素客户区**), 按层级算复选框横向命中区(chevron 槽 + 4 间距之后的 16px), 命中才 `*pbHandled=true` 并切勾选 —— 点复选框、点半选父节点都不改原生单选行; 点 chevron 仍走原生展开, 点文字仍走原生选中。**双击也要处理**: 原生 Tree 把 `LButtonDBClick` 当展开/收起, 只吞 `LButtonDown` 时双击复选框会收起节点; 同时注册 `AddEvent_LButtonDBClick`, 命中复选框时 `*pbHandled=true` 吞掉原生展开, 但仍要切一次勾选 —— 双击 = 两次点击, 第一次 `LButtonDown` 已切过一次, 第二次`LButtonDBClick` 再切一次, 最终状态与"点两下"一致(先勾后取消, 或相反)。**DataTable 勾选列同样要绑 `LButtonDBClick`**: 第二次按下是 `WM_LBUTTONDBLCLK`, List 不再派发 `LButtonDown`, 只绑 Down 时双击复选框只切一次; 命中第 0 列时 `*pbHandled=true` 补切一次, 非勾选列直接返回(双击标题/单元格仍进编辑, 不要吞掉)。
 
@@ -1667,3 +1667,10 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **根因**: xcgui 的原生 Tab 只在"当前焦点的直接父容器"里找下一个, 不跨层、也不回到窗口顶层; `EnableSwitchFocus` 只让元素参与**本容器**的切换, 不会把它挂进祖先容器的链里。
      - **修法**: 运行时在 `AttachWindow` 里为每个宿主窗口挂窗口级 KeyDown(同对话框焦点陷阱的做法): `moveFocusByTab` 深度优先收集整棵元素树里的 Tab 站点(原生交互控件按 `XObj_GetType` 白名单 + 自绘组件用 `AttachWindow(h, true)` 显式登记的普通 Element; 布局容器只递归、不进链), 按当前焦点位置取下一个/上一个, `XWnd_SetFocusEle` 搬焦点并重绘新旧元素; 处理过的 Tab 置 `pbHandled=true`, 阻止框架再在旧容器里循环。Shift+Tab 用 `GetAsyncKeyState(VK_SHIFT)` 判方向; `EnableKeyTab` 的编辑器保留 Tab 输入。
      - **注意**: 对话框/菜单等自己注册的焦点陷阱后注册、先执行, 会先置 handled, 运行时的跨层遍历不会插手; 纯布局与装饰元素必须继续关掉焦点三件套, 否则会成为不可见的 Tab 站点。
+
+219. **原生单选的"选中行"不是点出来的: 右键与空白处拖动都会设它, 勾选模式下画出来就是点不掉的高亮**(`datatable.go` 的 `buildTable` + `table.go` 的 `onDrawItem`):
+     - **现象**: 勾选模式下右键表格里的某一行, 这一行亮成"选中"底色(复选框没勾); 之后左键点别的行、翻页都不消失, 只有点表格空白处才清掉。在最后一行下方空白处按下左键往上拖过几行, 松手后同样留下几行高亮。
+     - **根因**: 行底色有两个来源 —— 勾选集合(单元格扩展逐格铺 `Muted`)与原生 List 的 `List_Item_State_Select`(`onDrawItem` 铺 `Muted`)。原生选中不由左键点击独占: 右键按下会选中命中行, **空白处的按下会起一个拖动框选**(拖过的行逐个变选中), 键盘导航也会挪它。勾选模式为了切勾选把行内的 `LButtonDown` 吞了(见 170), 于是点其它行再也到不了原生, 那个选中状态就"焊"在原地; 空白处按下没被吞, 所以只有它能清。
+     - **修法**: 勾选模式(row 底色只该来自勾选集合)三处一起改 —— ① `Table.noSelectBk = true`, `onDrawItem` 不再画原生选中底色; ② 表格注册 `AddEvent_RButtonDown` 一律 `*pbHandled = true`, 右键不再改选中行(非勾选模式也不再顺带发一次行点击); ③ `LButtonDown` 里命中测试失败(空白处)时勾选模式也吞掉消息, 原生不会从空白处起框选。非勾选模式留着空白处的原生处理 —— 点空白清掉选中行, 再点同一行才会重新发 `OnRowClick`。
+     - **说明**: 勾选模式关掉底色后, 点行不再有常驻高亮, 与 shadcn 的 data-table 一致(只有 `data-state=selected` 的行有底色, 悬停照样有过渡)。
+     - **实测**: 探针(150% DPI)勾选模式 —— 右键第 5 行后全表无 `(245,245,245)` 底色; 左键点第 6 行、翻到第 3 页均无高亮; 第 3 页(4 行)从空白处按下拖到第 1 行松手, 四行全部 `(255,255,255)`; 点勾选框后该行变 `(245,245,245)`、悬停行 `(250,250,250)`。

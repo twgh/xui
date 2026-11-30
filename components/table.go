@@ -86,6 +86,10 @@ type Table struct {
 	// onColumnsMoved 在用户拖拽表头列后回调。from 是 Table 列下标, to 是插入边界
 	// (0..列数); 由调用方决定怎么落地(DataTable 会重排显示顺序)。nil = 不启用拖拽。
 	onColumnsMoved func(from, to int32)
+	// noSelectBk 不画原生"选中行"底色(DataTable 用): 勾选模式下行的底色只能来自
+	// 勾选集合, 原生单选只是"刚点过"的残留状态(右键 / 空白处拖动 / 键盘导航都会设它),
+	// 画出来就是一个点不掉的高亮行(见 DESIGN 8.219)。
+	noSelectBk bool
 
 	headerEle   *widget.Element // 表头元素: 鼠标事件挂在它身上(原生表头悬停不会自己重绘)
 	headerHover int32           // 当前悬停的可交互表头列, -1 = 无
@@ -696,7 +700,7 @@ func (t *Table) onDrawItem(hEle, hDraw int, pItem *xc.List_Item_, pbHandled *boo
 	// 选中态立即到位(点击结果不该有延迟)。
 	p.FillRound(&rc, t.surface(th), 0)
 	hover := pItem.NState == xcc.List_Item_State_Stay
-	if pItem.NState == xcc.List_Item_State_Select {
+	if pItem.NState == xcc.List_Item_State_Select && !t.noSelectBk {
 		p.FillRound(&rc, th.Muted, 0) // data-[state=selected]:bg-muted
 	} else if hv := xui.HoverItem(hEle, pItem.Index, hover); hv > 0 {
 		p.FillRound(&rc, th.Muted.ScaleAlpha(0.5*hv), 0) // hover:bg-muted/50

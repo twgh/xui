@@ -578,6 +578,10 @@ func (d *DataTable) buildTable() {
 		opts = append(opts, withTableVirtual())
 	}
 	d.table = NewTable(0, 0, 0, 0, d.Handle, d.tableColumns(), opts...)
+	// 勾选模式的行底色只认勾选集合: 原生 List 的"选中行"是被右键 / 空白处拖动 /
+	// 键盘导航随手设上的状态, 点其它行(勾选模式吞了按下消息)清不掉, 只能点空白处
+	// 才消失(见 DESIGN 8.219)。非勾选模式仍用它表示"刚点过的行"。
+	d.table.noSelectBk = d.selectOn
 	xui.ItemFill(d.table)
 	// 表格吃掉工具栏/页脚之间的剩余高度; 高度 Auto 的父级里 Weight 会退化成 0
 	// (DESIGN 8.55), cy=0 的情况由构造函数的"根初始高度"兜底(见 8.164)。
@@ -636,6 +640,12 @@ func (d *DataTable) buildTable() {
 		}
 		var row, sub int32
 		if !d.table.HitTestOffset(pPt, &row, &sub) {
+			// 勾选模式下空白处的按下也要吞: 原生会从这里起一个"拖动框选", 拖过行就把
+			// 它们设成选中行, 松手后高亮留在原地(见 DESIGN 8.219)。非勾选模式留着
+			// 原生处理 —— 点空白清掉选中行, 再点同一行才会重新发 OnRowClick。
+			if d.selectOn {
+				*pbHandled = true
+			}
 			return 0
 		}
 		raw := d.rawRow(row)
@@ -668,6 +678,13 @@ func (d *DataTable) buildTable() {
 		if d.onRow != nil {
 			d.onRow(raw)
 		}
+		return 0
+	})
+
+	// 右键也要吞: 原生 List 会把右键按下的行设成"选中"(并顺带发一次行点击回调),
+	// 勾选模式下点其它行清不掉, 留下一个点不掉的整行高亮(见 DESIGN 8.219)。
+	d.table.AddEvent_RButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		*pbHandled = true
 		return 0
 	})
 
