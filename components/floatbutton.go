@@ -164,7 +164,7 @@ func WithFloatButtonTooltip(text string, opts ...TipOption) FloatButtonOption {
 	}
 }
 
-// WithFloatButtonClick 点击回调。组内条目点击后组会自动收起(见 FloatButtonGroup)。
+// WithFloatButtonClick 点击回调。组内条目点击只执行动作、不收起组(见 FloatButtonGroup)。
 func WithFloatButtonClick(fn func()) FloatButtonOption {
 	return func(b *FloatButton) { b.onClick = fn }
 }
@@ -803,6 +803,8 @@ func WithFloatButtonGroupOnOpenChange(fn func(open bool)) FloatButtonGroupOption
 //     用绝对坐标摆到触发钮旁边, 并声明 Layout_Size_Disable 不参与流式布局;
 //   - 展开/收起用 xui.Presence 驱动: 条目从触发钮一侧滑出 + 淡入, 触发钮图标
 //     同时旋转 45°(+ → ×), 不额外起定时器;
+//   - 收起语义同 antd: 点组内条目只执行动作、**不收起**; 点击模式点触发钮或组外
+//     任意位置收起, 悬停模式指针离开整组后收起;
 //   - 因为条目是同一窗口内的兄弟元素, 组只浮在**本容器**之上, 不会盖住父容器
 //     以外的内容(要跨面板悬浮请把组建在更高一层容器里, 并在该层最后创建)。
 //
@@ -868,6 +870,9 @@ func NewFloatButtonGroup(x, y int32, hParent int, opts ...FloatButtonGroupOption
 		}
 		return 0
 	})
+	if g.triggerMode == FloatButtonTriggerClick {
+		g.bindOutsideClose()
+	}
 	if g.triggerMode == FloatButtonTriggerHover {
 		trigger.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
 			g.scheduleOpen()
@@ -897,10 +902,54 @@ func NewFloatButtonGroup(x, y int32, hParent int, opts ...FloatButtonGroupOption
 		g.dying = true
 		g.cancelTimer()
 		g.items = nil
-		xui.DropPresence(g.trigger.Handle, g.key)
+		// 过渡挂在父容器上, 清场也要按同一个宿主清(宿主长命时漏一次就多一份闭包)。
+		xui.DropPresence(g.presenceOwner(), g.key)
 		return 0
 	})
 	return g
+}
+
+// bindOutsideClose 点击模式: 点组内任意位置不收起, 点组外收起(同 antd 的 document click)。
+//
+// 挂在宿主窗口的 WindProc 上而不是做全屏遮罩: 遮罩会吞掉那一次点击, 用户还得再点一下
+// 才能真正操作到外面的控件; 窗口消息只"旁听", 不拦截, 外部点击照常生效。
+func (g *FloatButtonGroup) bindOutsideClose() {
+	hwnd := floatButtonHostWindow(g.trigger.Handle)
+	if hwnd == 0 {
+		return
+	}
+	w := window.NewByHandle(hwnd)
+	if w == nil {
+		return
+	}
+	w.AddEvent_WindProc(func(hWindow int, message uint32, wParam, lParam uintptr, pbHandled *bool) int {
+		const wmMouseDown = 0x0201 // WM_LBUTTONDOWN
+		if message != wmMouseDown || g.dying || !g.open || g.triggerMode != FloatButtonTriggerClick {
+			return 0
+		}
+		if !g.pointerOver() {
+			g.Close()
+		}
+		return 0
+	})
+}
+
+// floatButtonHostWindow 沿父链找元素真正所属的 xcgui 窗口(ScrollArea / 弹层容器里时
+// XWidget_GetHWINDOW 拿到的可能不是窗口句柄)。
+func floatButtonHostWindow(hEle int) int {
+	if hEle == 0 {
+		return 0
+	}
+	if hWnd := xc.XWidget_GetHWINDOW(hEle); hWnd > 0 && xc.XC_IsHXCGUI(hWnd, xcc.XC_WINDOW) {
+		return hWnd
+	}
+	for cur, i := hEle, 0; cur != 0 && i < 32; i++ {
+		if xc.XC_IsHXCGUI(cur, xcc.XC_WINDOW) {
+			return cur
+		}
+		cur = xc.XWidget_GetParent(cur)
+	}
+	return 0
 }
 
 // Trigger 返回触发钮(需要单独设类型/图标/提示时用)。
@@ -935,12 +984,7 @@ func (g *FloatButtonGroup) AddItem(opts ...FloatButtonOption) *FloatButton {
 	it.LayoutItem_SetWidth(xcc.Layout_Size_Disable, 0)
 	it.LayoutItem_SetHeight(xcc.Layout_Size_Disable, 0)
 	it.Show(false)
-	it.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
-		if g.open && g.triggerMode != FloatButtonTriggerNone {
-			g.Close()
-		}
-		return 0
-	})
+	// 点条目只执行动作, 不收起组(同 antd): 收起靠触发钮或点组外。
 	it.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
 		g.cancelTimer()
 		return 0
@@ -1096,11 +1140,14 @@ func (g *FloatButtonGroup) notify(open bool) {
 }
 
 // animate 驱动展开/收起过渡: 条目滑出/滑回 + 淡入淡出, 触发钮图标同步旋转。
+//
+// 过渡的宿主是**父容器**而不是触发钮: Presence 每帧只重绘宿主, 条目滑动时腾出的旧
+// 位置必须由父级重绘才能擦掉(宿主是触发钮时, 收起后会在原地留下上一条圆弧形的残影)。
 func (g *FloatButtonGroup) animate(visible bool) {
 	if g == nil || g.trigger == nil {
 		return
 	}
-	xui.Presence(g.trigger.Handle, g.key, visible, xui.PopupDuration, func(v float64) {
+	xui.Presence(g.presenceOwner(), g.key, visible, xui.PopupDuration, func(v float64) {
 		if g.dying {
 			return
 		}
@@ -1112,7 +1159,41 @@ func (g *FloatButtonGroup) animate(visible bool) {
 		for _, it := range g.items {
 			it.Show(false)
 		}
+		// 隐藏是最后一步, 父级还要再刷一次, 否则最后停下的那条会留下残影。
+		g.repaintHost()
 	})
+}
+
+// presenceOwner 返回过渡的宿主: 优先父容器(条目与它同父, 重绘能擦掉旧位置),
+// 拿不到父级时退回触发钮。
+func (g *FloatButtonGroup) presenceOwner() int {
+	if g == nil {
+		return 0
+	}
+	if g.parent != 0 {
+		return g.parent
+	}
+	if g.trigger != nil {
+		return g.trigger.Handle
+	}
+	return 0
+}
+
+// repaintHost 重绘父容器(窗口或普通 Element), 用于擦掉条目腾出的旧像素。
+func (g *FloatButtonGroup) repaintHost() {
+	h := g.presenceOwner()
+	if h == 0 {
+		return
+	}
+	if xc.XC_IsHXCGUI(h, xcc.XC_WINDOW) {
+		if w := window.NewByHandle(h); w != nil {
+			w.Redraw(false)
+		}
+		return
+	}
+	if ele := widget.NewElementByHandle(h); ele != nil {
+		ele.Redraw(false)
+	}
 }
 
 // apply 按进度 v(0=贴住触发钮且全透明, 1=到位)摆放并淡入条目, 同时旋转触发钮图标。
@@ -1142,6 +1223,9 @@ func (g *FloatButtonGroup) apply(v float64) {
 		r := rects[i]
 		it.SetRectEx(r.x+dx, r.y+dy, r.w, r.h, false, xcc.AdjustLayout_No)
 		xui.SetElementsAlpha(v, it.Handle)
+		// Presence 每帧只重绘宿主(触发钮), 条目是兄弟元素, 改完矩形/alpha 要自己重绘;
+		// 少了这一句, 末帧位移四舍五入后矩形不变, 条目会停在中间透明度。
+		it.Redraw(false)
 	}
 }
 

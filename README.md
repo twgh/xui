@@ -126,7 +126,7 @@ demo 的标题栏调色板与「基础1 → 主题色」卡片演示了这套做
 |---|---|
 | Button | 7 变体(default/secondary/outline/ghost/destructive/link/dashed)× 8 尺寸档;`dashed` 是桌面扩展(借鉴 Ant Design 的虚线类型): 透明底 + 1px 虚线边框, 悬停边框与文字转主色;图标按钮 / 图标+文字 / 内容对齐 / 胶囊;加载态可在 inline-start/end,图标与颜色可换;运行时 `SetSize` 切高度档;As Link = `NewLinkButton`(Link 样式 + 手型 + 点击用系统默认程序打开 URL);`cx` 传 0 按文字自动量宽;禁用指针 not-allowed,普通控件默认箭头(`UsePointerCursor(true)` 全局改手型);**元素高 = 视觉高 + 1px 按压预留,视觉高用 `ButtonSizeXxx.Height()` 取;固定高行按 `Height()+1` 给足(Default 33 / Sm 29 / Xs 25 / Lg 37),否则按下时下边框被裁平** |
 | ButtonGroup | 按钮组:横向/纵向、首尾外角 + 相邻边直角、宽高按内容自撑;可混放 Button / Input / NativeComboBox |
-| FloatButton | 悬浮按钮(桌面扩展, 借鉴 Ant Design): 带投影的圆形/方形动作钮, default / primary 两类型, 图标 + 方形文字内容、右上数字徽标或圆点、悬停提示、禁用;`PinTo(父级, 角落, dx, dy)` 钉在窗口或自绘容器角上并在父级尺寸变化时保持贴角;`NewFloatButtonGroup` 把动作钮组成一组, 点击或悬停触发钮向上/下/左/右展开, 触发图标旋转 45°(→ ×)、条目滑入淡入, 点条目或指针离开自动收起 |
+| FloatButton | 悬浮按钮(桌面扩展, 借鉴 Ant Design): 带投影的圆形/方形动作钮, default / primary 两类型, 图标 + 方形文字内容、右上数字徽标或圆点、悬停提示、禁用;`PinTo(父级, 角落, dx, dy)` 钉在窗口或自绘容器角上并在父级尺寸变化时保持贴角;`NewFloatButtonGroup` 把动作钮组成一组, 点击或悬停触发钮向上/下/左/右展开, 触发图标旋转 45°(→ ×)、条目滑入淡入; 收起语义同 Ant Design: 点组内条目只执行动作、不收起, 点击模式点触发钮或组外收起, 悬停模式指针离开整组收起 |
 | Alert | 提示条:图标 + 标题 + 描述 + 右上动作槽;两变体(default/destructive),高度按内容自撑、文字自动折行 |
 | Empty | 空状态容器:图标底板 + 标题 + 描述 + 动作区;三个槽位 `Header()` / `Content()` / `Body()`,不画边框 |
 | Field | 表单字段布局:Label / Title / Description / Content / 校验错误区,垂直或水平取向;`Attach(控件)` 后 `SetInvalid` / `SetDisabled` 级联(内置控件与实现 `FieldControl` 的自定义控件都可接入,字段禁用保留控件原本的单独禁用状态);`WithFieldFocusProxy` 让外层卡片代理键盘焦点环;必填与校验器 `WithFieldRequired` / `WithFieldValidator` + `Validate()`(`FieldValueProvider` 提供控件值),`FieldGroup.Validate/Submit` 做组级提交;横向时内容默认 240 宽(嵌套布局只认 Fixed 宽) |

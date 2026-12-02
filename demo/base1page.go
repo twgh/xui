@@ -220,7 +220,7 @@ func buildBase1Page(body *widget.LayoutEle) {
 	_, vfb := autoCard(colL.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "悬浮按钮", vfb.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"FloatButton: 带投影的圆形动作钮, default / primary 两类型 + 圆形/方形/文字/徽标/提示气泡; FloatButtonGroup 悬停或点击向上展开(图标 + 旋转成 ×)", vfb.Handle))
+		"FloatButton: 带投影的圆形动作钮, default / primary 两类型 + 圆形/方形/文字/徽标/提示气泡; FloatButtonGroup 悬停/点击展开(图标转 ×), 收起语义同 antd: 点条目只执行动作, 点触发钮或组外才收起", vfb.Handle))
 
 	fbStatus := ui.NewLabel(0, 0, 0, 20, "点击悬浮按钮试试 · 尚未点击", vfb.Handle).SetFontSize(12).SetMuted()
 	xui.ItemFill(fbStatus)
@@ -248,7 +248,7 @@ func buildBase1Page(body *widget.LayoutEle) {
 		ui.WithFloatButtonIcon(icons.IconHeart), ui.WithFloatButtonTooltip("禁用态"))
 	fbDis.SetDisabled(true)
 
-	xui.ItemFill(hint(vfb.Handle, "PinTo 贴角(拉宽窗口, 按钮贴着右下角不动)"))
+	xui.ItemFill(hint(vfb.Handle, "PinTo 贴角(拉宽窗口不动) · 右下=悬停展开, 左下=点击展开"))
 	// 预览区要装得下按钮组向上的三层条目: 触发钮 50 + 3×(50+12) + 底边距 16 ≈ 254,
 	// 再留一点呼吸空间。父容器按矩形裁剪子元素, 太矮时最上面一条会被裁掉(实测)。
 	preview := widget.NewElement(0, 0, 0, 300, vfb.Handle)
@@ -294,7 +294,9 @@ func buildBase1Page(body *widget.LayoutEle) {
 		ui.WithFloatButtonGroupOnOpenChange(func(open bool) {
 			if open {
 				fbStatus.SetText("按钮组已展开 · 指针移开自动收起").Redraw(false)
+				return
 			}
+			fbStatus.SetText("按钮组已收起 · 悬停展开").Redraw(false)
 		}))
 	for _, it := range []struct {
 		icon, tip string
@@ -310,6 +312,24 @@ func buildBase1Page(body *widget.LayoutEle) {
 		item.SetOnClick(func() { fbStatus.SetText("按钮组点击 · " + tipText).Redraw(false) })
 	}
 	fbGroup.PinTo(preview.Handle, ui.FloatButtonBottomRight, 84, 16)
+
+	// 点击模式(antd 语义): 点条目只执行动作、不收起; 点触发钮或组外任意位置才收起。
+	fbClick := ui.NewFloatButtonGroup(0, 0, preview.Handle,
+		ui.WithFloatButtonGroupTrigger(ui.FloatButtonTriggerClick),
+		ui.WithFloatButtonGroupPlacement(ui.FloatButtonPlacementRight))
+	for _, it := range []struct {
+		icon, tip string
+	}{
+		{icons.IconShare2, "分享"},
+		{icons.IconDownload, "下载"},
+	} {
+		icon, tipText := it.icon, it.tip
+		item := fbClick.AddItem(
+			ui.WithFloatButtonIcon(icon),
+			ui.WithFloatButtonTooltip(tipText, ui.WithTipSide(ui.TipTop)))
+		item.SetOnClick(func() { fbStatus.SetText("点击模式 · " + tipText + "(组保持展开)").Redraw(false) })
+	}
+	fbClick.PinTo(preview.Handle, ui.FloatButtonBottomLeft, 16, 16)
 
 	// ---- 右列: 切换按钮 / 切换按钮组 ----
 	_, vt := autoCard(colR.Handle, 10)
