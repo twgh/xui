@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/twgh/xcgui/widget"
+	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xui"
 	ui "github.com/twgh/xui/components"
 	"github.com/twgh/xui/icons"
@@ -20,7 +21,7 @@ func buildBase1Page(body *widget.LayoutEle) {
 	// ---- 左列: 按钮 ----
 	_, v := autoCard(colL.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "按钮", v.Handle))
-	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "6 个变体 · 4 档尺寸 + 4 个方形图标档, 悬停 150ms 过渡", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "7 个变体(含 Ant Design 风格的虚线) · 4 档尺寸 + 4 个方形图标档, 悬停 150ms 过渡", v.Handle))
 
 	xui.ItemFill(hint(v.Handle, "变体"))
 	rb := xui.HStack(v.Handle, 36, 8)
@@ -35,6 +36,20 @@ func buildBase1Page(body *widget.LayoutEle) {
 	disBtn := ui.NewButton(0, 0, 0, 0, "Disabled", rb.Handle)
 	xui.ItemWidth(disBtn, 104)
 	disBtn.Enable(false)
+
+	// 虚线按钮(桌面扩展, 借鉴 Ant Design 的 dashed): 透明底 + 1px 虚线边框,
+	// 悬停边框/文字转主色; 常用于"添加 / 上传"这类占位式动作。
+	xui.ItemFill(hint(v.Handle, "虚线按钮(Ant Design 风格 dashed)"))
+	rd := xui.HStack(v.Handle, 36, 8)
+	xui.ItemWidth(ui.NewButton(0, 0, 0, 0, "新建", rd.Handle,
+		ui.WithVariant(ui.ButtonDashed), ui.WithButtonLeadingIcon(icons.IconPlus)), 96)
+	xui.ItemWidth(ui.NewButton(0, 0, 0, 0, "上传", rd.Handle,
+		ui.WithVariant(ui.ButtonDashed), ui.WithButtonLeadingIcon(icons.IconUpload)), 96)
+	dashedDis := ui.NewButton(0, 0, 0, 0, "Disabled", rd.Handle, ui.WithVariant(ui.ButtonDashed))
+	xui.ItemWidth(dashedDis, 104)
+	dashedDis.Enable(false)
+	ui.NewButton(0, 0, 0, 0, "Dashed Icon", rd.Handle,
+		ui.WithVariant(ui.ButtonDashed), ui.WithSize(ui.ButtonSizeIcon), ui.WithIcon(icons.IconPlus))
 
 	xui.ItemFill(hint(v.Handle, "尺寸档位(Xs / Sm / Default / Lg)"))
 	rs := xui.HStack(v.Handle, 40, 8)
@@ -198,6 +213,103 @@ func buildBase1Page(body *widget.LayoutEle) {
 	xui.ItemWidth(combo, 180)
 	ui.NewButton(0, 0, 0, 0, "", bg8.Handle,
 		ui.WithSize(ui.ButtonSizeIcon), ui.WithIcon(icons.IconSettings), ui.WithVariant(ui.ButtonOutline))
+
+	// ---- 悬浮按钮(桌面扩展, 借鉴 Ant Design 的 FloatButton) ----
+	// 左侧是"类型 / 形状 / 文字 / 徽标"的静态陈列; 下方预览区演示 PinTo 贴角:
+	// 按钮钉在普通 Element(自绘区)里, 窗口拉宽时跟着贴右下角, 不参与流式布局。
+	_, vfb := autoCard(colL.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "悬浮按钮", vfb.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"FloatButton: 带投影的圆形动作钮, default / primary 两类型 + 圆形/方形/文字/徽标/提示气泡; FloatButtonGroup 悬停或点击向上展开(图标 + 旋转成 ×)", vfb.Handle))
+
+	fbStatus := ui.NewLabel(0, 0, 0, 20, "点击悬浮按钮试试 · 尚未点击", vfb.Handle).SetFontSize(12).SetMuted()
+	xui.ItemFill(fbStatus)
+
+	xui.ItemFill(hint(vfb.Handle, "类型 / 形状 / 文字 / 徽标 / 禁用"))
+	rf := xui.HStack(vfb.Handle, 64, 14)
+	fb1 := ui.NewFloatButton(0, 0, rf.Handle,
+		ui.WithFloatButtonIcon(icons.IconArrowUp), ui.WithFloatButtonBadge(3),
+		ui.WithFloatButtonTooltip("回到顶部", ui.WithTipSide(ui.TipTop)))
+	fb1.SetOnClick(func() { fbStatus.SetText("点击悬浮按钮试试 · 回到顶部").Redraw(false) })
+	fb2 := ui.NewFloatButton(0, 0, rf.Handle,
+		ui.WithFloatButtonType(ui.FloatButtonPrimary),
+		ui.WithFloatButtonIcon(icons.IconMessageCircle),
+		ui.WithFloatButtonTooltip("联系客服", ui.WithTipSide(ui.TipTop)))
+	fb2.SetOnClick(func() { fbStatus.SetText("点击悬浮按钮试试 · 联系客服").Redraw(false) })
+	ui.NewFloatButton(0, 0, rf.Handle,
+		ui.WithFloatButtonShape(ui.FloatButtonSquare),
+		ui.WithFloatButtonIcon(icons.IconPlus), ui.WithFloatButtonContent("新建"),
+		ui.WithFloatButtonTooltip("方形 + 文字", ui.WithTipSide(ui.TipTop)))
+	ui.NewFloatButton(0, 0, rf.Handle,
+		ui.WithFloatButtonShape(ui.FloatButtonSquare), ui.WithFloatButtonType(ui.FloatButtonPrimary),
+		ui.WithFloatButtonIcon(icons.IconShare2), ui.WithFloatButtonContent("分享"),
+		ui.WithFloatButtonTooltip("primary 方形", ui.WithTipSide(ui.TipTop)))
+	fbDis := ui.NewFloatButton(0, 0, rf.Handle,
+		ui.WithFloatButtonIcon(icons.IconHeart), ui.WithFloatButtonTooltip("禁用态"))
+	fbDis.SetDisabled(true)
+
+	xui.ItemFill(hint(vfb.Handle, "PinTo 贴角(拉宽窗口, 按钮贴着右下角不动)"))
+	// 预览区要装得下按钮组向上的三层条目: 触发钮 50 + 3×(50+12) + 底边距 16 ≈ 254,
+	// 再留一点呼吸空间。父容器按矩形裁剪子元素, 太矮时最上面一条会被裁掉(实测)。
+	preview := widget.NewElement(0, 0, 0, 300, vfb.Handle)
+	xui.ItemFill(preview)
+	preview.EnableBkTransparent(true)
+	preview.EnableDrawBorder(false)
+	preview.EnableFocus(false)
+	preview.EnableDrawFocus(false)
+	preview.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		t := xui.Current()
+		// 描边沿路径居中, 贴边会被裁掉一半, 内缩 1px。
+		rc := p.Rc
+		rc.Left++
+		rc.Top++
+		rc.Right--
+		rc.Bottom--
+		p.FillRound(&rc, t.Muted, t.RadiusMd())
+		p.StrokeRound(&rc, t.Border, t.RadiusMd(), 1)
+		// 三条骨架当作"被悬浮按钮覆盖的页面内容"
+		for i := int32(0); i < 3; i++ {
+			y := rc.Top + 22 + i*40
+			bar := xc.RECT{Left: rc.Left + 20, Top: y, Right: rc.Right - 20, Bottom: y + 22}
+			p.FillRound(&bar, t.Card, t.RadiusSm())
+		}
+		return 0
+	})
+
+	fab := ui.NewFloatButton(0, 0, preview.Handle,
+		ui.WithFloatButtonIcon(icons.IconArrowUp), ui.WithFloatButtonBadge(5),
+		ui.WithFloatButtonTooltip("回到顶部", ui.WithTipSide(ui.TipLeft)))
+	fab.SetOnClick(func() { fbStatus.SetText("点击悬浮按钮试试 · 预览区: 回到顶部").Redraw(false) })
+	fab.PinTo(preview.Handle, ui.FloatButtonBottomRight, 16, 16)
+
+	fbGroup := ui.NewFloatButtonGroup(0, 0, preview.Handle,
+		ui.WithFloatButtonGroupTrigger(ui.FloatButtonTriggerHover),
+		ui.WithFloatButtonGroupPlacement(ui.FloatButtonPlacementTop),
+		ui.WithFloatButtonGroupType(ui.FloatButtonPrimary),
+		ui.WithFloatButtonGroupOnOpenChange(func(open bool) {
+			if open {
+				fbStatus.SetText("按钮组已展开 · 指针移开自动收起").Redraw(false)
+			}
+		}))
+	for _, it := range []struct {
+		icon, tip string
+	}{
+		{icons.IconMessageCircle, "联系客服"},
+		{icons.IconHeadphones, "在线支持"},
+		{icons.IconSettings, "设置"},
+	} {
+		icon, tipText := it.icon, it.tip
+		item := fbGroup.AddItem(
+			ui.WithFloatButtonIcon(icon),
+			ui.WithFloatButtonTooltip(tipText, ui.WithTipSide(ui.TipLeft)))
+		item.SetOnClick(func() { fbStatus.SetText("按钮组点击 · " + tipText).Redraw(false) })
+	}
+	fbGroup.PinTo(preview.Handle, ui.FloatButtonBottomRight, 84, 16)
 
 	// ---- 右列: 切换按钮 / 切换按钮组 ----
 	_, vt := autoCard(colR.Handle, 10)

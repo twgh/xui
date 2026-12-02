@@ -233,7 +233,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 | 组件 | 载体 | 方案 | 参考 |
 |---|---|---|---|
 | AppWindow | 原生 window.Window 封装 | 无系统标题栏(样式不含 Icon/Btn_*): 阴影圆角 + 自绘 `[图标][标题 Weight][自定义按钮区][最小化/最大化/关闭]`; 双击标题栏最大化/还原; 内容区 = 纵向流式 Weight 1(第八节 76) | 窗口 |
-| Button | embed Button | paint 壳, 原生文字(WithIcon 时自绘图标);加载指示器可在 inline-start/end(1s/圈, 图标与颜色可换);运行时 `SetSize` 切高度档并沿父链重排;As Link = `NewLinkButton`(Link 变体 + 手型 + 系统打开 URL) | BeautifyButton 示例 |
+| Button | embed Button | paint 壳, 原生文字(WithIcon 时自绘图标);加载指示器可在 inline-start/end(1s/圈, 图标与颜色可换);运行时 `SetSize` 切高度档并沿父链重排;As Link = `NewLinkButton`(Link 变体 + 手型 + 系统打开 URL);`ButtonDashed` 的虚线边框按圆角轮廓采样后自己切段画(drawx 没有虚线样式, 见第八节 221) | BeautifyButton 示例 |
+| FloatButton | embed Button | 带投影的悬浮动作钮(桌面扩展): 元素 = 视觉圆 + 四周 5px 留白(投影/焦点环都在留白里, 元素裁剪不出去);投影是三层外扩的半透明黑;`PinTo` 用绝对坐标贴住**窗口或普通 Element** 的角, 父级尺寸变化时重贴(布局容器会被重排改写位置, 见第八节 220);`FloatButtonGroup` 把条目做成触发钮的同父兄弟, `Presence` 驱动滑入/淡出与图标 45° 旋转 | Ant Design FloatButton / FloatButton.Group |
 | Card | LayoutEle(布局容器) | 圆角面板 + ring 描边; 内容区是 Fill 子项、左右内边距用元素 padding / 上下用外边距(随卡片缩放, 见第八节 129), 高度可按内容自撑(Auto), 见第八节 56; 页脚是横向布局容器(内边距 + items-center), 见第八节 95 | — |
 | Collapsible | LayoutEle(根 + 内容) + Button(触发区) | 竖向流容器: 触发区由调用方创建 Button 后 `BindTrigger` 绑定(展开态同步 Button 的 aria-expanded 视觉); 内容高度收起 0 / 展开 Auto, 切换时 200ms 逐帧重排祖先并整窗重绘(第八节 97) | collapsible.tsx + radix collapsible(高度 CSS 变量动画示例) |
 | AspectRatio | LayoutEle(布局容器) | 宽度驱动高度: 尺寸事件按新宽度算高写回, 延迟到下一轮消息并逐级重排祖先(同第八节 93 的三段式); 内容区随比例框同步尺寸, 见第八节 94 | shadcn/radix aspect-ratio |
@@ -304,6 +305,9 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 | **button group**: 首尾保留外圆角、相邻边收直角;xs/sm/icon-xs/icon-sm 在组内圆角统一成 rounded-lg;直系子项相邻边框自然并成 1px;组内嵌组时直接子项间距 8(gap-2);文本块/分隔条拉伸到按钮视觉高 | button-group.tsx + button.tsx 的 `in-data-[slot=button-group]` 规则 + 第八节 86 |
 | **button 加载态**: 行内前置图标位置换成 lucide loader-circle(纯图标按钮替换图标), 1s/圈 linear 持续旋转, 常配 `disabled`;只负责视觉, 是否禁用由调用方决定;`WithButtonLoadingAtEnd` 把转圈放到 inline-end(有尾随图标时替换它)并同时开启加载态, `WithButtonLoadingIcon` 换图标、`WithButtonLoadingColorFunc` 换颜色 | shadcn button 文档的 spinner 示例(`LoaderCircleIcon animate-spin` + disabled, `data-icon="inline-end"`)+ 第八节 87 |
 | **button 运行时尺寸 / As Link / 光标**: `SetSize(ButtonSize)` 切换高度档(方形档同时改宽, 自动宽按钮重新量宽并沿父链重排);`NewLinkButton(x,y,cx,cy,text,url,parent,opts...)` = Link 变体 + 手型光标 + 点击用系统默认程序打开 URL(`SetLinkURL` 可改地址, 空串不响应);普通控件默认箭头, 需要手型时 `UsePointerCursor(true)` 全局开启, 禁用控件恒 not-allowed | 上游 As Link 用 `asChild` 包 `<a>`(Go 侧没有 Slot, 由按钮调 `ShellExecuteW`); Tailwind v4 默认 cursor 是箭头, pointer 只在显式 `cursor-pointer` 处出现 |
+| **虚线按钮(dashed)**: 透明底 + 1px 虚线边框, 悬停边框/文字转主色(主色来自主题), 底色换 bg-muted;禁用与 outline 同口径(50% 半透明);虚线节拍 4 实 / 3 空(逻辑像素) | Ant Design Button 的 `type="dashed"`(桌面扩展, 上游 shadcn 没有该变体);虚线由圆角轮廓采样自绘, 见第八节 221 |
+| **悬浮按钮(FloatButton)**: 圆形/方形两形状 × default(卡片底 + 1px 边框)/ primary(主色实心, 悬停 80% 不透明度);方形可带图标 + 文字并按内容量宽(圆形忽略文字);投影三层外扩、按下整体下沉 1px、键盘焦点环画在按钮外侧;`PinTo` 贴角不参与流式布局 | Ant Design FloatButton(桌面扩展)。组展开见下一条 |
+| **悬浮按钮组(FloatButtonGroup)**: 触发钮点击或悬停展开(默认点击), 条目按 placement(top/bottom/left/right)沿触发钮滑出并淡入(150ms), 触发图标同步旋转 45°(+ → ×);条目点击后组自动收起, 悬停模式在指针离开"触发钮 + 全部条目"的并集后 120ms 收起;组只在**父容器矩形内**展开(超出的条目会被父级裁剪) | Ant Design FloatButton.Group 的 trigger / open / placement;悬停判定用整组并集(同 Tooltip/HoverCard 的判定口径) |
 | destructive 软色调(bg-destructive/10 + 红字) | button.tsx / badge.tsx |
 | radio 选中 = bg-primary 实心圆 + size-2 白点(bg-primary-foreground); **RadioGroup = 组值 + 竖向 gap-2(8)**: 方向键在可用项间移动并选中(↑↓←→ 循环)、Home/End 到首末、空格选中当前项; 同父兄弟交给原生互斥, 放进 Field 的跨父级条目由组手动取消; Tab 按桌面惯例遍历各项(非 radix 的 roving tabindex) | radio-group.tsx + 第八节 143 |
 | checkbox size-4 rounded-[4px] border-input;未选**亮色无底色 / 暗色 dark:bg-input/30**;选中 bg-primary + 白勾;不确定态(`checked="indeterminate"`)画减号、点击落到选中;空格切换;禁用 = 上面每个图层各乘 50%;**只读(readOnly)保留焦点与键盘可达性, 但用户点击/空格不改状态**;`OnCheckedChange` 返回 false 可否决本次切换(鼠标/空格/Toggle 同一条路径);纯指示器(无文字)按 after:-inset-* 扩出约 40×32 的点击热区 | checkbox.tsx + Radix Checkbox indeterminate + Base UI readOnly/onCheckedChange + 第八节 61/198 |
@@ -574,7 +578,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
   | `menu_model.go` | 菜单条目模型与 `MenuOpt` 构造器 | menu / menubar |
   | `chat.go` | 会话组件的共享基件: 自绘单行文本/图标、按单词边界折行与量高、微光文字、虚线边框 | message / bubble / marker / trace / attachment |
 
-- 组件依赖(registry 里的 `deps`):`card → label`、`dialog → button + label`、`alertdialog → dialog`、`combobox → tooltip`、`menu → tooltip`、`empty/field → label`、`item → label + separator`、`sheet → dialog`、`drawer → sheet`、`menubar → button`、`navigationmenu → button`、`carousel → button`、`data-table → table + input + button + label + select`、`input-group → menu`(复合 addon 的 MenuButton)、`status-bar → tooltip`(条目/抓手的悬停气泡)、`trace → collapsible`(折叠段)、`attachment → button`(动作钮)、`message-scroller → button + scroll-area`(浮动按钮与滚动视口)、`questionnaire → button + input + label`(动作钮 / 自由输入 / 文案);`add` 会自动补齐,不用手抄。`dialog` 的 `files` 还包含 `scrollarea.go` / `scrollbar.go`(可滚动内容用),`alertdialog` 共用 `dialog.go` 的面板/遮罩/模态栈。
+- 组件依赖(registry 里的 `deps`):`card → label`、`dialog → button + label`、`alertdialog → dialog`、`combobox → tooltip`、`menu → tooltip`、`empty/field → label`、`item → label + separator`、`sheet → dialog`、`drawer → sheet`、`menubar → button`、`navigationmenu → button`、`carousel → button`、`data-table → table + input + button + label + select`、`input-group → menu`(复合 addon 的 MenuButton)、`status-bar → tooltip`(条目/抓手的悬停气泡)、`trace → collapsible`(折叠段)、`attachment → button`(动作钮)、`message-scroller → button + scroll-area`(浮动按钮与滚动视口)、`questionnaire → button + input + label`(动作钮 / 自由输入 / 文案)、`float-button → tooltip`(悬停提示气泡);`add` 会自动补齐,不用手抄。`dialog` 的 `files` 还包含 `scrollarea.go` / `scrollbar.go`(可滚动内容用),`alertdialog` 共用 `dialog.go` 的面板/遮罩/模态栈。
 - 图标不在组件目录里:用 `github.com/twgh/xui/icons` 的常量(只是一条 SVG path 字符串,只把用到的打进二进制,体积增量 0)。
 - 升级:`xui update`(已装组件 + 已下发的文档)或 `xui update button`(只更新该组件及其依赖)。
 
@@ -650,6 +654,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 | MessageScroller 不做触摸 / 键盘滚动, 滚轮固定 60px/格 | 视口是原生 LayoutFrame, 自身不是可聚焦控件; 触摸板走系统滚轮消息; 60px = 原生 3 行步进(见第八节 193) |
 | Questionnaire 的键盘操作要先点一下选项 | 选项行是整块自绘的单选/多选行, 不是独立可聚焦控件(整个问卷只保留自由输入进 Tab 链); ↑/↓、←/→、Enter、Ctrl+Enter 与字母/数字快捷键由宿主窗口 KeyDown + 当前问卷的焦点判定接管, 鼠标点过选项后生效; 自由输入聚焦时快捷键让位给文字输入 |
 | Questionnaire 的选项行是自绘指示器, 不是 Checkbox / Radio 控件 | 行要整块可点、指示器与多行文字垂直对齐、右侧还要放快捷键角标, 原生控件拼不出 44 高的整行命中区; 单选互斥、多选切换、禁用行与校验边框都在组件内实现 |
+| FloatButton 的投影是三层半透明黑近似, 不是真高斯模糊; 组展开被父容器裁剪 | 窗口内元素没有可用的投影 API(CSS box-shadow 的模糊等价物), 层数越多越柔但边缘始终是同心轮廓; `FloatButtonGroup` 的条目是触发钮的**同父兄弟**, 父容器按矩形裁剪子元素, 所以组只能在自己的容器内展开 —— 要跨面板悬浮, 把组建在更高一层容器里并在该层最后创建; antd 的 BackTop(滚动到阈值才出现)也未内置, 用 `ScrollArea` 的 `ScrollToTop` + 自己的显隐逻辑组合 |
 
 其余与上游的细小差异(逐项语义、变体映射)已在第四节的两张表里列出。
 
@@ -879,6 +884,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **217** 原生按钮的悬停不挪焦点: Select 的"悬停即高亮"要自己搬高亮, 关掉时纯悬停不画任何反馈
 - **218** xcgui 的 Tab 只在同一父容器内循环: 运行时在窗口级补齐跨层遍历, 嵌套控件才能 Tab 进出(Shift+Tab 反向)
 - **219** 原生单选的"选中行"右键与空白处拖动都会设它: 勾选模式下别画它, 并吞掉右键/空白处的按下消息
+- **220** 布局容器每次重排都会改写子元素位置: 绝对定位的浮层只稳在"窗口直属 / 普通 Element 内部", `Layout_Size_Disable` 只影响尺寸不影响位置
+- **221** drawx 没有虚线样式: 虚线边框要沿圆角轮廓采样后自己切段画; 贴边 1px 描边只有半像素可见, 线宽给 2 才是一条实打实的 1px 虚线
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

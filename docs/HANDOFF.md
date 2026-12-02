@@ -12,9 +12,10 @@
 
 - **阶段**: P0 运行时 + P1/P2/P3 组件已完成并视觉验收; P4(文档站、主题画廊)骨架已起(2026-11-18), **已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 不在本仓库内**。
 - **P4 文档站(2026-11-18)**: 独立仓库 `D:\GOProject\src\ui\xui-site`, 与原组件仓库分离、可单独托管。零依赖静态站点(双击 `index.html` 即跑, 普通 `<script>` 标签不受 file:// fetch 限制): `assets/`(styles / app / components / themes-data) + `tools/`(themes.css + gen_themes.py) + `_themes/`(生成的 Go 主题, `_` 前缀被 go 工具链忽略)。三视图 hash 路由(介绍 / 组件 / 主题画廊), 首期 3 示例组件(Button/Card/Input)+ 3 套主题(Neutral/Blue/Emerald), 画廊「应用」整站换肤(Chrome headless 截图验证亮/暗/换色通过)。转译脚本纯标准库 oklch→sRGB, 一次输入同时产出 Go `Theme` 构造函数(package ui, 含亮/暗)与站点数据; Neutral 转出 hex 与内置主题逐项吻合(除 Ring 舍入 2/255), 3 套主题在干净模块 `go build ./...` 通过。**本仓库运行时/registry/CLI 未动**, 未打 tag。后续扩量在该独立仓库进行。详见 `D:\GOProject\src\ui\xui-site\README.md`。
+- **最近落地(2026-12-02)**: 借鉴 Ant Design, 新增 `ButtonDashed` 虚线变体与悬浮按钮组件 `float-button`(FloatButton: default/primary、圆形/方形、文字内容、数字徽标/圆点、悬停提示、`PinTo` 贴角; FloatButtonGroup: 点击/悬停触发、四向展开、条目滑入淡出 + 图标 45° 旋转); 虚线边框按圆角轮廓自绘(4 实 / 3 空), 贴边描边用 2px 线宽保证可见(见 DESIGN 第八节 220/221); demo 基础1 同步虚线行与「悬浮按钮」卡片, PrintWindow(DPI 感知探针)核验亮/暗两套、悬停展开、点击收起、拉宽窗口贴角; `add float-button` 与 `add --all` 逐组件安装编译通过。`runtime` / `cliChange` 未动。
 - **最近核查(2026-11-17)**: 组件特性核查第十六批(#52~#63)完成,63 个可核查组件全部核查完毕,无待核查项。核查前补齐本地 shadcn 参考缺失的 `chart.tsx` / `button-group.tsx` / `context-menu.tsx`(base-nova,官方 registry 取源 + 适配别名/图标 + `recharts@3.8.0`,`pnpm build` 通过)。结论见台账 3.11 与第五节 Q8;Q8 可直接排期项已在第十六~二十批全部落地(`WithMenuLoopFocus` 为 xcgui 能力边界),Q4 的 C4 在第二十一批落地;当前无待排期实现项,剩余项按真实需求立项。
 - **发布**: v0.15.0(2026-11-17, GitHub Release 已建)。自 v0.14.0 以来: 63 个可核查组件核查收官 + Q5~Q8 拍板项与 C4 全部落地 + 消息/图表/导航等交互语义补齐 + 若干修复; 组件/API 变更走 minor, `runtime` 抬到 v0.15.0; CLI 未改, `cliChange` 保持 v0.14.0。发布记录见 CHANGELOG, notes 草稿在 `.verify/v0.15.0.md`。
-- **组件覆盖**: 77 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 14 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
+- **组件覆盖**: 78 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 15 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar / float-button); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
 - **参照项目**: `D:\GOProject\src\ui\shadcn` 已从 `radix-nova` 切到 `base-nova`: 39 个已装组件按 base 重装(`@base-ui/react`), App.tsx 迁移 `asChild→render` / Tabs `forceMount→keepMounted` / Accordion `type→multiple` + 数组值 / Slider 值类型 / Collapsible 箭头 `data-[panel-open]`; 补装 `combobox` / `questionnaire` / `message-scroller`(`@shadcn/react`)。`pnpm build` 通过, 基础/表单/反馈三页 headless 渲染正常; 既有 xui 组件不重审。切换前的 radix 版本留在该目录的 git 历史(`dc71d82`), 详情见 CHANGELOG。
 - **最近修复(2026-11-16)**: 嵌套控件的 Tab 焦点 —— 运行时在窗口级补齐跨层遍历(Shift+Tab 反向), Button 补焦点重绘, HoverCard 不再因窗口重新激活而重开, 面包屑省略号按 Tab 可正常离开; 踩坑与做法见 DESIGN 第八节 218, 详情见 CHANGELOG。
 - **最近修复(2026-11-17)**: Chart `WithChartCurve` 的平滑折线在峰谷处有膝点、宽图下能看出直线段拼接 —— 平滑算法由 Catmull-Rom 改为单调三次 Hermite(极值点切线归零、Fritsch-Carlson 限幅), 采样按弦长自适应(约 1.5 逻辑像素一点); 踩坑与做法见 DESIGN 第八节 159, 详情见 CHANGELOG。
@@ -48,7 +49,7 @@
 
 ## 待办
 
-- 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 77 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README 与本文件「当前状态」的 P4 条。
+- 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 78 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README 与本文件「当前状态」的 P4 条。
 - ⬜ **可选(不阻塞)**: 补齐本地 shadcn 参考实现中旧批次组件的 tsx 与 App.tsx 对照卡(alert / alert-dialog / aspect-ratio / breadcrumb / button-group / calendar / chart / context-menu / empty / field / item / sonner / toggle / toggle-group); 对应 Go 组件均已实现并验收, 仅用于逐像素视觉对照。calendar / chart / sonner 需要额外 npm 依赖。Data Table 是组合模式, 无独立 tsx; Combobox 在 base 变体里已有独立 tsx(已装)。
 
 ## 仓库结构
@@ -68,6 +69,7 @@ D:\GOProject\src\ui\xui\          ← 本仓库(模块 github.com/twgh/xui)
                                  popover hovercard avatar command
                                  sheet drawer menubar navigationmenu carousel resizable
 │                                 sidebar screentoast tray statusbar messagescroller questionnaire
+                                  floatbutton(悬浮按钮 FloatButton / FloatButtonGroup)
 ├── icons\                        图标资源子包: lucide 预处理数据(2130 个) + 每图标一个
 │                                 IconXxx 常量 + Path/Has/Names/Count/Version
 ├── scripts\gen_icons.py          lucide-static SVG → icons\lucide_gen.go(名字表)

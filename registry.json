@@ -239,6 +239,10 @@
       "files": ["statusbar.go"],
       "deps": ["tooltip"]
     },
+    "float-button": {
+      "files": ["floatbutton.go", "group.go", "press.go", "textopt.go", "cursor.go"],
+      "deps": ["tooltip"]
+    },
     "accordion": {
       "files": ["accordion.go", "textopt.go"],
       "deps": ["button", "collapsible", "separator"]

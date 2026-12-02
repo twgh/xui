@@ -22,7 +22,8 @@ import (
 	"github.com/twgh/xui/icons"
 )
 
-// ButtonVariant 按钮变体, 对应 shadcn button.tsx 的 variant。
+// ButtonVariant 按钮变体: 前六个对应 shadcn button.tsx 的 variant,
+// 最后一个 ButtonDashed 是桌面扩展(借鉴 Ant Design 的虚线类型)。
 type ButtonVariant int
 
 const (
@@ -32,6 +33,11 @@ const (
 	ButtonGhost                            // 幽灵按钮, 悬停才有底色
 	ButtonDestructive                      // 破坏性操作(软色调)
 	ButtonLink                             // 链接样式: 主色文字, 悬停加下划线
+	// ButtonDashed 虚线边框按钮(桌面扩展, 借鉴 Ant Design 的 dashed 类型):
+	// 透明底 + 1px 虚线边框, 常用于"添加 / 新建 / 上传"这类占位式操作。
+	// 悬停时边框与文字转主色(antd 的 colorPrimaryHover), 底色换 bg-muted;
+	// 禁用与 outline 同一套 50% 口径。
+	ButtonDashed
 )
 
 // ButtonDefault 是 ButtonPrimary 的别名 —— shadcn 里这个变体就叫 `default`。
@@ -645,7 +651,7 @@ func (b *Button) resolve(t *xui.Theme, st xui.State, hv float64) (bg, border xui
 				a = 26 // dark:bg-destructive/20 × 50%
 			}
 			return t.Destructive.WithAlpha(a), xui.None
-		case ButtonOutline:
+		case ButtonOutline, ButtonDashed:
 			if t.IsDark() { // dark:bg-input/30 × 50%, dark:border-input × 50%
 				return t.Input.ScaleAlpha(0.15), t.Input.ScaleAlpha(0.5)
 			}
@@ -666,6 +672,13 @@ func (b *Button) resolve(t *xui.Theme, st xui.State, hv float64) (bg, border xui
 		if t.IsDark() { // dark:border-input dark:bg-input/30 dark:hover:bg-input/50
 			bg, border = t.Input.ScaleAlpha(0.30), t.Input
 			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Input
+		}
+	case ButtonDashed: // antd dashed: 透明底 + 虚线边框, 悬停边框/文字转主色
+		bg, border = t.Background, t.Border
+		bgHV, borderHV = t.Muted, t.Primary
+		if t.IsDark() { // 暗色与 outline 同口径, 只把悬停边框换成主色
+			bg, border = t.Input.ScaleAlpha(0.30), t.Input
+			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Primary
 		}
 	case ButtonGhost: // hover:bg-muted
 		bg, border = xui.None, xui.None
@@ -741,6 +754,195 @@ func (b *Button) corners(t *xui.Theme, h int32) xui.Corners {
 		radius = h / 2
 	}
 	return gp.corners(radius)
+}
+
+// 虚线边框的节拍(逻辑像素): 一段实线 + 一段空隙。1px 边框在 D2D 下按 1 物理像素
+// 描边, 4/3 的比例在 100%~150% DPI 下都读得出"虚线", 又不会碎成点。
+const (
+	buttonDash int32 = 4
+	buttonGap  int32 = 3
+)
+
+// strokeBorder 按变体描边: 虚线按钮走自绘虚线段, 其余是常规圆角描边。
+func (b *Button) strokeBorder(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Color) {
+	if b.variant == ButtonDashed {
+		buttonStrokeDashed(p, rc, c, color, buttonDash, buttonGap)
+		return
+	}
+	p.StrokeRoundCorners(rc, color, c, 1)
+}
+
+// buttonDashPoint 是圆角轮廓上的一个采样点。
+type buttonDashPoint struct {
+	x, y float32
+}
+
+// buttonRoundRectPoints 把圆角矩形轮廓采样成 ~1px 间隔的折线(顺时针, 起点在
+// 上边左端)。四角半径各自独立, 超过短边一半时夹到一半(胶囊/正圆)。
+//
+// 为什么要自己采样: xcgui 的绘制封装没有虚线样式(drawx 只有实线描边),
+// 虚线只能按"沿轮廓切段"自己画; 直线段与圆弧用同一套步进, 段的相位才能连续。
+func buttonRoundRectPoints(rc xc.RECT, c xui.Corners) []buttonDashPoint {
+	w := float32(rc.Right - rc.Left)
+	h := float32(rc.Bottom - rc.Top)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	maxR := w
+	if h < maxR {
+		maxR = h
+	}
+	maxR /= 2
+	clamp := func(r int32) float32 {
+		f := float32(r)
+		if f < 0 {
+			f = 0
+		}
+		if f > maxR {
+			f = maxR
+		}
+		return f
+	}
+	l, tp := float32(rc.Left), float32(rc.Top)
+	r, bt := float32(rc.Right), float32(rc.Bottom)
+	tl, tr := clamp(c.TopLeft), clamp(c.TopRight)
+	br, bl := clamp(c.BottomRight), clamp(c.BottomLeft)
+
+	pts := make([]buttonDashPoint, 0, 512)
+	add := func(x, y float32) {
+		if n := len(pts); n > 0 {
+			last := pts[n-1]
+			if last.x == x && last.y == y {
+				return
+			}
+		}
+		pts = append(pts, buttonDashPoint{x, y})
+	}
+	line := func(x1, y1, x2, y2 float32) {
+		steps := int(math.Ceil(math.Hypot(float64(x2-x1), float64(y2-y1))))
+		if steps < 1 {
+			add(x2, y2)
+			return
+		}
+		for i := 1; i <= steps; i++ {
+			t := float32(i) / float32(steps)
+			add(x1+(x2-x1)*t, y1+(y2-y1)*t)
+		}
+	}
+	arc := func(cx, cy, radius, from, to float32) {
+		if radius <= 0 {
+			return
+		}
+		steps := int(math.Ceil(math.Abs(float64(to-from)) * float64(radius)))
+		if steps < 2 {
+			steps = 2
+		}
+		for i := 1; i <= steps; i++ {
+			a := from + (to-from)*float32(i)/float32(steps)
+			add(cx+radius*float32(math.Cos(float64(a))), cy+radius*float32(math.Sin(float64(a))))
+		}
+	}
+	const (
+		pi     = math.Pi
+		halfPi = math.Pi / 2
+	)
+	add(l+tl, tp)
+	line(l+tl, tp, r-tr, tp)
+	arc(r-tr, tp+tr, tr, -halfPi, 0)
+	line(r, tp+tr, r, bt-br)
+	arc(r-br, bt-br, br, 0, halfPi)
+	line(r-br, bt, l+bl, bt)
+	arc(l+bl, bt-bl, bl, halfPi, pi)
+	line(l, bt-bl, l, tp+tl)
+	arc(l+tl, tp+tl, tl, pi, 3*halfPi)
+	return pts
+}
+
+// buttonDashIntervals 把总长 total 切成 [dash, gap] 交替的实线区间。
+func buttonDashIntervals(total, dash, gap float32) [][2]float32 {
+	if total <= 0 || dash <= 0 {
+		return nil
+	}
+	step := dash + gap
+	if step <= 0 {
+		return nil
+	}
+	var out [][2]float32
+	for s := float32(0); s < total; s += step {
+		e := s + dash
+		if e > total {
+			e = total
+		}
+		out = append(out, [2]float32{s, e})
+	}
+	return out
+}
+
+// buttonStrokeDashed 沿圆角轮廓画虚线描边。线宽沿路径居中, 与 StrokeRound 同口径
+// (贴元素边的那一侧会被裁掉一半)。
+func buttonStrokeDashed(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Color, dash, gap int32) {
+	if p == nil || color.IsNone() {
+		return
+	}
+	pts := buttonRoundRectPoints(*rc, c)
+	if len(pts) < 2 {
+		return
+	}
+	acc := make([]float32, len(pts))
+	for i := 1; i < len(pts); i++ {
+		dx, dy := pts[i].x-pts[i-1].x, pts[i].y-pts[i-1].y
+		acc[i] = acc[i-1] + float32(math.Hypot(float64(dx), float64(dy)))
+	}
+	total := acc[len(acc)-1]
+	// 轮廓极短(小方块)时退回实线, 免得被切成一个点。
+	if float32(dash+gap) >= total {
+		p.StrokeRoundCorners(rc, color, c, 1)
+		return
+	}
+	// 线宽用 2: 描边沿路径居中, 贴元素边的那一半会被裁剪 —— 1px 描边只剩半像素,
+	// 半透明抗锯齿后虚线细到几乎看不见(实测)。2px 的内半落在客户区内, 视觉上就是
+	// 一条实打实的 1px 虚线。
+	p.Draw.SetLineWidthF(2)
+	p.Draw.SetBrushColor(uint32(color))
+	at := func(d float32) buttonDashPoint {
+		// 二分找到 d 所在的采样段, 段内线性插值。
+		lo, hi := 0, len(acc)-1
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if acc[mid] < d {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		i := lo
+		if i <= 0 {
+			return pts[0]
+		}
+		seg := acc[i] - acc[i-1]
+		t := float32(0)
+		if seg > 0 {
+			t = (d - acc[i-1]) / seg
+		}
+		a, b := pts[i-1], pts[i]
+		return buttonDashPoint{a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t}
+	}
+	for _, iv := range buttonDashIntervals(total, float32(dash), float32(gap)) {
+		// 一段虚线可能跨过圆弧, 必须沿着采样点逐段画 —— 直接连首尾会把圆角切成弦。
+		prev := at(iv[0])
+		for i := 1; i < len(pts); i++ {
+			if acc[i] <= iv[0] {
+				continue
+			}
+			if acc[i] >= iv[1] {
+				end := at(iv[1])
+				p.Draw.DrawLineF(prev.x, prev.y, end.x, end.y)
+				break
+			}
+			p.Draw.DrawLineF(prev.x, prev.y, pts[i].x, pts[i].y)
+			prev = pts[i]
+		}
+	}
 }
 
 // elementDPIScale 返回元素所在窗口的物理/逻辑像素比(取不到按 1)。
@@ -842,14 +1044,18 @@ func (b *Button) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			if !bg.IsNone() {
 				p.FillRoundCorners(&inner, bg, ic)
 			}
-			p.StrokeRoundCorners(&inner, borderColor, ic, 1)
+			b.strokeBorder(p, &inner, ic, borderColor)
 		}
 	} else {
 		p.FillRoundCorners(&shell, bg, corners)
-		p.StrokeRoundCorners(&shell, border, corners, 1)
+		b.strokeBorder(p, &shell, corners, border)
 	}
 
 	fore := b.textColor(t, st)
+	// 虚线按钮悬停时文字也转主色(antd 的 colorPrimaryHover), 与边框同步过渡。
+	if b.variant == ButtonDashed && !st.Disabled && (st.Hover || st.Pressed) {
+		fore = xui.Fade(fore, t.Primary, hv)
+	}
 	// 加载态相位: 运行时按墙钟算并驱动重绘, 组件只取相位画旋转图标。
 	// 只在加载中调用, 普通按钮的绘制路径不碰动画状态的锁。
 	phase := 0.0

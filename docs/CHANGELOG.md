@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **借鉴 Ant Design: 虚线按钮 + 悬浮按钮(FloatButton / FloatButtonGroup)**(2026-12-02, DESIGN 第八节 220/221):
+  - **Button**: 新增 `ButtonDashed` 变体(第 7 个变体, 桌面扩展): 透明底 + 1px 虚线边框, 悬停边框与文字转主色(antd 的 colorPrimaryHover)、底色换 bg-muted, 禁用与 outline 同一套 50% 口径; 虚线沿圆角轮廓采样后自己切段画(drawx 没有虚线样式, 见 221), 节拍 4 实 / 3 空。
+  - **FloatButton(新组件, registry key `float-button`)**: 带投影的圆形/方形悬浮动作钮, `FloatButtonDefault` / `FloatButtonPrimary` 两类型; 方形可带图标 + 文字并按内容量宽(圆形忽略文字, 同 antd); 右上角数字徽标(>99 显示 99+)或圆点、悬停提示气泡、禁用、点击回调; 投影是三层外扩的半透明黑, 按下整体下沉 1px, 键盘焦点环画在按钮外侧; `PinTo(父级, 角落, dx, dy)` 贴住窗口或自绘容器的角, 父级尺寸变化时自动重贴。
+  - **FloatButtonGroup**: `NewFloatButtonGroup` + `AddItem` 组成动作钮组; 触发方式 `FloatButtonTriggerClick`(默认)/ `Hover` / `None`(静态堆叠), placement 支持上/下/左/右; 展开时条目从触发钮一侧滑出并淡入(150ms, 复用 `xui.Presence`), 触发图标同步旋转 45°(+ → ×); 点条目后组自动收起, 悬停模式在指针离开「触发钮 + 全部条目」并集 120ms 后收起。
+  - **验收**: demo 基础1 新增虚线按钮一行与「悬浮按钮」卡片(类型/形状/文字/徽标陈列 + PinTo 预览区); `PrintWindow`(DPI 感知探针)核验: 虚线 4px 实 / 3px 空、圆角连续、亮暗两套配色与悬停主色正确; 预览区右下角的 FAB 与组触发钮贴角(16px 内缩), 窗口拉宽后仍贴右下角; 悬停组触发钮后 3 个条目完整向上展开、图标变 ×, 指针移开自动收起; 点击条目后组收起且状态文案更新; 悬停 FAB 弹出「回到顶部」气泡。`go build ./...` / `go vet ./...` / `go test ./...` 全绿; 逐组件安装回归: `add float-button` 单独编译通过、`add --all` 全量编译通过。`registry.json` 只加组件条目, `runtime` / `cliChange` 未动。
+
 - ✅ **修复 DataTable 右键与空白处拖动留下的"点不掉"高亮行**(2026-11-30, DESIGN 第八节 219):
   - **现象**: 勾选模式右键表格里的一行, 该行亮成选中底色(复选框未勾); 之后左键点其它行、翻页都不消失, 只有点表格空白处才清掉。在最后一行下方空白处按下左键往上拖过几行, 松手后同样留下几行高亮。
   - **根因**: 行底色除勾选集合外还有第二个来源 —— 原生 List 的 `List_Item_State_Select`(`table.go` 的 `onDrawItem` 铺 `Muted`)。该选中状态不只来自左键: 右键按下会选中命中行, 空白处按下会起拖动框选, 键盘导航也会挪它; 而勾选模式把行内 `LButtonDown` 吞了(见 170), 点其它行到不了原生, 选中状态就留在原地。
