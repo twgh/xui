@@ -41,10 +41,11 @@ func TestFloatButtonPlacementRects(t *testing.T) {
 	}
 }
 
-// 虚线节拍: [dash, gap] 交替、末段被总长截断。
+// 虚线节拍: [dash, gap] 交替, 段数向上取整后按总长均分步长(首尾不留碎点)。
 func TestButtonDashIntervals(t *testing.T) {
 	got := buttonDashIntervals(10, 4, 3)
-	want := [][2]float32{{0, 4}, {7, 10}}
+	// ceil(10/7) = 2 段, 步长均分 5 → [0,4] [5,9], 末尾留 1px 空隙
+	want := [][2]float32{{0, 4}, {5, 9}}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

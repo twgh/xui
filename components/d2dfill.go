@@ -16,7 +16,19 @@ import (
 //
 // 单独成文件是为了让 chart / steps 两个组件的 registry 闭包都能带上它而互不依赖。
 func fillPolygonSmooth(p *xui.Painter, hEle int, col xui.Color, pts []xc.POINTF) bool {
-	if p == nil || p.Draw == nil || p.Draw.Handle <= 0 || len(pts) < 3 {
+	flat := make([]float32, 0, len(pts)*2)
+	for _, q := range pts {
+		flat = append(flat, q.X, q.Y)
+	}
+	return fillPolygonsSmooth(p, hEle, col, [][]float32{flat})
+}
+
+// fillPolygonsSmooth 与 fillPolygonSmooth 相同, 但一次填充多条闭合多边形(共用一次
+// FillGeometry, 重叠处按 WINDING 取并集)。虚线边框就是靠它把每一段虚线各自展开成
+// 一条窄带后一并填充 —— 逐段描边会在端点接缝处重复覆盖(抗锯齿下深浅不匀), 而一条
+// 几何的并集填充每处只合成一次。
+func fillPolygonsSmooth(p *xui.Painter, hEle int, col xui.Color, figures [][]float32) bool {
+	if p == nil || p.Draw == nil || p.Draw.Handle <= 0 || len(figures) == 0 {
 		return false
 	}
 	rt := d2d.NewRenderTargetByHandle(xc.XDraw_GetD2dRenderTarget(p.Draw.Handle))
@@ -53,11 +65,17 @@ func fillPolygonSmooth(p *xui.Painter, hEle int, col xui.Color, pts []xc.POINTF)
 	rt.SetTransform(&tm)
 	defer rt.SetTransform(&prev) // 必须成对恢复: 残留矩阵会把后续绘制一起平移/缩放
 
-	flat := make([]float32, 0, len(pts)*2)
-	for _, q := range pts {
-		flat = append(flat, q.X, q.Y)
+	gs := make([]d2d.GeometryFigure, 0, len(figures))
+	for _, f := range figures {
+		if len(f) < 6 { // 闭合填充至少 3 个点
+			continue
+		}
+		gs = append(gs, d2d.GeometryFigure{Points: f, Closed: true})
 	}
-	g, err := factory.NewGeometryFigures([]d2d.GeometryFigure{{Points: flat, Closed: true}})
+	if len(gs) == 0 {
+		return false
+	}
+	g, err := factory.NewGeometryFigures(gs)
 	if err != nil || g == nil {
 		return false
 	}

@@ -766,7 +766,7 @@ const (
 // strokeBorder 按变体描边: 虚线按钮走自绘虚线段, 其余是常规圆角描边。
 func (b *Button) strokeBorder(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Color) {
 	if b.variant == ButtonDashed {
-		buttonStrokeDashed(p, rc, c, color, buttonDash, buttonGap)
+		buttonStrokeDashed(p, b.Handle, rc, c, color, buttonDash, buttonGap)
 		return
 	}
 	p.StrokeRoundCorners(rc, color, c, 1)
@@ -859,6 +859,8 @@ func buttonRoundRectPoints(rc xc.RECT, c xui.Corners) []buttonDashPoint {
 }
 
 // buttonDashIntervals 把总长 total 切成 [dash, gap] 交替的实线区间。
+// 段数按 total/(dash+gap) 向上取整后再均分步长: 固定步长从 0 排到底会剩下一个不足
+// dash 的短点(在圆角处看起来像虚线末尾冒出一粒), 均分后整圈节拍一致、首尾也能接上。
 func buttonDashIntervals(total, dash, gap float32) [][2]float32 {
 	if total <= 0 || dash <= 0 {
 		return nil
@@ -867,20 +869,103 @@ func buttonDashIntervals(total, dash, gap float32) [][2]float32 {
 	if step <= 0 {
 		return nil
 	}
-	var out [][2]float32
-	for s := float32(0); s < total; s += step {
-		e := s + dash
-		if e > total {
-			e = total
-		}
-		out = append(out, [2]float32{s, e})
+	n := int(math.Ceil(float64(total / step)))
+	if n < 1 {
+		n = 1
+	}
+	step = total / float32(n)
+	// 步长被均分压得比 dash 还短时(极小的轮廓), 留一点空隙, 免得退化成实线
+	d := dash
+	if d > step*0.8 {
+		d = step * 0.8
+	}
+	out := make([][2]float32, 0, n)
+	for i := 0; i < n; i++ {
+		s := float32(i) * step
+		out = append(out, [2]float32{s, s + d})
 	}
 	return out
 }
 
-// buttonStrokeDashed 沿圆角轮廓画虚线描边。线宽沿路径居中, 与 StrokeRound 同口径
-// (贴元素边的那一侧会被裁掉一半)。
-func buttonStrokeDashed(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Color, dash, gap int32) {
+// buttonPointAt 取轮廓弧长 d 处的采样点(二分定位 + 段内线性插值)。
+func buttonPointAt(pts []buttonDashPoint, acc []float32, d float32) buttonDashPoint {
+	lo, hi := 0, len(acc)-1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if acc[mid] < d {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	i := lo
+	if i <= 0 {
+		return pts[0]
+	}
+	seg := acc[i] - acc[i-1]
+	t := float32(0)
+	if seg > 0 {
+		t = (d - acc[i-1]) / seg
+	}
+	a, b := pts[i-1], pts[i]
+	return buttonDashPoint{a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t}
+}
+
+// buttonDashBand 把弧长区间 [s,e] 的轮廓展开成一条宽 width 的闭合带, 沿轮廓
+// (顺时针)的内法向偏移, 返回扁平 x,y 点对供 fillPolygonsSmooth 填充。
+//
+// 为什么填充而不是描边: 描边沿路径居中在元素边界上, 贴边那一半被元素裁剪 ——
+// 直边裁完恰好剩一整行像素(实心), 圆弧处的剩余覆盖则跨像素(抗锯齿变淡), 同一条
+// 虚线边框于是"直边粗、圆角细"; 加上每小段折线独立描边, 端点接缝还会重复覆盖。
+// 展开成贴边内侧 1px 的窄带后, 宽度只由几何决定, 处处一致, 且整条几何一次填充,
+// 重叠处只合成一次。
+func buttonDashBand(pts []buttonDashPoint, acc []float32, s, e, width float32) []float32 {
+	sec := make([]buttonDashPoint, 0, 16)
+	sec = append(sec, buttonPointAt(pts, acc, s))
+	for i := 1; i < len(pts); i++ {
+		if acc[i] <= s {
+			continue
+		}
+		if acc[i] >= e {
+			break
+		}
+		sec = append(sec, pts[i])
+	}
+	sec = append(sec, buttonPointAt(pts, acc, e))
+	if len(sec) < 2 {
+		return nil
+	}
+	inner := make([]buttonDashPoint, len(sec))
+	for i := range sec {
+		var tx, ty float32
+		switch i {
+		case 0:
+			tx, ty = sec[1].x-sec[0].x, sec[1].y-sec[0].y
+		case len(sec) - 1:
+			tx, ty = sec[i].x-sec[i-1].x, sec[i].y-sec[i-1].y
+		default: // 中心差分: 圆弧上取前后两点连线, 切线更平滑
+			tx, ty = sec[i+1].x-sec[i-1].x, sec[i+1].y-sec[i-1].y
+		}
+		if l := float32(math.Hypot(float64(tx), float64(ty))); l > 0 {
+			// 顺时针轮廓的内法向 = 切线右转 90°
+			nx, ny := -ty/l, tx/l
+			inner[i] = buttonDashPoint{sec[i].x + nx*width, sec[i].y + ny*width}
+		} else {
+			inner[i] = sec[i]
+		}
+	}
+	out := make([]float32, 0, (len(sec)*2+2)*2)
+	for _, q := range sec {
+		out = append(out, q.x, q.y)
+	}
+	for i := len(inner) - 1; i >= 0; i-- {
+		out = append(out, inner[i].x, inner[i].y)
+	}
+	return out
+}
+
+// buttonStrokeDashed 沿圆角轮廓画虚线描边。
+func buttonStrokeDashed(p *xui.Painter, hEle int, rc *xc.RECT, c xui.Corners, color xui.Color, dash, gap int32) {
 	if p == nil || color.IsNone() {
 		return
 	}
@@ -899,43 +984,37 @@ func buttonStrokeDashed(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Co
 		p.StrokeRoundCorners(rc, color, c, 1)
 		return
 	}
-	// 线宽用 2: 描边沿路径居中, 贴元素边的那一半会被裁剪 —— 1px 描边只剩半像素,
-	// 半透明抗锯齿后虚线细到几乎看不见(实测)。2px 的内半落在客户区内, 视觉上就是
-	// 一条实打实的 1px 虚线。
+	ivs := buttonDashIntervals(total, float32(dash), float32(gap))
+	// D2D 可用时走"每段展开成 1px 窄带 + 一次并集填充", 抗锯齿下粗细均匀;
+	// GDI 渲染或资源创建失败时回落到逐段描边(见 buttonStrokeDashedLines)。
+	figs := make([][]float32, 0, len(ivs))
+	for _, iv := range ivs {
+		if band := buttonDashBand(pts, acc, iv[0], iv[1], 1); len(band) >= 6 {
+			figs = append(figs, band)
+		}
+	}
+	if fillPolygonsSmooth(p, hEle, color, figs) {
+		return
+	}
+	buttonStrokeDashedLines(p, pts, acc, ivs, color)
+}
+
+// buttonStrokeDashedLines 是虚线描边的 GDI 回落: 沿采样点逐段 DrawLineF。
+// 线宽用 2: 描边沿路径居中, 贴元素边的那一半会被裁剪 —— 1px 描边只剩半像素,
+// 半透明抗锯齿后虚线细到几乎看不见(实测)。2px 的内半落在客户区内, 视觉上就是
+// 一条实打实的 1px 虚线。
+func buttonStrokeDashedLines(p *xui.Painter, pts []buttonDashPoint, acc []float32, ivs [][2]float32, color xui.Color) {
 	p.Draw.SetLineWidthF(2)
 	p.Draw.SetBrushColor(uint32(color))
-	at := func(d float32) buttonDashPoint {
-		// 二分找到 d 所在的采样段, 段内线性插值。
-		lo, hi := 0, len(acc)-1
-		for lo < hi {
-			mid := (lo + hi) / 2
-			if acc[mid] < d {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		i := lo
-		if i <= 0 {
-			return pts[0]
-		}
-		seg := acc[i] - acc[i-1]
-		t := float32(0)
-		if seg > 0 {
-			t = (d - acc[i-1]) / seg
-		}
-		a, b := pts[i-1], pts[i]
-		return buttonDashPoint{a.x + (b.x-a.x)*t, a.y + (b.y-a.y)*t}
-	}
-	for _, iv := range buttonDashIntervals(total, float32(dash), float32(gap)) {
+	for _, iv := range ivs {
 		// 一段虚线可能跨过圆弧, 必须沿着采样点逐段画 —— 直接连首尾会把圆角切成弦。
-		prev := at(iv[0])
+		prev := buttonPointAt(pts, acc, iv[0])
 		for i := 1; i < len(pts); i++ {
 			if acc[i] <= iv[0] {
 				continue
 			}
 			if acc[i] >= iv[1] {
-				end := at(iv[1])
+				end := buttonPointAt(pts, acc, iv[1])
 				p.Draw.DrawLineF(prev.x, prev.y, end.x, end.y)
 				break
 			}

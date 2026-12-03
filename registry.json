@@ -4,7 +4,7 @@
   "cliChange": "v0.14.0",
   "components": {
     "button": {
-      "files": ["button.go", "group.go", "textopt.go", "press.go", "cursor.go"],
+      "files": ["button.go", "d2dfill.go", "group.go", "textopt.go", "press.go", "cursor.go"],
       "deps": []
     },
     "button-group": {
@@ -224,7 +224,7 @@
       "deps": []
     },
     "input-group": {
-      "files": ["inputgroup.go", "input.go", "scrollbar.go", "group.go", "button.go", "kbd.go", "spinner.go", "textopt.go", "press.go", "cursor.go", "filedialog.go"],
+      "files": ["inputgroup.go", "input.go", "scrollbar.go", "group.go", "button.go", "d2dfill.go", "kbd.go", "spinner.go", "textopt.go", "press.go", "cursor.go", "filedialog.go"],
       "deps": ["menu"]
     },
     "input-otp": {
@@ -280,7 +280,7 @@
       "deps": ["button"]
     },
     "sidebar": {
-      "files": ["sidebar.go", "scrollarea.go", "scrollbar.go", "tooltip.go", "button.go", "group.go", "textopt.go", "press.go", "cursor.go"],
+      "files": ["sidebar.go", "scrollarea.go", "scrollbar.go", "tooltip.go", "button.go", "d2dfill.go", "group.go", "textopt.go", "press.go", "cursor.go"],
       "deps": []
     },
     "chart": {

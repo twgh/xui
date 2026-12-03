@@ -552,10 +552,15 @@ func (b *FloatButton) resolve(t *xui.Theme, st xui.State, hv float64) (bg, borde
 	return xui.Fade(t.Card, t.Muted, hv), t.Border, t.Foreground
 }
 
-// paintShadow 近似 antd 的三层投影: 外扩 3 层逐渐变淡的半透明黑, 整体下移 1px。
-// 自绘没有高斯模糊, 层数越多边缘越柔; 三层已经足够且每帧成本可忽略。
+// paintShadow 近似 antd 的三层投影: 外扩 4 层逐渐变淡的半透明黑, 整体下移 1px。
+// 自绘没有高斯模糊, 层数越多边缘越柔; 四层已经足够且每帧成本可忽略。
+//
+// 层数与偏移的口径: 外扩最大 4px + 下移 1px = 距元素边界 5px, 正好用满 floatButtonBand
+// (再多就被元素客户区裁掉)。早先只有 3 层且顶部外扩 = d-1, 最内层恰好贴边不外溢,
+// 顶部只有 2px 层次的柔光、底部有 4px, 视觉上就是"下面多、上面少"; 现在顶部也有
+// 3px 渐变, 只保留下移 1px 的落地感。
 func (b *FloatButton) paintShadow(p *xui.Painter, rc xc.RECT, radius int32) {
-	const layers = 3
+	const layers = 4
 	for i := layers; i >= 1; i-- {
 		d := int32(i)
 		r := xc.RECT{
@@ -564,7 +569,8 @@ func (b *FloatButton) paintShadow(p *xui.Painter, rc xc.RECT, radius int32) {
 			Right:  rc.Right + d,
 			Bottom: rc.Bottom + d + 1,
 		}
-		c := xui.RGBA(0, 0, 0, 10)
+		// 内层深、外层淡: 多层等 alpha 会让外缘出现一圈硬边
+		c := xui.RGBA(0, 0, 0, byte(14-2*i))
 		if b.shape == FloatButtonCircle {
 			p.Draw.SetBrushColor(uint32(c))
 			p.Draw.FillEllipse(&r)
