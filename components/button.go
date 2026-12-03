@@ -673,12 +673,15 @@ func (b *Button) resolve(t *xui.Theme, st xui.State, hv float64) (bg, border xui
 			bg, border = t.Input.ScaleAlpha(0.30), t.Input
 			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Input
 		}
-	case ButtonDashed: // antd dashed: 透明底 + 虚线边框, 悬停边框/文字转主色
+	case ButtonDashed: // 透明底 + 虚线边框, 悬停底色换 muted、边框提到 ring 档
+		// 悬停边框**不用主色**: 暗色主题的主色是近白(#e5e5e5), 整圈虚线会亮成一条白线,
+		// 比 shadcn 的 hover(只换 bg-accent, 边框不动)重得多。改用 ring 档 —— 亮色 #a3a3a3
+		// 比 border 深、暗色 #737373 比 input(15% 白)亮, 两套主题都是"提亮一档"的克制强调。
 		bg, border = t.Background, t.Border
-		bgHV, borderHV = t.Muted, t.Primary
-		if t.IsDark() { // 暗色与 outline 同口径, 只把悬停边框换成主色
+		bgHV, borderHV = t.Muted, t.Ring
+		if t.IsDark() { // 暗色与 outline 同口径, 悬停只换底色 + 边框提到 ring
 			bg, border = t.Input.ScaleAlpha(0.30), t.Input
-			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Primary
+			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Ring
 		}
 	case ButtonGhost: // hover:bg-muted
 		bg, border = xui.None, xui.None
@@ -1130,11 +1133,9 @@ func (b *Button) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		b.strokeBorder(p, &shell, corners, border)
 	}
 
+	// 虚线按钮悬停不再把文字也转主色: 边框已提到 ring 档, 文字再变会显得整块都在"发光";
+	// 保持前景色, 只让边框与底色随过渡变化(同 shadcn outline hover 的口径)。
 	fore := b.textColor(t, st)
-	// 虚线按钮悬停时文字也转主色(antd 的 colorPrimaryHover), 与边框同步过渡。
-	if b.variant == ButtonDashed && !st.Disabled && (st.Hover || st.Pressed) {
-		fore = xui.Fade(fore, t.Primary, hv)
-	}
 	// 加载态相位: 运行时按墙钟算并驱动重绘, 组件只取相位画旋转图标。
 	// 只在加载中调用, 普通按钮的绘制路径不碰动画状态的锁。
 	phase := 0.0
