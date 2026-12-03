@@ -673,15 +673,21 @@ func (b *Button) resolve(t *xui.Theme, st xui.State, hv float64) (bg, border xui
 			bg, border = t.Input.ScaleAlpha(0.30), t.Input
 			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Input
 		}
-	case ButtonDashed: // 透明底 + 虚线边框, 悬停底色换 muted、边框提到 ring 档
-		// 悬停边框**不用主色**: 暗色主题的主色是近白(#e5e5e5), 整圈虚线会亮成一条白线,
-		// 比 shadcn 的 hover(只换 bg-accent, 边框不动)重得多。改用 ring 档 —— 亮色 #a3a3a3
-		// 比 border 深、暗色 #737373 比 input(15% 白)亮, 两套主题都是"提亮一档"的克制强调。
+	case ButtonDashed: // 透明底 + 虚线边框, 悬停底色换 muted、边框提亮一档
+		// 悬停强调色分两种口径:
+		//   ① 自定义彩色主色(如自定义绿/蓝) —— 跟 antd 一样转主色, 虚线才体现主题色;
+		//   ② 默认灰阶主色(亮色近黑 #171717 / 暗色近白 #e5e5e5) —— 转主色就是一条纯黑/
+		//      纯白线(暗色下比同屏文字还亮, 实测过), 改用 ring 档(亮 #a3a3a3 / 暗 #737373)
+		//      做"提亮一档"的克制强调。
+		accent := t.Ring
+		if colorSpread(t.Primary) >= 24 {
+			accent = t.Primary
+		}
 		bg, border = t.Background, t.Border
-		bgHV, borderHV = t.Muted, t.Ring
-		if t.IsDark() { // 暗色与 outline 同口径, 悬停只换底色 + 边框提到 ring
+		bgHV, borderHV = t.Muted, accent
+		if t.IsDark() { // 暗色与 outline 同口径, 悬停只换底色 + 边框提亮
 			bg, border = t.Input.ScaleAlpha(0.30), t.Input
-			bgHV, borderHV = t.Input.ScaleAlpha(0.50), t.Ring
+			bgHV, borderHV = t.Input.ScaleAlpha(0.50), accent
 		}
 	case ButtonGhost: // hover:bg-muted
 		bg, border = xui.None, xui.None
@@ -767,6 +773,29 @@ const (
 )
 
 // strokeBorder 按变体描边: 虚线按钮走自绘虚线段, 其余是常规圆角描边。
+// colorSpread 返回颜色 RGB 通道的极差(0 = 纯灰阶)。用来区分"自定义彩色主色"与
+// 主题默认的黑白主色: 后者在暗色下是近白, 拿它做悬停描边会亮成一条白线。
+func colorSpread(c xui.Color) int {
+	r, g, b, a := c.RGBA()
+	if a == 0 {
+		return 0
+	}
+	mx, mn := r, r
+	if g > mx {
+		mx = g
+	}
+	if b > mx {
+		mx = b
+	}
+	if g < mn {
+		mn = g
+	}
+	if b < mn {
+		mn = b
+	}
+	return int(mx - mn)
+}
+
 func (b *Button) strokeBorder(p *xui.Painter, rc *xc.RECT, c xui.Corners, color xui.Color) {
 	if b.variant == ButtonDashed {
 		buttonStrokeDashed(p, b.Handle, rc, c, color, buttonDash, buttonGap)
