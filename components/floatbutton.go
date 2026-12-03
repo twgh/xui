@@ -581,20 +581,31 @@ func (b *FloatButton) paintShadow(p *xui.Painter, rc xc.RECT, radius int32) {
 }
 
 // paintContent 画图标与(方形的)文字。
-func (b *FloatButton) paintContent(p *xui.Painter, t *xui.Theme, rc xc.RECT, fore xui.Color) {
+//
+// 排版一律用**未按下**的 rc, 再把按下位移 dyPhys(画布物理像素)单独加给图标与文字:
+// 壳体的下移量在 150% DPI 下会被取整成 1 或 2 物理像素, 而图标盒 / 文字排版各自取整
+// 的相位不同 —— 若让内容直接按已下移的逻辑矩形排版, 就会出现"图标和文字没跟壳体一起
+// 下沉"(同 Button 的 press.go 口径, 见 DESIGN 第八节 88)。
+func (b *FloatButton) paintContent(p *xui.Painter, t *xui.Theme, rc xc.RECT, fore xui.Color,
+	dyPhys int32, scale float64) {
 	if b.icon == "" && b.content == "" {
 		return
+	}
+	// 文字走浮点矩形, 物理位移要换回逻辑量; 图标直接用物理偏移(IconRotatedOffset)。
+	dyLog := float32(0)
+	if dyPhys != 0 {
+		if scale <= 0 {
+			scale = 1
+		}
+		dyLog = float32(dyPhys) / float32(scale)
 	}
 	isz := b.iconLength()
 	cx := (rc.Left + rc.Right) / 2
 	cy := (rc.Top + rc.Bottom) / 2
 	drawIcon := func(left int32) {
 		ir := xc.RECT{Left: left, Top: cy - isz/2, Right: left + isz, Bottom: cy + isz/2}
-		if b.iconAngle != 0 {
-			p.IconRotated(b.icon, &ir, fore, 2, b.iconAngle)
-			return
-		}
-		p.Icon(b.icon, &ir, fore, 2)
+		// angle=0 时等同于 Icon; 统一走 Offset 版本好让按下位移与 Button 同口径
+		p.IconRotatedOffset(b.icon, &ir, fore, 2, b.iconAngle, 0, dyPhys)
 	}
 	// 圆形只放图标; 方形带文字时按"图标 + 间距 + 文字"整体居中。
 	if b.shape == FloatButtonCircle || b.content == "" {
@@ -633,9 +644,9 @@ func (b *FloatButton) paintContent(p *xui.Painter, t *xui.Theme, rc xc.RECT, for
 		dy := textVDy(b.content)
 		rcF := xc.RECTF{
 			Left:   float32(x),
-			Top:    float32(rc.Top) - dy,
+			Top:    float32(rc.Top) - dy + dyLog,
 			Right:  float32(x + tw + 2),
-			Bottom: float32(rc.Bottom) - dy,
+			Bottom: float32(rc.Bottom) - dy + dyLog,
 		}
 		p.TextF(b.content, &rcF, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
 	}
@@ -693,9 +704,15 @@ func (b *FloatButton) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	hv := xui.Hover(hEle, (st.Hover || st.Pressed) && !st.Disabled)
 	// 按下整体下沉 1px。元素四周有 5px 留白, 不需要像 Button 那样额外加高。
+	// 内容按**未按下**的 baseVisual 排版, 再统一加壳体的实际物理位移 contentDy ——
+	// 与 Button 同一口径(见 press.go 的 shellPressShift), 否则 150% DPI 下图标/文字
+	// 与壳体各自取整的相位不同, 看起来没有一起下沉。
+	baseVisual := visual
+	contentDy := int32(0)
 	if st.Pressed && !st.Disabled {
 		visual.Top += pressShift
 		visual.Bottom += pressShift
+		contentDy = shellPressShift(p, baseVisual, visual)
 	}
 	radius := (visual.Bottom - visual.Top) / 2
 	if b.shape == FloatButtonSquare {
@@ -720,7 +737,7 @@ func (b *FloatButton) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if !border.IsNone() {
 		p.StrokeRound(&visual, border, radius, 1)
 	}
-	b.paintContent(p, t, visual, fore)
+	b.paintContent(p, t, baseVisual, fore, contentDy, p.Scale)
 	b.paintBadge(p, t, visual)
 	return 0
 }
