@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
@@ -34,6 +35,15 @@ const (
 	DataAlignRight                   // 右对齐(金额 / 数字列)
 )
 
+// TableCell 是单元格里的真实控件(TableColumn.Cell 的返回值)。
+type TableCell struct {
+	// Handle 是控件根元素句柄。
+	Handle int
+	// Sync 把某行数据刷进控件。row 是 List 行号, col 是 Table 列号。
+	// 模板实例新建后、每次复用(滚动)、以及数据刷新时都会调用。
+	Sync func(row, col int32)
+}
+
 // TableColumn 表格列定义。
 type TableColumn struct {
 	Title string
@@ -42,6 +52,13 @@ type TableColumn struct {
 	Width int32
 	// Align 原生文本的对齐方式(默认左对齐)。
 	Align DataAlign
+	// Cell 用真实控件呈现该列(取代原生文本): 开关 / 下拉 / 输入这类需要焦点、键盘
+	// 与弹层的交互用控件, 静态外观仍走文本或调用方自绘。
+	//
+	// host 是该单元格的宿主 layout 元素句柄(文本列仍是 shapeText, 控件列是空 layout),
+	// 每个可见行调用一次; 滚动复用同一实例, 不会重建, 所以控件状态在 Sync 里按当前
+	// 行重刷。控件挂在宿主下, 随行滚动、超出表体时由原生 List 裁切。
+	Cell func(host int) *TableCell
 }
 
 // Table 是 shadcn 风格的多列表格: 表头 + 数据行 + 行悬浮 / 选中。
@@ -77,6 +94,16 @@ type Table struct {
 	// 同样必须走组件内部回调: 另注册 AddEvent_List_DrawItem 会被本组件的行底色盖掉。
 	// 回调里要自带文字/图标 —— 富单元格的原生文本由调用方清空(见 8.168)。
 	onCellExtra func(p *xui.Painter, rc xc.RECT, row, col int32, hover bool)
+	// cellTextColor 给普通单元格的原生文本取色(DataTable 的 DataColumn.TextColor):
+	// row 是 List 行号, col 是 Table 列号; ok=false 用主题前景色。模板创建 / 复用
+	// (滚动)时调用, 所以排序 / 筛选 / 编辑后重建行会自然跟上新值。
+	cellTextColor func(row, col int32) (xui.Color, bool)
+	// cellWidgets 保存"宿主元素 → 控件实例": 项模板实例在滚动时会被复用(同一个宿主
+	// 换成另一行), 所以控件只建一次, 每次复用只把新行数据 Sync 进去。
+	cellWidgets map[int]*tableCellEntry
+	// customTemplate 记录项模板已经是本组件生成的 XML(一旦用过控件列就常驻):
+	// 列重建时要把新列结构重新生成一份, 不能再退回原生默认模板。
+	customTemplate bool
 	// hdrRects 缓存各表头单元格的矩形(元素客户区坐标), 由 onHeaderDrawItem 填入 ——
 	// 表头点击回调不带坐标, 要按点击的列定位弹层(菜单不能跟着鼠标松开处跑)就靠它。
 	hdrRects []xc.RECT
@@ -184,6 +211,9 @@ func NewTable(x, y, cx, cy int32, hParent int, cols []TableColumn, opts ...Table
 	}
 	t.pickAutoCol()
 
+	// 控件列需要自定义项模板(每列一个单元格宿主), 必须在 CreateAdapter 之前设好;
+	// 没有控件列时保留原生默认模板, 不改变既有表格的行为。
+	t.applyCellTemplate()
 	// 数据适配器: 表头与列表项各一个(List 不挂适配器就是空壳)
 	t.CreateAdapterHeader()
 	t.CreateAdapter(int32(len(cols)))
@@ -283,6 +313,7 @@ func (t *Table) SetCell(row, col int32, text string) *Table {
 	}
 	t.SetItemText(row, col, text)
 	t.RefreshRow(row)
+	t.syncRowWidgets(row, false)
 	t.Redraw(false)
 	return t
 }
@@ -326,6 +357,7 @@ func (t *Table) setVirtualRows(n int32, cellText func(row, col int32) string) *T
 	}
 	t.virtualText = cellText
 	t.RefreshData()
+	t.syncCellWidgets()
 	t.relayout(false)
 	t.Redraw(false)
 	return t
@@ -337,6 +369,7 @@ func (t *Table) refreshVirtual() *Table {
 		return t
 	}
 	t.RefreshData()
+	t.syncCellWidgets()
 	t.Redraw(false)
 	return t
 }
@@ -347,6 +380,7 @@ func (t *Table) Columns() int32 { return int32(len(t.cols)) }
 // Clear 清空所有行。
 func (t *Table) Clear() *Table {
 	t.DeleteRowAll()
+	t.clearCellWidgets() // 模板实例随行删除, 宿主句柄全部作废
 	t.relayout(false)
 	t.Redraw(false)
 	return t
@@ -459,8 +493,134 @@ func (t *Table) Refresh() *Table {
 	}
 	t.relayout(false)
 	t.RefreshData()
+	t.syncCellWidgets()
 	t.Redraw(false)
 	return t
+}
+
+// ===== 控件列(单元格里的真实控件) =====
+//
+// 原生 List 的单元格模板默认只有 shapeText; 要让开关 / 下拉这类真实控件落进单元格,
+// 需要两类支持:
+//   - 项模板: 每列一个 layoutEleUI 宿主, 控件列不铺文本 —— 由本组件按列生成 XML
+//     (cellItemTemplateXML), 必须在 CreateAdapter / AddColumnText 之前设好;
+//   - 生命周期: 模板实例按可见行创建、滚动时复用(同一宿主换行), 所以控件只建一次,
+//     之后每次"新建 / 复用 / 数据刷新"都把当前行数据 Sync 进控件。
+
+// tableCellEntry 是一条"宿主 → 控件"的实例记录。
+type tableCellEntry struct {
+	cell    *TableCell
+	lastRow int32 // 上一次同步的行, 用于识别"实例被复用到了另一行"
+}
+
+// hasCellColumns 报告是否有列声明了真实控件。
+func (t *Table) hasCellColumns() bool {
+	for i := range t.cols {
+		if t.cols[i].Cell != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// applyCellTemplate 在需要时把项模板换成按当前列结构生成的 XML。
+// 调用点必须在 CreateAdapter / AddColumnText 之前(原生要求), 且 customTemplate 一旦
+// 置位就不再退回默认模板 —— 列重建后要能继续用同一份结构, 否则控件列会被旧模板吃掉。
+func (t *Table) applyCellTemplate() {
+	if !t.hasCellColumns() && !t.customTemplate {
+		return
+	}
+	if t.SetItemTemplateXMLFromString(t.cellItemTemplateXML()) {
+		t.customTemplate = true
+	}
+}
+
+// cellItemTemplateXML 按当前列生成 List 项模板: 每个可见列一个 layoutEleUI;
+// 文本列铺 shapeText(itemID=1, 绑定 nameN), 控件列只留空宿主。
+func (t *Table) cellItemTemplateXML() string {
+	var b strings.Builder
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<head />\n<xc_template_list>\n\t<listHeader_item>\n")
+	for i := range t.cols {
+		b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"true\" layout.horizon=\"true\" layout.alignH=\"left\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
+		fmt.Fprintf(&b, "\t\t\t<shapeText itemID=\"1\" content=\"{binding field=name%d}\" layout.width=\"fill\" layout.height=\"fill\" />\n", i+1)
+		b.WriteString("\t\t</layoutEleUI>\n")
+	}
+	b.WriteString("\t</listHeader_item>\n\t<list_Item>\n")
+	for i, c := range t.cols {
+		if c.Cell != nil {
+			// 控件宿主: 不铺文本, 控件由 Go 侧建在这层 layout 下(见 syncRowWidgets)。
+			b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"false\" layout.horizon=\"false\" layout.alignH=\"center\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\" />\n")
+			continue
+		}
+		b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"true\" layout.horizon=\"true\" layout.alignH=\"left\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
+		fmt.Fprintf(&b, "\t\t\t<shapeText itemID=\"1\" content=\"{binding field=name%d}\" layout.width=\"fill\" layout.height=\"fill\" />\n", i+1)
+		b.WriteString("\t\t</layoutEleUI>\n")
+	}
+	b.WriteString("\t</list_Item>\n</xc_template_list>")
+	return b.String()
+}
+
+// syncRowWidgets 为一行里所有控件列建/同步控件。reused 表示本次是模板复用
+// (不是新建), 用来在实例已经换行时把焦点交回表格。
+func (t *Table) syncRowWidgets(row int32, reused bool) {
+	if row < 0 || row >= t.Rows() {
+		return
+	}
+	for i := range t.cols {
+		col := t.cols[i]
+		if col.Cell == nil {
+			continue
+		}
+		host := t.GetTemplateObject(row, int32(i), 0)
+		if host == 0 {
+			continue
+		}
+		if t.cellWidgets == nil {
+			t.cellWidgets = make(map[int]*tableCellEntry)
+		}
+		e := t.cellWidgets[host]
+		if e == nil {
+			cell := col.Cell(host)
+			if cell == nil || cell.Handle == 0 {
+				continue
+			}
+			e = &tableCellEntry{cell: cell, lastRow: -1}
+			t.cellWidgets[host] = e
+		}
+		if e.cell.Sync != nil {
+			e.cell.Sync(row, int32(i))
+		}
+		// 复用的是"另一个数据行": 焦点若还留在控件上会跟着实例跑到新行, 交回表格。
+		if reused && e.lastRow >= 0 && e.lastRow != row && xc.XEle_IsFocus(e.cell.Handle) {
+			t.SetFocus()
+		}
+		e.lastRow = row
+	}
+}
+
+// syncCellWidgets 把当前可见行的控件状态重刷一遍(数据原地变化 / 刷新后调用)。
+// 只扫可视行: 不可见行没有模板实例, 滚动进来时会在 onTempCreate 里同步。
+func (t *Table) syncCellWidgets() {
+	if len(t.cellWidgets) == 0 {
+		return
+	}
+	start, end := int32(0), int32(-1)
+	t.GetVisibleRowRange(&start, &end)
+	if start < 0 {
+		start = 0
+	}
+	if end >= t.Rows() {
+		end = t.Rows() - 1
+	}
+	for r := start; r <= end; r++ {
+		t.syncRowWidgets(r, false)
+	}
+}
+
+// clearCellWidgets 丢掉实例表。模板实例已被删除(清行 / 重建列)或即将被替换时调用,
+// 控件本身随模板实例一起销毁, 这里只清引用。
+func (t *Table) clearCellWidgets() {
+	t.cellWidgets = nil
 }
 
 // ===== 布局 / 主题 =====
@@ -503,6 +663,9 @@ func (t *Table) SetColumns(cols []TableColumn) *Table {
 	t.dragSwallowClick = false
 	t.DeleteRowAll()
 	t.DeleteColumnAll()
+	t.clearCellWidgets() // 旧模板实例已随行列删除
+	// 列结构变了, 控件宿主也要按新列重排; 顺序必须是"删完列之后、加列之前"。
+	t.applyCellTemplate()
 	w := t.GetWidth()
 	for i, c := range cols {
 		t.AddColumnText(t.colWidth(int32(i), w, t.sbWide), fmt.Sprintf("name%d", i+1), c.Title)
@@ -631,6 +794,10 @@ func (t *Table) onTempCreate(hEle int, pItem *xc.List_Item_, nFlag int32, pbHand
 			}
 		}
 	}
+	// 控件列: 新建实例时建控件, 复用 / 数据刷新时只同步当前行。
+	if t.hasCellColumns() {
+		t.syncRowWidgets(pItem.Index, nFlag == 2)
+	}
 	return 0
 }
 
@@ -643,7 +810,13 @@ func (t *Table) styleCell(row, col int32, th *xui.Theme) {
 		return
 	}
 	font := xui.FontHandle(th.FontDefault)
-	xc.XShapeText_SetTextColor(h, uint32(th.Foreground))
+	color := th.Foreground
+	if t.cellTextColor != nil {
+		if c, ok := t.cellTextColor(row, col); ok {
+			color = c
+		}
+	}
+	xc.XShapeText_SetTextColor(h, uint32(color))
 	if font != 0 {
 		xc.XShapeText_SetFont(h, font)
 	}

@@ -95,6 +95,20 @@ type DataColumn struct {
 	// 自绘列也能编辑 —— 编辑期间该格的自绘内容会让位给输入框; 行操作列这类
 	// "画按钮"的列应该设成只读。
 	ReadOnly bool
+	// TextColor 按值决定该列普通文本的颜色(仅对未设 Render 的列生效); 返回
+	// xui.None = 用主题前景色。取色发生在原生单元格模板创建 / 复用(滚动)时,
+	// 回调里只有 Row / Col / Text 可用 —— Rc / Hover / Selected 还没有值。
+	// 需要随悬停 / 选中换色时改用 Render 自绘。
+	TextColor func(cell DataCell) xui.Color
+	// Cell 用真实控件呈现该列(与 Render 二选一): 开关 / 下拉这类需要焦点、键盘和
+	// 弹层的交互用控件, 静态外观仍用 Render 自绘。行操作这类"画按钮"的列不要用
+	// Cell —— 每行一个真实控件, 只是显示一排按钮的话自绘更省。
+	//
+	// 控件列自动按只读处理(双击不弹输入框), OnCellClick 也不会为它触发 —— 点击由
+	// 控件自己消费。host 是单元格宿主元素句柄, 每个可见行调用一次, 滚动复用同一实例;
+	// 控件状态在每行的 Sync 里按当前数据重刷。开关 / 下拉直接用 SwitchCell /
+	// SelectCell 构造。
+	Cell func(host int) DataCellControl
 }
 
 // DataFilterOption 是一个分面筛选项: 与单元格**原始文本**相等即命中。
@@ -555,7 +569,32 @@ func (d *DataTable) tableColumns() []TableColumn {
 	}
 	for _, ci := range d.visible {
 		c := d.cols[ci]
-		tc = append(tc, TableColumn{Title: c.Title, Width: c.Width, Align: c.Align})
+		col := TableColumn{Title: c.Title, Width: c.Width, Align: c.Align}
+		if c.Cell != nil {
+			ci, build := ci, c.Cell
+			col.Cell = func(host int) *TableCell {
+				ctl := build(host)
+				if ctl.Handle == 0 {
+					return nil
+				}
+				return &TableCell{
+					Handle: ctl.Handle,
+					Sync: func(row, _ int32) {
+						raw := d.rawRow(row)
+						if raw < 0 || ctl.Sync == nil {
+							return
+						}
+						ctl.Sync(DataCell{
+							Row:    raw,
+							Col:    ci,
+							Text:   d.cellText(raw, ci),
+							DTable: d,
+						})
+					},
+				}
+			}
+		}
+		tc = append(tc, col)
 	}
 	return tc
 }
@@ -570,6 +609,12 @@ func (d *DataTable) colAt(tcol int32) int {
 		return -1
 	}
 	return d.visible[i]
+}
+
+// colReadOnly 报告该列是否不可编辑: 显式 ReadOnly, 或用真实控件呈现(Cell) ——
+// 控件自己处理交互, 再叠一个输入框只会互相盖住。
+func (d *DataTable) colReadOnly(ci int) bool {
+	return ci >= 0 && ci < len(d.cols) && (d.cols[ci].ReadOnly || d.cols[ci].Cell != nil)
 }
 
 func (d *DataTable) buildTable() {
@@ -590,6 +635,7 @@ func (d *DataTable) buildTable() {
 
 	d.table.onHeaderExtra = d.paintHeaderExtra
 	d.table.onCellExtra = d.paintCell
+	d.table.cellTextColor = d.columnTextColor
 	// 只有能排序 / 能隐藏的列表头才画悬停底色、才可拖拽换位(操作列 NoHide 不动)。
 	d.table.onHeaderActive = func(tcol int32) bool {
 		ci := d.colAt(tcol)
@@ -660,7 +706,7 @@ func (d *DataTable) buildTable() {
 		ci := d.colAt(sub)
 		// 固定选项列: 单击弹菜单(等左键松开后再弹, 避开这次点击的松开), 不再触发
 		// 行/单元格点击 —— 这一下就是"打开下拉"。
-		if d.editEnabled && ci >= 0 && !d.cols[ci].ReadOnly && len(d.cols[ci].EditOptions) > 0 {
+		if d.editEnabled && ci >= 0 && !d.colReadOnly(ci) && len(d.cols[ci].EditOptions) > 0 {
 			d.commitCellEdit(true) // 上一格文本编辑先落盘
 			if rc, ok := d.cellRectFor(row, sub); ok {
 				*pbHandled = true
@@ -669,10 +715,16 @@ func (d *DataTable) buildTable() {
 			return 0
 		}
 		if !d.selectOn {
+			// 非勾选模式不吞按下消息(原生 List 照常选中行), 但单元格点击照样上报 ——
+			// 点开详情这类交互不该被"必须开勾选"绑住。控件列(Cell)不上报: 点击由控件
+			// 自己消费, 再回调一次会变成双重处理。
+			if ci >= 0 && d.onCell != nil && d.cols[ci].Cell == nil {
+				d.onCell(raw, ci)
+			}
 			return 0
 		}
 		*pbHandled = true
-		if ci >= 0 && d.onCell != nil {
+		if ci >= 0 && d.onCell != nil && d.cols[ci].Cell == nil {
 			d.onCell(raw, ci)
 		}
 		if d.onRow != nil {
@@ -843,6 +895,18 @@ func (d *DataTable) SetEmptyText(s string) *DataTable {
 func (d *DataTable) SetRows(rows [][]string) *DataTable {
 	d.rows = rows
 	d.apply(true)
+	return d
+}
+
+// SetCellValue 写回一个单元格的原始文本并重算视图(排序 / 筛选 / 页脚跟着更新,
+// 当前页不变)。控件列(DataColumn.Cell)的 onChange 里改完外部数据后调用它, 数据源
+// 才和控件上看到的值一致 —— 内置的 SwitchCell / SelectCell 会把回调延后到事件派发
+// 结束之后, 所以在回调里重建行是安全的。
+func (d *DataTable) SetCellValue(row, col int, v string) *DataTable {
+	if row < 0 || row >= len(d.rows) || col < 0 || col >= len(d.cols) {
+		return d
+	}
+	d.setCellValue(row, col, v)
 	return d
 }
 
@@ -1107,8 +1171,9 @@ func (d *DataTable) OnRowClick(fn func(row int)) *DataTable {
 	return d
 }
 
-// OnCellClick 注册单元格点击回调(需要 WithDataTableSelection, 这一模式下原生 List
-// 的单选被接管)。row 是原始行下标, col 是 d.cols 下标 —— 行操作列靠它区分。
+// OnCellClick 注册单元格点击回调。row 是原始行下标, col 是 d.cols 下标(含隐藏列) ——
+// 行操作 / 打开详情面板这类交互靠它区分。勾选模式下原生 List 的单选被接管; 非勾选
+// 模式下原生仍会选中行, 但单元格回调同样会触发。
 func (d *DataTable) OnCellClick(fn func(row, col int)) *DataTable {
 	d.onCell = fn
 	return d
@@ -1698,7 +1763,7 @@ func (d *DataTable) virtualCellText(row, tcol int32) string {
 		return ""
 	}
 	ci := d.colAt(tcol)
-	if ci < 0 || d.cols[ci].Render != nil {
+	if ci < 0 || d.cols[ci].Render != nil || d.cols[ci].Cell != nil {
 		return ""
 	}
 	return d.cellText(raw, ci)
@@ -1773,7 +1838,7 @@ func (d *DataTable) beginCellEdit(pt *xc.POINT) bool {
 		return false
 	}
 	ci := d.colAt(sub)
-	if ci < 0 || d.cols[ci].ReadOnly {
+	if ci < 0 || d.colReadOnly(ci) {
 		return false
 	}
 	raw := d.rawRow(row)
@@ -2064,7 +2129,8 @@ func (d *DataTable) render() {
 		}
 		for _, ci := range d.visible {
 			// 自绘列不写原生文本: 原生 shape text 会在自绘内容上再叠一层(见 DESIGN 8.168)。
-			if ci >= 0 && ci < len(d.cols) && d.cols[ci].Render != nil {
+			// 控件列(单元格里是真实控件)同样不写文本。
+			if ci >= 0 && ci < len(d.cols) && (d.cols[ci].Render != nil || d.cols[ci].Cell != nil) {
 				cells = append(cells, "")
 				continue
 			}
@@ -2254,7 +2320,11 @@ func (d *DataTable) paintCell(p *xui.Painter, rc xc.RECT, row, tcol int32, hover
 	if ci < 0 || ci >= len(d.cols) {
 		return
 	}
-	if fn := d.cols[ci].Render; fn != nil {
+	col := d.cols[ci]
+	if col.Cell != nil {
+		return // 控件列: 内容由单元格里的真实控件负责
+	}
+	if fn := col.Render; fn != nil {
 		fn(p, DataCell{
 			Row:      raw,
 			Col:      ci,
@@ -2264,7 +2334,26 @@ func (d *DataTable) paintCell(p *xui.Painter, rc xc.RECT, row, tcol int32, hover
 			Selected: selected,
 			DTable:   d,
 		})
+		return
 	}
+}
+
+// columnTextColor 是 Table.cellTextColor 的实现: 把原生行 / 列下标翻回原始数据行与
+// DataColumn, 再交给 DataColumn.TextColor 取色。
+func (d *DataTable) columnTextColor(row, tcol int32) (xui.Color, bool) {
+	ci := d.colAt(tcol)
+	if ci < 0 || ci >= len(d.cols) || d.cols[ci].TextColor == nil || d.cols[ci].Cell != nil {
+		return xui.None, false
+	}
+	raw := d.rawRow(row)
+	if raw < 0 {
+		return xui.None, false
+	}
+	c := d.cols[ci].TextColor(DataCell{Row: raw, Col: ci, Text: d.cellText(raw, ci)})
+	if c.IsNone() {
+		return xui.None, false
+	}
+	return c, true
 }
 
 // paintCheckBox 在矩形内居中画一个复选框(勾选 / 不确定态), 视觉对齐 Checkbox 组件:

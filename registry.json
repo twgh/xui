@@ -148,8 +148,8 @@
       "deps": ["label"]
     },
     "data-table": {
-      "files": ["datatable.go", "datatablefacet.go"],
-      "deps": ["table", "input", "button", "label", "select", "menu", "command", "popover"]
+      "files": ["datatable.go", "datatablefacet.go", "datatablecell.go"],
+      "deps": ["table", "input", "button", "label", "select", "switch", "menu", "command", "popover"]
     },
     "tree": {
       "files": ["tree.go", "scrollbar.go"],

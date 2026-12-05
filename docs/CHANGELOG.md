@@ -5,6 +5,17 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **DataTable 单元格真实控件(XML 项模板 + 宿主 layout)**(2026-12-05, DESIGN 第四节语义表 / 第八节 223):
+  - **新增**: `DataColumn.Cell` 用真实控件呈现单元格; 内置 `SwitchCell` / `SelectCell`(开关 / 下拉); `TableColumn.Cell` + 内部按列生成的 List 项模板(每列一个宿主 layout, 控件只建一次、滚动复用时按新行同步); `DataTable.SetCellValue` 写回单格并重算视图; `Switch.setCheckedSilently` 让数据刷新不播滑块动画。
+  - **行为**: 控件列自动只读(双击不弹输入框), 点击由控件消费、`OnCellClick` 不再为它触发; 列显隐 / 换序走既有的 `SetColumns` 重建路径, 模板与控件一起重建。自绘版开关 / 下拉(`PaintSwitchCell` / `PaintSelectCell`)不再保留 —— 交互一律走控件; 徽章 / 图标文字继续用绘制助手。
+  - **demo**: 数据页状态列改真实下拉、启用列改真实开关; 优先级列保留自绘 + 固定选项菜单做对照。
+  - **验收**: 点击开关 / 下拉可交互且回调里重建表格不崩; 列隐藏/显示、排序、翻页、虚表(300 行)后控件与行数据一致; `go build ./...` / `go test ./...` / 逐组件安装编译(data-table 闭包 + `add --all`)全绿。
+
+- ✅ **DataTable 单元格增强(按值上色 / 单元格控件助手)**(2026-12-04):
+  - **新增**: `DataColumn.TextColor` 按值给普通列上色(取色发生在原生单元格模板创建 / 滚动复用时); `OnCellClick` 不再要求 `WithDataTableSelection`(非勾选模式也上报单元格点击); 新文件 `datatablecell.go` 提供 `PaintBadgeCell` / `PaintIconTextCell` 两个只读绘制助手, registry 的 data-table 闭包已补登该文件。
+  - **demo**: 数据页状态列改为下拉框外观(单击弹固定选项菜单)、新增"启用"开关列(点击翻转)。
+  - **验收**: 开关列点击可翻转, 状态列弹选项菜单; `go build ./...` / `go test ./...` 全绿。
+
 - ✅ **虚线按钮暗色下的悬停边框不再亮成白线**(2026-12-03, DESIGN 第四节语义表 / 第八节 221):
   - **现象**: 暗色主题里鼠标停在虚线按钮上, 整圈虚线从暗灰突然变成接近纯白(比同屏文字还抢眼), 不像 shadcn 的 hover 观感。
   - **根因**: 悬停边框用的是主题**主色**, 而暗色主题的主色是近白 `#e5e5e5`(shadcn 里 primary 就是白) —— 静止态是 input 15% 白(约 `#3a3a3a`), 一悬停直接跳到最亮档。亮色主题的主色是近黑, 所以那边看不出问题。

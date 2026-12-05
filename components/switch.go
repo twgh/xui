@@ -164,6 +164,22 @@ func (s *Switch) SetChecked(v bool) *Switch {
 	return s
 }
 
+// setCheckedSilently 直接落位, 不跑过渡。给"把数据刷进控件"的场景用(表格单元格
+// 模板复用 / 数据刷新): 那不是一次用户交互, 让滑块在滚动时滑一下会穿帮。
+func (s *Switch) setCheckedSilently(v bool) {
+	if s == nil {
+		return
+	}
+	s.SetCheck(v)
+	s.slideSeq++ // 停掉进行中的过渡, 否则它还会继续写 thumbPos
+	if v {
+		s.thumbPos = 1
+	} else {
+		s.thumbPos = 0
+	}
+	s.Redraw(false)
+}
+
 // slideTo 让滑块从当前位置过渡到目标端(对应 switch.tsx 的 thumb transition-transform)。
 //
 // 用运行时 PresenceOnce: 每次切换开始一段**新键**过渡(复用键会命中已到位条目, 动画

@@ -19,13 +19,30 @@ func buildDataPage(body *widget.LayoutEle) {
 	_, v := stretchCard(colStretch(r.Handle, 3, gap).Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "数据表格", v.Handle))
 	xui.ItemFill(ui.NewLabel(0, 0, 0, 40, "DataTable(tasks): 勾选 / 分面 / 列头菜单 / 视图; Shift 多列排序与跨页全选, 拖拽表头换列; "+
-		"文本列双击编辑(Enter / 失焦提交, Esc 取消); 状态 / 优先级单击弹固定选项菜单。", v.Handle).SetMuted().SetAutoWrap())
+		"文本列双击编辑(Enter / 失焦提交, Esc 取消); 状态列是真实下拉框、启用列是真实开关(控件列只读), 优先级单击弹固定选项菜单。", v.Handle).SetMuted().SetAutoWrap())
 	xui.ItemFillHeight(v) // 内容区占满卡片剩余高度
-	dt := ui.NewDataTable(0, 0, 0, 0, v.Handle, []ui.DataColumn{
+	// 每行的开关状态(演示单元格里的真实开关, 不进 demoTask 结构)。
+	enabled := make([]bool, len(demoTasks))
+	for i := range enabled {
+		enabled[i] = i%4 != 0
+	}
+	var dt *ui.DataTable
+	dt = ui.NewDataTable(0, 0, 0, 0, v.Handle, []ui.DataColumn{
 		{Title: "任务", Width: 92, Sortable: true, Render: taskIDCell},
 		{Title: "标题", Sortable: true, Render: taskTitleCell}, // Width<=0: 占满剩余宽度
-		{Title: "状态", Width: 104, Sortable: true, Render: taskStatusCell,
-			EditOptions: []string{"待办", "进行中", "已完成", "已取消"},
+		{Title: "状态", Width: 116, Sortable: true,
+			// 每行一个真实的 xui.Select(sm): 点开是真正的弹层, 选中后写回数据。
+			Cell: ui.SelectCell([]ui.SelectItem{
+				{Value: "待办", Text: "待办"},
+				{Value: "进行中", Text: "进行中"},
+				{Value: "已完成", Text: "已完成"},
+				{Value: "已取消", Text: "已取消"},
+			},
+				func(row int) string { return demoTasks[row].Status },
+				func(row int, v string) {
+					demoTasks[row].Status = v
+					dt.SetCellValue(row, taskColStatus, v)
+				}),
 			FilterOptions: []ui.DataFilterOption{ // 工具栏"状态"多选(列内 OR)
 				{Label: "待办", Icon: icons.IconCircleDashed},
 				{Label: "进行中", Icon: icons.IconTimer},
@@ -39,6 +56,11 @@ func buildDataPage(body *widget.LayoutEle) {
 				{Label: "中", Icon: icons.IconArrowRight},
 				{Label: "低", Icon: icons.IconArrowDown},
 			}},
+		{Title: "启用", Width: 64,
+			// 每行一个真实的 xui.Switch; 控件列自动只读, 点击由开关自己消费。
+			Cell: ui.SwitchCell(
+				func(row int) bool { return enabled[row] },
+				func(row int, v bool) { enabled[row] = v })},
 		{Title: "操作", Width: 52, NoHide: true, Render: taskActionCell, ReadOnly: true}, // 行操作列不进"隐藏", 也不可编辑
 	},
 		ui.WithDataTableSelection(),
@@ -52,11 +74,14 @@ func buildDataPage(body *widget.LayoutEle) {
 		ui.WithDataTableEmptyText("No results."))
 	xui.ItemFill(dt)
 	xui.ItemFillHeight(dt) // 表格占满内容区里"标题/说明之外"的剩余高度
-	rows := make([][]string, len(demoTasks))
-	for i, task := range demoTasks {
-		rows[i] = []string{task.ID, task.Title, task.Status, task.Priority, ""}
+	rowsOf := func() [][]string {
+		rows := make([][]string, len(demoTasks))
+		for i, task := range demoTasks {
+			rows[i] = []string{task.ID, task.Title, task.Status, task.Priority, "", ""}
+		}
+		return rows
 	}
-	dt.SetRows(rows)
+	dt.SetRows(rowsOf())
 	dt.OnSortChange(func(col int, dir ui.DataSort) {
 		fmt.Printf("排序: 列 %d, 方向 %d\n", col, dir)
 	})
@@ -89,13 +114,6 @@ func buildDataPage(body *widget.LayoutEle) {
 				return false
 			}
 			demoTasks[row].Title = next
-		case taskColStatus:
-			switch next { // 状态只认四个枚举值, 其它输入直接拒绝
-			case "待办", "进行中", "已完成", "已取消":
-				demoTasks[row].Status = next
-			default:
-				return false
-			}
 		case taskColPriority:
 			switch next {
 			case "高", "中", "低":

@@ -18,6 +18,7 @@ const (
 	taskColTitle
 	taskColStatus
 	taskColPriority
+	taskColEnabled
 	taskColAction
 )
 
@@ -76,14 +77,9 @@ func taskTitleCell(p *xui.Painter, c ui.DataCell) {
 	rc := c.Rc
 	x := rc.Left + 8
 	if task.Label != "" {
-		small := xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: t.FontDefault.Size - 2})
-		w := xui.TextWidth(task.Label, small) + 12 // px-1.5 ×2
-		top := rc.Top + (rc.Bottom-rc.Top-18)/2
-		br := xc.RECT{Left: x, Top: top, Right: x + w, Bottom: top + 18}
-		p.StrokeRound(&br, t.Border, 6, 1)
-		p.Draw.SetFont(small)
-		p.Text(task.Label, &br, t.Foreground, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter)
-		x = br.Right + 8
+		// 徽章只画外观; 返回矩形用来把标题接在它右边。
+		box := ui.PaintBadgeCell(p, rc, task.Label, ui.CellBadgeOutline)
+		x = box.Right + 8
 	}
 	tr := rc
 	tr.Left = x
@@ -91,7 +87,8 @@ func taskTitleCell(p *xui.Painter, c ui.DataCell) {
 	if tr.Left >= tr.Right {
 		return
 	}
-	p.Draw.SetFont(xui.FontHandle(t.FontDefault))
+	font := xui.FontHandle(t.FontDefault)
+	p.Draw.SetFont(font)
 	p.Draw.SetClipRect(&tr)
 	p.Text(task.Title, &tr, t.Foreground,
 		xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
@@ -100,7 +97,6 @@ func taskTitleCell(p *xui.Painter, c ui.DataCell) {
 
 // taskStatusCell 状态: 图标(已完成 ✓ / 进行中 ⏱ / 已取消 ✕ / 待办 ○) + 文本。
 func taskStatusCell(p *xui.Painter, c ui.DataCell) {
-	t := xui.Current()
 	icon := icons.IconCircleDashed
 	switch c.Text {
 	case "已完成":
@@ -110,12 +106,11 @@ func taskStatusCell(p *xui.Painter, c ui.DataCell) {
 	case "已取消":
 		icon = icons.IconCircleX
 	}
-	drawTaskIconText(p, c.Rc, icon, c.Text, t.MutedForeground, t.Foreground)
+	ui.PaintIconTextCell(p, c.Rc, icon, c.Text, xui.Current().MutedForeground)
 }
 
 // taskPriorityCell 优先级: 高 ↑ / 中 → / 低 ↓。
 func taskPriorityCell(p *xui.Painter, c ui.DataCell) {
-	t := xui.Current()
 	icon := icons.IconArrowDown
 	switch c.Text {
 	case "高":
@@ -123,7 +118,7 @@ func taskPriorityCell(p *xui.Painter, c ui.DataCell) {
 	case "中":
 		icon = icons.IconArrowRight
 	}
-	drawTaskIconText(p, c.Rc, icon, c.Text, t.MutedForeground, t.Foreground)
+	ui.PaintIconTextCell(p, c.Rc, icon, c.Text, xui.Current().MutedForeground)
 }
 
 // taskActionCell 行操作: 居中的省略号钮(点击整格弹出菜单, 见 OnCellClick)。
@@ -134,22 +129,6 @@ func taskActionCell(p *xui.Painter, c ui.DataCell) {
 	y := c.Rc.Top + (c.Rc.Bottom-c.Rc.Top-size)/2
 	ir := xc.RECT{Left: x, Top: y, Right: x + size, Bottom: y + size}
 	p.Icon(icons.IconEllipsis, &ir, t.MutedForeground, 2)
-}
-
-// drawTaskIconText 是"小图标 + 文本"单元格的公共排版(状态 / 优先级)。
-func drawTaskIconText(p *xui.Painter, rc xc.RECT, icon, text string, iconColor, textColor xui.Color) {
-	t := xui.Current()
-	size := int32(14)
-	x := rc.Left + 8
-	top := rc.Top + (rc.Bottom-rc.Top-size)/2
-	ir := xc.RECT{Left: x, Top: top, Right: x + size, Bottom: top + size}
-	p.Icon(icon, &ir, iconColor, 2)
-	tr := rc
-	tr.Left = x + size + 6
-	tr.Right -= 8
-	p.Draw.SetFont(xui.FontHandle(t.FontDefault))
-	p.Text(text, &tr, textColor,
-		xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 }
 
 // showTaskMenu 行操作菜单(对齐 tasks 示例的 DataTableRowActions)。
