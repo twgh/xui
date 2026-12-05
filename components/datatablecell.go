@@ -27,6 +27,9 @@ type DataCellControl struct {
 	// Sync 把当前行的数据刷进控件。模板实例新建 / 滚动复用 / 数据刷新时都会调用;
 	// 回调里没有 Rc(控件自己随宿主布局摆放), 只有 Row / Col / Text 有意义。
 	Sync func(cell DataCell)
+	// Backdrop 可选: 表格每帧绘制该行前, 把这一行的最终底色交给控件。会铺满自身
+	// 矩形的控件(Switch / Button 这类)要跟着它, 否则行悬浮 / 勾选时露出一块卡片白底。
+	Backdrop func(bg xui.Color)
 }
 
 // SwitchCell 返回一个"真实开关"列: 每行一个 xui.Switch, 状态由 get 取,
@@ -45,6 +48,10 @@ func SwitchCell(get func(row int) bool, onChange func(row int, checked bool)) fu
 		if sw == nil {
 			return DataCellControl{}
 		}
+		// 行底色由表格每帧下发: 开关的焦点环内边距会铺满自身矩形, 不跟随行底色的话
+		// 悬浮 / 勾选行上会露出默认的卡片白底。
+		rowBg := xui.Current().Card
+		sw.SetBackdrop(func(*xui.Theme) xui.Color { return rowBg })
 		row := -1
 		sw.OnChange(func(checked bool) {
 			if row < 0 || onChange == nil {
@@ -58,6 +65,9 @@ func SwitchCell(get func(row int) bool, onChange func(row int, checked bool)) fu
 		})
 		return DataCellControl{
 			Handle: sw.Handle,
+			Backdrop: func(bg xui.Color) {
+				rowBg = bg
+			},
 			Sync: func(c DataCell) {
 				row = c.Row
 				if get != nil {

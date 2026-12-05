@@ -1618,6 +1618,7 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **现象**: 手风琴整组禁用后, 点"键盘操作"上方那条 1px 分隔线(或展开内容最后一行的下方 10px), 屏幕上出现一个横贯整宽的蓝色细矩形, 没有任何功能, 也不会自己消失(要再点别的元素才走)。非禁用状态偶尔也能点到, 只是多半被上方的触发区吃掉。
      - **根因**: xcgui 的普通 Element(含 LayoutEle)默认**可聚焦且绘制焦点框** —— `XEle_EnableFocus` / `XEle_EnableDrawFocus` 都是开着的, 焦点框用的是系统高亮色。分隔线是 1px 高、占位块是 10px 高、容器是整块区域, 一旦被按下就成焦点元素, 框架照元素矩形描一圈: 细条被描成"蓝色长矩形", 容器被描成"整块大框"。触发区禁用后 `Enable(false)` 不再接收鼠标, 按下消息就直接落到这些装饰元素上, 于是"禁用才出现"。
      - **修法**: 非交互元素创建时就关掉三件套 —— `EnableMouseThrough(true)`(让按下穿透给真正的宿主)、`EnableFocus(false)`、`EnableDrawFocus(false)`。只关 `EnableDrawFocus` 也能让框消失, 但焦点仍会跳到装饰元素上(该拿焦点的控件丢焦点), 所以一起关。判断口径: **元素自己既不响应点击也不响应键盘 → 就是装饰/容器, 三件套都关**。组件内已处理的落点: `separator.go`(全部分隔线), `accordion.go`(根容器、`ensureBottomPad` 的占位块), `collapsible.go`(根容器与内容区)。
+     - **项模板里的控件宿主**: 单元格控件(如开关)的宿主 `layoutEleUI` 也是普通 Element, 但**不能**照三件套全关 —— 它要让控件收到点击, 必须保留 `mouseThrough="false"`; 只关焦点两件: 项模板 XML 里写 `enableFocus="false" drawFocus="false"`(与 `XEle_EnableFocus` / `XEle_EnableDrawFocus` 一一对应)。
      - **实测**: 探针 720×340、手风琴两项 + 整组禁用, `XWnd_GetFocusEle` 修复前落在分隔线句柄(矩形 `(0,115)-(704,116)`), 修复后点同一位置焦点无变化; demo 基础4 在同一位置点击前后截图**逐像素 diff = 0**(点"禁用整组"后再点分隔线, 画面完全不动)。
 
 211. **原生 List 的行区铺满整块客户区: 表格的"说明文字 / 合计行"只能做同父兄弟元素**(`table.go` 的 `SetCaption` / `SetFooter`):
@@ -1698,3 +1699,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **根因**: 项模板按**可见行**实例化, 滚动时实例整体复用(`TEMP_CREATE_END` 的 `nFlag=2`: 同一个宿主换成了另一行) —— 只在新实例(`nFlag=1`)里写一次状态, 复用时就保留上一行的值。宿主元素在创建事件里的尺寸是 0, 想按 `XEle_GetClientRect` 算控件位置会得到 0 宽高。控件点击由控件自己消费, 不会冒泡到 List(所以 `OnCellClick` 也不会为它触发)。
      - **修法**: 按列生成项模板 —— 每个数据列一个 `layoutEleUI`, 文本列里放 `shapeText itemID="1"` 并绑定 `nameN`, 控件列只留空宿主(并 `mouseThrough="false"`)。模板必须在 `CreateAdapter` 之前设好; 列结构重建时按 `DeleteRowAll → DeleteColumnAll → SetItemTemplateXMLFromString → AddColumnText → CreateAdapter` 的顺序(先设模板再删列会让 `GetTemplateObject` 全部返回 0)。控件建在宿主下, 位置交给宿主布局(居中 / Fill), 不要读客户区矩形; `TEMP_CREATE_END` 里不管 `nFlag` 都把当前行数据刷进控件(开关用不播动画的落位)。复用换行时若控件仍持有焦点, 把焦点交回表格。控件列自动只读(别叠输入框), 用户回调里要重建表格的话延后一拍再执行 —— 在控件自己的事件里销毁它并不安全。
      - **实测**: 6 行视口 = 6 个控件实例; 虚表 5000 行滚到 4000 附近 `nFlag=2` 复用、行号与状态正确; 列隐藏 / 显示、排序、翻页后控件仍落在正确的列与行; 下拉弹层正常弹出、点击不再触发 `OnCellClick`。
+
+224. **Switch 会铺满自身矩形底色: 放进单元格后, 悬浮 / 勾选行上会露出一块卡片白底**(`switch.go` 的 `onPaint` + `table.go` 的 `applyCellBackdrop` + `datatablecell.go` 的 `SwitchCell`):
+     - **现象**: 鼠标悬停表格行时, 开关四周出现一个白色矩形, 行底色只在它外面变化; 勾选行同理(白块保持 Card 色)。
+     - **根因**: 透明元素重绘不擦底, `Switch` 每次 paint 都用 `Card` 铺满整个元素(含给焦点环留的 3px 内边距), 否则暗色半透明轨道与焦点环消失后会留残影。单元格里的控件画在行底色之上, 这块 `Card` 就把悬浮 / 勾选色盖掉了。
+     - **修法**: 不要删铺底(删了会留残影), 而是让控件跟随宿主底色: `Switch.SetBackdrop` 读一个由表格下发的颜色; `Table` 在 `onDrawItem` 里把"表体底 + 悬浮叠加(半透明叠加要合成为不透明色)"通过 `TableCell.Backdrop` 下发, `DataTable` 在画勾选底色时再补一次 `Muted`。回调只在绘制期改颜色, 不触发重绘。
+     - **实测**: 悬浮行底色 `(250,250,250)`、勾选行 `(245,245,245)`, 开关内边距逐像素一致; 切换动画 / 暗色主题下均无白块、无残影。

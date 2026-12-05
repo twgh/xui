@@ -42,6 +42,11 @@ type TableCell struct {
 	// Sync 把某行数据刷进控件。row 是 List 行号, col 是 Table 列号。
 	// 模板实例新建后、每次复用(滚动)、以及数据刷新时都会调用。
 	Sync func(row, col int32)
+	// Backdrop 可选: 每帧绘制该行前, 表格把这一行**最终的底色**(表体底 + 悬浮 / 选中
+	// 叠加后的不透明色)交给控件。会"铺满自身矩形"的控件(如 Switch 的焦点环内边距)
+	// 用它跟随行底色, 否则悬浮行上会露出一块卡片白底。
+	// 回调在绘制期调用, 不要在里面触发重绘。
+	Backdrop func(bg xui.Color)
 }
 
 // TableColumn 表格列定义。
@@ -549,7 +554,9 @@ func (t *Table) cellItemTemplateXML() string {
 	for i, c := range t.cols {
 		if c.Cell != nil {
 			// 控件宿主: 不铺文本, 控件由 Go 侧建在这层 layout 下(见 syncRowWidgets)。
-			b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"false\" layout.horizon=\"false\" layout.alignH=\"center\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\" />\n")
+			// enableFocus/drawFocus 必须关: 宿主是普通 Element, 点击控件后焦点落到它身上会
+			// 在单元格上画一圈系统焦点框(见 DESIGN 8.210).
+			b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"false\" enableFocus=\"false\" drawFocus=\"false\" layout.horizon=\"false\" layout.alignH=\"center\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\" />\n")
 			continue
 		}
 		b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"true\" layout.horizon=\"true\" layout.alignH=\"left\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
@@ -595,6 +602,16 @@ func (t *Table) syncRowWidgets(row int32, reused bool) {
 			t.SetFocus()
 		}
 		e.lastRow = row
+	}
+}
+
+// applyCellBackdrop 把一行的最终底色交给该行的单元格控件(由 onDrawItem 在每帧
+// 绘制行底时调用; 控件在模板子元素阶段绘制, 读到的是最新值)。
+func (t *Table) applyCellBackdrop(row int32, bg xui.Color) {
+	for _, e := range t.cellWidgets {
+		if e.lastRow == row && e.cell.Backdrop != nil {
+			e.cell.Backdrop(bg)
+		}
 	}
 }
 
@@ -871,13 +888,19 @@ func (t *Table) onDrawItem(hEle, hDraw int, pItem *xc.List_Item_, pbHandled *boo
 	// 行底: 先铺一层不透明的宿主底色(透明元素重绘不擦底, 见 DESIGN 第八节 28),
 	// 悬停色叠在它上面并按过渡值淡入淡出(行上的 transition-colors, 见 table.tsx);
 	// 选中态立即到位(点击结果不该有延迟)。
-	p.FillRound(&rc, t.surface(th), 0)
+	bg := t.surface(th)
+	p.FillRound(&rc, bg, 0)
 	hover := pItem.NState == xcc.List_Item_State_Stay
 	if pItem.NState == xcc.List_Item_State_Select && !t.noSelectBk {
-		p.FillRound(&rc, th.Muted, 0) // data-[state=selected]:bg-muted
+		bg = th.Muted           // data-[state=selected]:bg-muted
+		p.FillRound(&rc, bg, 0) //
 	} else if hv := xui.HoverItem(hEle, pItem.Index, hover); hv > 0 {
-		p.FillRound(&rc, th.Muted.ScaleAlpha(0.5*hv), 0) // hover:bg-muted/50
+		// hover:bg-muted/50: 画的是半透明叠加, 交给控件的底色要换成合成后的不透明色。
+		bg = bg.Mix(th.Muted, 0.5*hv)
+		p.FillRound(&rc, th.Muted.ScaleAlpha(0.5*hv), 0)
 	}
+	// 这一行里"会铺自身矩形"的控件(如 Switch)跟着行底色走, 悬浮时不露出白块。
+	t.applyCellBackdrop(pItem.Index, bg)
 	// 富单元格: 在底色之上、行底边之下(底边不能被单元格内容盖住)。
 	if t.onCellExtra != nil {
 		t.onCellExtra(p, rc, pItem.Index, pItem.ISubItem, hover)

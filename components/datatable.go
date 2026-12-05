@@ -578,7 +578,8 @@ func (d *DataTable) tableColumns() []TableColumn {
 					return nil
 				}
 				return &TableCell{
-					Handle: ctl.Handle,
+					Handle:   ctl.Handle,
+					Backdrop: ctl.Backdrop,
 					Sync: func(row, _ int32) {
 						raw := d.rawRow(row)
 						if raw < 0 || ctl.Sync == nil {
@@ -2306,7 +2307,12 @@ func (d *DataTable) paintCell(p *xui.Painter, rc xc.RECT, row, tcol int32, hover
 	selected := d.selectOn && d.selected[raw]
 	if selected {
 		// data-[state=selected]:bg-muted —— 勾选行整行铺弱化底色(逐格填 = 整行)
-		p.FillRound(&rc, xui.Current().Muted, 0)
+		th := xui.Current()
+		p.FillRound(&rc, th.Muted, 0)
+		// 勾选底色是在这里铺的(Table 在 noSelectBk 下不画原生选中), 控件要跟着变。
+		if d.table != nil {
+			d.table.applyCellBackdrop(row, th.Muted)
+		}
 	}
 	if d.selectOn && tcol == 0 {
 		d.paintCheckBox(p, rc, selected, false)

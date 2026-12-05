@@ -5,6 +5,18 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **点击单元格控件后出现的系统焦点框**(2026-12-05, DESIGN 第八节 210):
+  - **现象**: 点击单元格里的开关 / 下拉后, 控件外面多出一个覆盖整格的矩形蓝框, 点别处才消失。
+  - **根因**: 控件宿主是项模板里的普通 Element, 默认可聚焦并画系统焦点框; 点击命中后焦点落在宿主上。
+  - **修法**: 项模板 XML 的控件宿主写 `enableFocus="false" drawFocus="false"`(`mouseThrough` 保持 false 让控件收点击); 控件自身仍是 Tab 站点。
+  - **验收**: 点击后单元格区域零蓝色像素, 开关仍能翻转、Tab 仍能进入控件; `go build ./...` / `go test ./...` 全绿。
+
+- ✅ **表格行悬浮 / 勾选时开关背后的白块**(2026-12-05, DESIGN 第八节 224):
+  - **现象**: 鼠标悬停表格行时, 开关四周出现一个白色矩形, 行底色只在它外面变化。
+  - **根因**: `Switch` 每次绘制都用 `Card` 铺满整个元素(含焦点环内边距)防止残影, 单元格里它画在行底色之上, 把悬浮 / 勾选色盖住了。
+  - **修法**: `TableCell.Backdrop` 在绘制期把该行最终底色下发给控件, `SwitchCell` 用 `SetBackdrop` 跟随; 勾选底色由 DataTable 另补一次。
+  - **验收**: 悬浮行 / 勾选行逐像素比对, 开关内边距与行底色一致; `go build ./...` / `go test ./...` 全绿。
+
 - ✅ **DataTable 单元格真实控件(XML 项模板 + 宿主 layout)**(2026-12-05, DESIGN 第四节语义表 / 第八节 223):
   - **新增**: `DataColumn.Cell` 用真实控件呈现单元格; 内置 `SwitchCell` / `SelectCell`(开关 / 下拉); `TableColumn.Cell` + 内部按列生成的 List 项模板(每列一个宿主 layout, 控件只建一次、滚动复用时按新行同步); `DataTable.SetCellValue` 写回单格并重算视图; `Switch.setCheckedSilently` 让数据刷新不播滑块动画。
   - **行为**: 控件列自动只读(双击不弹输入框), 点击由控件消费、`OnCellClick` 不再为它触发; 列显隐 / 换序走既有的 `SetColumns` 重建路径, 模板与控件一起重建。自绘版开关 / 下拉(`PaintSwitchCell` / `PaintSelectCell`)不再保留 —— 交互一律走控件; 徽章 / 图标文字继续用绘制助手。
