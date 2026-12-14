@@ -771,6 +771,6 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  p.Rc.Right - 10,
 		Bottom: p.Rc.Bottom,
 	}
-	p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+	p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	return 0
 }

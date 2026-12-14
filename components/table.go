@@ -270,6 +270,7 @@ func NewTable(x, y, cx, cy int32, hParent int, cols []TableColumn, opts ...Table
 	}
 
 	t.AddEvent_List_Temp_Create_End(t.onTempCreate)
+	t.AddEvent_List_Temp_Destroy(t.onTempDestroy)
 	t.AddEvent_List_Header_Temp_Create_End(t.onHeaderTempCreate)
 	t.AddEvent_List_DrawItem(t.onDrawItem)
 	t.AddEvent_List_Header_DrawItem(t.onHeaderDrawItem)
@@ -579,13 +580,20 @@ func (t *Table) syncRowWidgets(row int32, reused bool) {
 			continue
 		}
 		host := t.GetTemplateObject(row, int32(i), 0)
-		if host == 0 {
+		if host == 0 || !xc.XC_IsHELE(host) {
 			continue
 		}
 		if t.cellWidgets == nil {
 			t.cellWidgets = make(map[int]*tableCellEntry)
 		}
 		e := t.cellWidgets[host]
+		// 宿主句柄可能被回收: List 销毁旧模板实例后, 同一个句柄值会分给新实例,
+		// 映射里留着的是已销毁的控件。再碰它就会触发 XCGUI 内部错误弹窗
+		// (虚表快速滚动时必现, 见 DESIGN 8.225), 所以用前先验句柄。
+		if e != nil && (e.cell.Handle == 0 || !xc.XC_IsHELE(e.cell.Handle)) {
+			delete(t.cellWidgets, host)
+			e = nil
+		}
 		if e == nil {
 			cell := col.Cell(host)
 			if cell == nil || cell.Handle == 0 {
@@ -814,6 +822,23 @@ func (t *Table) onTempCreate(hEle int, pItem *xc.List_Item_, nFlag int32, pbHand
 	// 控件列: 新建实例时建控件, 复用 / 数据刷新时只同步当前行。
 	if t.hasCellColumns() {
 		t.syncRowWidgets(pItem.Index, nFlag == 2)
+	}
+	return 0
+}
+
+// onTempDestroy 在 List 销毁项模板实例时清掉它的"宿主 → 控件"记录。
+// 控件随实例一起销毁, 但宿主 / 控件句柄会被后续实例复用; 不清掉的话映射里会留下
+// 一批死条目, 新实例还可能撞上旧句柄, 再同步就是往已销毁的控件上写(见 DESIGN 8.225)。
+func (t *Table) onTempDestroy(hEle int, pItem *xc.List_Item_, nFlag int32, pbHandled *bool) int {
+	if pItem == nil || len(t.cellWidgets) == 0 {
+		return 0
+	}
+	// 销毁事件里不再碰模板对象(句柄可能已失效), 按"上次同步的行"认领即可:
+	// 一个可见行同时只有一个模板实例。
+	for host, e := range t.cellWidgets {
+		if e.lastRow == pItem.Index {
+			delete(t.cellWidgets, host)
+		}
 	}
 	return 0
 }

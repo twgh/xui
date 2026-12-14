@@ -149,7 +149,7 @@
     },
     "data-table": {
       "files": ["datatable.go", "datatablefacet.go", "datatablecell.go"],
-      "deps": ["table", "input", "button", "label", "select", "switch", "menu", "command", "popover"]
+      "deps": ["table", "input", "button", "label", "select", "switch", "checkbox", "combobox", "date-picker", "rating", "menu", "command", "popover"]
     },
     "tree": {
       "files": ["tree.go", "scrollbar.go"],

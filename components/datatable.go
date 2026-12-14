@@ -106,8 +106,9 @@ type DataColumn struct {
 	//
 	// 控件列自动按只读处理(双击不弹输入框), OnCellClick 也不会为它触发 —— 点击由
 	// 控件自己消费。host 是单元格宿主元素句柄, 每个可见行调用一次, 滚动复用同一实例;
-	// 控件状态在每行的 Sync 里按当前数据重刷。开关 / 下拉直接用 SwitchCell /
-	// SelectCell 构造。
+	// 控件状态在每行的 Sync 里按当前数据重刷。开关 / 下拉 / 复选 / 可搜索下拉 / 日期 /
+	// 评分直接用 SwitchCell / SelectCell / CheckboxCell / ComboboxCell / DatePickerCell /
+	// RatingCell 构造。
 	Cell func(host int) DataCellControl
 }
 
@@ -901,7 +902,8 @@ func (d *DataTable) SetRows(rows [][]string) *DataTable {
 
 // SetCellValue 写回一个单元格的原始文本并重算视图(排序 / 筛选 / 页脚跟着更新,
 // 当前页不变)。控件列(DataColumn.Cell)的 onChange 里改完外部数据后调用它, 数据源
-// 才和控件上看到的值一致 —— 内置的 SwitchCell / SelectCell 会把回调延后到事件派发
+// 才和控件上看到的值一致 —— 内置的单元格控件工厂(SwitchCell / SelectCell /
+// CheckboxCell / ComboboxCell / DatePickerCell / RatingCell)都会把回调延后到事件派发
 // 结束之后, 所以在回调里重建行是安全的。
 func (d *DataTable) SetCellValue(row, col int, v string) *DataTable {
 	if row < 0 || row >= len(d.rows) || col < 0 || col >= len(d.cols) {

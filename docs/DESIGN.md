@@ -360,7 +360,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 | **data table 空态文案**: `WithDataTableEmptyText(s)` / `SetEmptyText` 覆盖内置的两句(无数据"暂无数据"、筛选无命中"没有匹配的数据"); 设置后两种空态共用这一句(对应官方示例的 "No results.") | tasks 示例的 `emptyMessage` |
 | **data table 筛选/分页**: 顶部输入即过滤(不区分大小写、子串匹配; 默认匹配所有列, 可用 `WithDataTableFilterColumns` 限定); 页脚 = 总行数(筛选中显示"筛选出 x / y 行") + 每页行数下拉(默认 10) + "第 x / y 页" + 首页/上一页/下一页/末页(到端点禁用); 行点击在无勾选模式下沿用 Table 的原生单选, `OnRowClick` 回传**原始数据**下标(勾选模式下改为组件自己命中并吞掉按下消息, 见 8.170) | tasks 示例的 DataTablePagination / DataTableToolbar; 行点击回调是本组件库扩展 |
 | **data table 单元格文字色**: `DataColumn.TextColor(cell)` 按值给**普通列**(未设 `Render`)上色, 取色发生在原生单元格模板创建 / 滚动复用时(回调里只有 Row / Col / Text 可用, 要随悬停 / 选中换色得改自绘); 自绘列直接在自己的 `Render` 里按 `DataCell.Hover` / `DataCell.Selected` 取色 | tasks 示例的金额 / 状态着色 |
-| **data table 单元格真实控件**: `DataColumn.Cell` 把该列换成真实控件(内部按列生成 List 项模板: 每列一个宿主 layout, 控件挂在宿主下随行滚动); 每可见行一个实例、滚动复用, 每次复用都按新行同步; 控件列**自动只读**, 点击由控件自己消费(`OnCellClick` 不触发); 开关 / 下拉直接用 `SwitchCell` / `SelectCell`, 徽章 / 图标文字 / 按值上色这类纯展示内容仍用 `Render` + `PaintBadgeCell` / `PaintIconTextCell` 自绘 —— 真实控件有焦点 / 键盘 / 弹层, 代价是每行一个元素; 会"铺满自身矩形"的控件通过 `TableCell.Backdrop` 跟随行底色(悬浮 / 勾选不露白块); 可交互的格子不要用"画外观 + OnCellClick 模拟" | shadcn 的"表格内 Switch / Select 单元格"; 展示用绘制、交互用控件 |
+| **data table 单元格真实控件**: `DataColumn.Cell` 把该列换成真实控件(内部按列生成 List 项模板: 每列一个宿主 layout, 控件挂在宿主下随行滚动); 每可见行一个实例、滚动复用, 每次复用都按新行同步; 控件列**自动只读**, 点击由控件自己消费(`OnCellClick` 不触发); 内置工厂 `SwitchCell` / `SelectCell` / `CheckboxCell` / `ComboboxCell` / `DatePickerCell` / `RatingCell`(开关 / 下拉 / 复选 / 可搜索下拉 / 日期 / 评分), 徽章 / 图标文字 / 按值上色这类纯展示内容仍用 `Render` + `PaintBadgeCell` / `PaintIconTextCell` 自绘 —— 真实控件有焦点 / 键盘 / 弹层, 代价是每行一个元素; 会"铺满自身矩形"的控件通过 `TableCell.Backdrop` 跟随行底色(悬浮 / 勾选不露白块); 可交互的格子不要用"画外观 + OnCellClick 模拟" | shadcn 的"表格内 Switch / Select 单元格"; 展示用绘制、交互用控件 |
 | **data table 行勾选**: 最左勾选列 `w-8` 居中复选框; 表头复选框**普通点击 = 整页全选**(全选 / 不确定两态), **Shift+点击 = 整个筛选结果跨页全选/清空**(`SelectAllFiltered` / `AllFilteredSelected`); 勾选状态按原始行下标保存, 翻页 / 排序 / 筛选都不丢; 勾选行整行铺 `bg-muted`, 与 hover(`bg-muted/50`)叠色; **双击行内复选框 = 两次点击**(勾→取消 / 取消→勾, 第二次由 `LButtonDBClick` 补切并吞掉, 不进入编辑); 有勾选时页脚把总行数换成"已选 x / y 行"(y = 筛选后行数, x 统计全部筛选结果而不只是当前页) | tasks 示例的 DataTableRowSelection / TanStack 的 getIsAllPageRowsSelected + getFilteredSelectedRowModel; 跨页全选对应 selectAllRows 口径; 双击语义同 Tree 勾选框(见第八节 170) |
 | **data table 虚拟滚动**(`WithDataTableVirtualScroll`): 一次展示全部筛选结果(不翻页); 表头复选框普通点击与 Shift+点击都 = 全部筛选结果(虚拟滚动没有"当前页"); 页脚只留总行数 / 已选统计, `SetPage` / `PageCount` / `OnPageChange` 不生效; 排序 / 筛选 / 换数据回到顶部(autoResetPageIndex 的等价语义), 勾选 / 编辑 / 列显隐 / 分面筛选与分页一致; 大数据量的排序 / 筛选仍在 Go 侧按全部行计算 | 本库扩展(shadcn 的虚拟滚动由 TanStack 组合, 无对应组件); 底层是原生 List 虚表 |
 | **data table 列显隐**: 工具栏右侧"视图"钮(图标 + 文字、outline 8 高)弹 `Menu.Check` 列清单, 逐列勾选即显隐; 至少保留一列; 隐藏列的内容仍参与排序与关键字筛选 | tasks 示例的 DataTableViewOptions |
@@ -890,7 +890,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **221** drawx 没有虚线样式: 虚线边框要沿圆角轮廓采样后展开成 1px 窄带、用一条 D2D 几何一次填充; 逐段描边会让直边(整像素实心)与圆角(跨像素抗锯齿)粗细不匀
 - **222** 元素没有高斯模糊: 投影只能多层外扩色块近似; 外扩量要四边都算够、且总量不超过元素四周留白, 否则就是"上少下多"或被裁
 - **223** List 项模板能承载真实控件, 但"每列一个宿主"与"每次复用都同步"缺一不可: 只在新实例里写状态, 滚动后控件就停在上一个行
-- **224** Switch 会铺满自身矩形: 放进单元格后, 悬浮 / 勾选行上会露出一块卡片白底, 要靠 Backdrop 跟随行底色
+- **224** 会铺满自身矩形的控件(Switch / Checkbox / Rating)放进单元格后, 悬浮 / 勾选行上会露出一块卡片白底, 要靠 Backdrop 跟随行底色
+- **225** 虚表滚动会销毁项模板实例, 宿主 / 控件句柄回收复用后"宿主 → 控件"映射必须随销毁清理并在用前验句柄, 否则会往已销毁控件上写
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

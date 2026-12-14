@@ -83,14 +83,15 @@ type Rating struct {
 	fullSVG    string     // 实心图标
 	halfSVG    string     // 左半实心图标
 
-	hover   float64 // 悬停预览值(-1 = 指针不在星星上)
-	cleaned float64 // 刚被"再次点击清除"的值: 指针还停原位时不恢复预览
-	keyID   int
-	cb      func(value float64)
-	hoverCb func(value float64)
-	focusCb func()
-	blurCb  func()
-	keyCb   func(vk uintptr)
+	hover    float64 // 悬停预览值(-1 = 指针不在星星上)
+	cleaned  float64 // 刚被"再次点击清除"的值: 指针还停原位时不恢复预览
+	keyID    int
+	backdrop func(t *xui.Theme) xui.Color
+	cb       func(value float64)
+	hoverCb  func(value float64)
+	focusCb  func()
+	blurCb   func()
+	keyCb    func(vk uintptr)
 }
 
 // RatingOption 评分配置项。
@@ -255,6 +256,25 @@ func (r *Rating) SetValue(v float64) *Rating {
 		r.Redraw(false)
 	}
 	return r
+}
+
+// SetBackdrop 指定星星区 / 文案区绘制开头铺的宿主底色(默认按"放在 Card 上"用 t.Card)。
+// 星星区重绘不擦底, 必须先铺宿主底色; 放进有底色的容器(表格的悬浮 / 勾选行、
+// 选中态的卡片)时必须跟随, 否则会留下一块卡片白底(同 Switch / Checkbox)。
+func (r *Rating) SetBackdrop(fn func(t *xui.Theme) xui.Color) *Rating {
+	if r == nil {
+		return r
+	}
+	r.backdrop = fn
+	r.Redraw(false)
+	return r
+}
+
+func (r *Rating) backdropColor(t *xui.Theme) xui.Color {
+	if r.backdrop != nil {
+		return r.backdrop(t)
+	}
+	return t.Card
 }
 
 // SetReadonly 设置只读(只展示值, 不可交互/聚焦)。
@@ -693,7 +713,8 @@ func (r *Rating) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if area.Right <= area.Left || area.Bottom <= area.Top {
 		return 0
 	}
-	p.FillRound(&area, t.Card, 0)
+	host := r.backdropColor(t)
+	p.FillRound(&area, host, 0)
 	var lr xc.RECT
 	hasLabel := r.labelW > 0
 	if hasLabel {
@@ -704,14 +725,14 @@ func (r *Rating) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		hasLabel = lr.Right > lr.Left
 		if hasLabel {
 			// 透明元素重绘不擦底, 上一帧的文案会留残影。
-			p.FillRound(&lr, t.Card, 0)
+			p.FillRound(&lr, host, 0)
 		}
 	}
 
 	// focus-visible: 只在键盘获得的焦点上画环(鼠标点击不画, 同 shadcn 的 :focus-visible)。
 	// 环带限制在星星区, 元素被拉宽时不会围出一大条空环。
 	if st.Focused && !disabled && !r.readonly && xui.FocusedByKeyboard() {
-		ratingFocusFrame(p, area, t.Ring, t.Card, t.RadiusMd())
+		ratingFocusFrame(p, area, t.Ring, host, t.RadiusMd())
 	}
 
 	display := r.value

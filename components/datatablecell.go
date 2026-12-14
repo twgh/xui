@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
@@ -12,7 +14,8 @@ import (
 //   - **只画(展示)**: 在 DataColumn.Render 里调 PaintBadgeCell / PaintIconTextCell,
 //     或自己用 Painter 画。不建元素、不参与焦点与 Tab 链, 适合徽章、状态图标、
 //     操作图标这类纯展示内容;
-//   - **真实控件(交互)**: DataColumn.Cell + SwitchCell / SelectCell(或自定义工厂)。
+//   - **真实控件(交互)**: DataColumn.Cell + SwitchCell / SelectCell / CheckboxCell /
+//     ComboboxCell / DatePickerCell / RatingCell(或自定义工厂)。
 //     每个可见行一个实例、滚动复用, 焦点 / 键盘 / 弹层都是真的。
 //
 // 可交互的单元格不要"画一个控件外观 + OnCellClick 模拟": 焦点、键盘和弹层都缺,
@@ -28,7 +31,8 @@ type DataCellControl struct {
 	// 回调里没有 Rc(控件自己随宿主布局摆放), 只有 Row / Col / Text 有意义。
 	Sync func(cell DataCell)
 	// Backdrop 可选: 表格每帧绘制该行前, 把这一行的最终底色交给控件。会铺满自身
-	// 矩形的控件(Switch / Button 这类)要跟着它, 否则行悬浮 / 勾选时露出一块卡片白底。
+	// 矩形的控件(Switch / Checkbox / Rating 这类)要跟着它, 否则行悬浮 / 勾选时
+	// 露出一块卡片白底。
 	Backdrop func(bg xui.Color)
 }
 
@@ -119,6 +123,162 @@ func SelectCell(items []SelectItem, get func(row int) string, onChange func(row 
 					v = get(c.Row)
 				}
 				sel.SetValue(v) // SetValue 不触发 OnChange
+			},
+		}
+	}
+}
+
+// CheckboxCell 返回一个"真实复选框"列: 每行一个 xui.Checkbox, 状态由 get 取,
+// 用户切换后调 onChange(row, checked)。
+//
+//	{Title: "完成", Width: 64,
+//		Cell: ui.CheckboxCell(
+//			func(row int) bool { return tasks[row].Done },
+//			func(row int, v bool) { tasks[row].Done = v },
+//		)}
+//
+// 列宽给到 64(复选框 40 宽 + 居中); 与行首的原生勾选列不是一回事 —— 这是业务列。
+func CheckboxCell(get func(row int) bool, onChange func(row int, checked bool)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		cb := NewCheckbox(0, 0, 0, 0, "", host)
+		if cb == nil {
+			return DataCellControl{}
+		}
+		// 复选框会铺满自身矩形(含焦点环内边距), 跟随行底色否则悬浮 / 勾选行露白块。
+		rowBg := xui.Current().Card
+		cb.SetBackdrop(func(*xui.Theme) xui.Color { return rowBg })
+		row := -1
+		cb.OnChange(func(checked bool) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r := row
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格(会销毁正在派发事件的控件)。
+			xc.XC_CallUT(func() { onChange(r, checked) })
+		})
+		return DataCellControl{
+			Handle:   cb.Handle,
+			Backdrop: func(bg xui.Color) { rowBg = bg },
+			Sync: func(c DataCell) {
+				row = c.Row
+				v := false
+				if get != nil {
+					v = get(c.Row)
+				}
+				cb.SetChecked(v) // 程序化写入不触发 OnChange
+			},
+		}
+	}
+}
+
+// ComboboxCell 返回一个"可搜索下拉"列: 每行一个 xui.Combobox(sm 尺寸, 宽度跟随列宽),
+// 触发区点开是带搜索框的弹层; 当前值由 get 取, 用户选中后调 onChange(row, value)。
+//
+//	{Title: "状态", Width: 132,
+//		Cell: ui.ComboboxCell(
+//			[]ui.SelectItem{{Value: "todo", Text: "待办"}, {Value: "done", Text: "已完成"}},
+//			func(row int) string { return tasks[row].Status },
+//			func(row int, v string) { tasks[row].Status = v },
+//		)}
+//
+// 选项少(约十个以内)用 SelectCell 更直接; 需要边打字边过滤时用这个。
+func ComboboxCell(items []SelectItem, get func(row int) string, onChange func(row int, value string)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		cb := NewCombobox(0, 0, 0, cellSelectH, host,
+			WithComboboxSize(SelectSizeSm), WithComboboxItems(items))
+		if cb == nil {
+			return DataCellControl{}
+		}
+		xc.XWidget_LayoutItem_SetWidth(cb.Handle, xcc.Layout_Size_Fill, 0)
+		xui.ItemMargin(cb, cellPadX, 0, cellPadX, 0)
+		row := -1
+		cb.OnChange(func(picked []SelectItem) {
+			if row < 0 || onChange == nil || len(picked) == 0 {
+				return
+			}
+			r, v := row, picked[0].Value
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
+			xc.XC_CallUT(func() { onChange(r, v) })
+		})
+		return DataCellControl{
+			Handle: cb.Handle,
+			Sync: func(c DataCell) {
+				row = c.Row
+				v := ""
+				if get != nil {
+					v = get(c.Row)
+				}
+				cb.SetValue(v) // SetValue 不触发 OnChange
+			},
+		}
+	}
+}
+
+// DatePickerCell 返回一个"日期选择"列: 每行一个 xui.DatePicker(sm 高, 宽度跟随列宽),
+// 点开是真正的月历弹层; 当前日期由 get 取, 用户选中后调 onChange(row, t)。
+// get 返回零值表示这一格没有日期(显示占位符)。
+func DatePickerCell(get func(row int) time.Time, onChange func(row int, t time.Time)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		dp := NewDatePicker(0, 0, 0, cellSelectH, host)
+		if dp == nil {
+			return DataCellControl{}
+		}
+		xc.XWidget_LayoutItem_SetWidth(dp.Handle, xcc.Layout_Size_Fill, 0)
+		xui.ItemMargin(dp, cellPadX, 0, cellPadX, 0)
+		row := -1
+		dp.OnChange(func(t time.Time) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r := row
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
+			xc.XC_CallUT(func() { onChange(r, t) })
+		})
+		return DataCellControl{
+			Handle: dp.Handle,
+			Sync: func(c DataCell) {
+				row = c.Row
+				var t time.Time
+				if get != nil {
+					t = get(c.Row)
+				}
+				dp.SetValue(t) // SetValue 不触发 OnChange
+			},
+		}
+	}
+}
+
+// RatingCell 返回一个"星级评分"列: 每行一个 xui.Rating(sm 尺寸, 5 星),
+// 当前分值由 get 取, 用户点选 / 键盘改值后调 onChange(row, value)。
+// 要半星 / 自定义星数时自己写 Cell 工厂(构造时传对应 RatingOption)。
+func RatingCell(get func(row int) float64, onChange func(row int, value float64)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		rt := NewRating(0, 0, 0, 0, host, WithRatingSize(RatingSmall))
+		if rt == nil {
+			return DataCellControl{}
+		}
+		// 星星区会铺满自身矩形(含焦点环), 跟随行底色否则悬浮 / 勾选行露白块。
+		rowBg := xui.Current().Card
+		rt.SetBackdrop(func(*xui.Theme) xui.Color { return rowBg })
+		row := -1
+		rt.OnChange(func(v float64) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r := row
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
+			xc.XC_CallUT(func() { onChange(r, v) })
+		})
+		return DataCellControl{
+			Handle:   rt.Handle,
+			Backdrop: func(bg xui.Color) { rowBg = bg },
+			Sync: func(c DataCell) {
+				row = c.Row
+				var v float64
+				if get != nil {
+					v = get(c.Row)
+				}
+				rt.SetValue(v) // SetValue 不触发 OnChange
 			},
 		}
 	}

@@ -1694,14 +1694,20 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
     - **修法**: 层数与偏移分开算 —— 外扩 `d = 1..4` 让四边都有层次, 再整体下移 1px 保落地感(底部最多 5px, 正好用满留白); alpha 内深外淡(12/10/8/6), 避免等 alpha 叠加在外缘磨出一圈硬边。
     - **实测**: 100% DPI 探针逐列扫描: 顶部 5~6 行由 251 渐淡到 232, 底部同量级但最暗处更低(221), 左右对称; 视觉上四边都有柔光、只在下方略重。
 
-223. **List 项模板能承载真实控件, 但"每列一个宿主"与"每次复用都同步"缺一不可**(`table.go` 的 `applyCellTemplate` / `syncRowWidgets` + `datatablecell.go` 的 `SwitchCell` / `SelectCell`):
+223. **List 项模板能承载真实控件, 但"每列一个宿主"与"每次复用都同步"缺一不可**(`table.go` 的 `applyCellTemplate` / `syncRowWidgets` + `datatablecell.go` 的 `SwitchCell` / `SelectCell` / `CheckboxCell` / `ComboboxCell` / `DatePickerCell` / `RatingCell`):
      - **现象**: 想在单元格里放真实开关 / 下拉, 直接往项模板 XML 里写 `<buttonUI>` / `<comboUI>` 能显示也能点, 但那是系统原生外观; 换成在模板创建事件里 `NewSwitch(..., host)` 建 xui 组件能画出来, 滚动几行后控件却停在上一个行, 再滚一会儿焦点还跑到别的行上。
      - **根因**: 项模板按**可见行**实例化, 滚动时实例整体复用(`TEMP_CREATE_END` 的 `nFlag=2`: 同一个宿主换成了另一行) —— 只在新实例(`nFlag=1`)里写一次状态, 复用时就保留上一行的值。宿主元素在创建事件里的尺寸是 0, 想按 `XEle_GetClientRect` 算控件位置会得到 0 宽高。控件点击由控件自己消费, 不会冒泡到 List(所以 `OnCellClick` 也不会为它触发)。
      - **修法**: 按列生成项模板 —— 每个数据列一个 `layoutEleUI`, 文本列里放 `shapeText itemID="1"` 并绑定 `nameN`, 控件列只留空宿主(并 `mouseThrough="false"`)。模板必须在 `CreateAdapter` 之前设好; 列结构重建时按 `DeleteRowAll → DeleteColumnAll → SetItemTemplateXMLFromString → AddColumnText → CreateAdapter` 的顺序(先设模板再删列会让 `GetTemplateObject` 全部返回 0)。控件建在宿主下, 位置交给宿主布局(居中 / Fill), 不要读客户区矩形; `TEMP_CREATE_END` 里不管 `nFlag` 都把当前行数据刷进控件(开关用不播动画的落位)。复用换行时若控件仍持有焦点, 把焦点交回表格。控件列自动只读(别叠输入框), 用户回调里要重建表格的话延后一拍再执行 —— 在控件自己的事件里销毁它并不安全。
      - **实测**: 6 行视口 = 6 个控件实例; 虚表 5000 行滚到 4000 附近 `nFlag=2` 复用、行号与状态正确; 列隐藏 / 显示、排序、翻页后控件仍落在正确的列与行; 下拉弹层正常弹出、点击不再触发 `OnCellClick`。
 
-224. **Switch 会铺满自身矩形底色: 放进单元格后, 悬浮 / 勾选行上会露出一块卡片白底**(`switch.go` 的 `onPaint` + `table.go` 的 `applyCellBackdrop` + `datatablecell.go` 的 `SwitchCell`):
-     - **现象**: 鼠标悬停表格行时, 开关四周出现一个白色矩形, 行底色只在它外面变化; 勾选行同理(白块保持 Card 色)。
-     - **根因**: 透明元素重绘不擦底, `Switch` 每次 paint 都用 `Card` 铺满整个元素(含给焦点环留的 3px 内边距), 否则暗色半透明轨道与焦点环消失后会留残影。单元格里的控件画在行底色之上, 这块 `Card` 就把悬浮 / 勾选色盖掉了。
-     - **修法**: 不要删铺底(删了会留残影), 而是让控件跟随宿主底色: `Switch.SetBackdrop` 读一个由表格下发的颜色; `Table` 在 `onDrawItem` 里把"表体底 + 悬浮叠加(半透明叠加要合成为不透明色)"通过 `TableCell.Backdrop` 下发, `DataTable` 在画勾选底色时再补一次 `Muted`。回调只在绘制期改颜色, 不触发重绘。
-     - **实测**: 悬浮行底色 `(250,250,250)`、勾选行 `(245,245,245)`, 开关内边距逐像素一致; 切换动画 / 暗色主题下均无白块、无残影。
+224. **会铺满自身矩形的控件(Switch / Checkbox / Rating)放进单元格后, 悬浮 / 勾选行上会露出一块卡片白底**(`switch.go` / `checkbox.go` / `rating.go` 的 `onPaint` + `table.go` 的 `applyCellBackdrop` + `datatablecell.go` 的 `SwitchCell` / `CheckboxCell` / `RatingCell`):
+     - **现象**: 鼠标悬停表格行时, 开关 / 复选框 / 星星四周出现一个白(卡片)色矩形, 行底色只在它外面变化; 勾选行同理。
+     - **根因**: 透明元素重绘不擦底, 这些控件每次 paint 都用 `Card` 铺底 —— `Switch` 铺满整个元素(含给焦点环留的 3px 内边距)、`Checkbox` 铺满自身矩形、`Rating` 铺星星区 + 文案区并以宿主色填焦点环内芯, 否则暗色半透明轨道 / 焦点环消失后会留残影。单元格里的控件画在行底色之上, 这块 `Card` 就把悬浮 / 勾选色盖掉了。
+     - **修法**: 不要删铺底(删了会留残影), 而是让控件跟随宿主底色: `Switch.SetBackdrop` / `Checkbox.SetBackdrop` / `Rating.SetBackdrop` 读一个由表格下发的颜色; `Table` 在 `onDrawItem` 里把"表体底 + 悬浮叠加(半透明叠加要合成为不透明色)"通过 `TableCell.Backdrop` 下发, `DataTable` 在画勾选底色时再补一次 `Muted`。回调只在绘制期改颜色, 不触发重绘。
+     - **实测**: 悬浮行底色 `(250,250,250)`、勾选行 `(245,245,245)`, 开关 / 复选框 / 星星区的内边距逐像素一致; 切换动画 / 暗色主题下均无白块、无残影。
+
+225. **虚表滚动会销毁项模板实例, 宿主 / 控件句柄被回收后"宿主 → 控件"映射必须跟着清**(`table.go` 的 `onTempDestroy` / `syncRowWidgets`):
+     - **现象**: 10 万行虚表(控件列)快速滚动一段时间后, XCGUI 弹"输入句柄可能无效"的内部错误框, 正文里的 API 是 `XEle_Redraw` / `XBtn_IsCheck` 之类, 句柄与当前控件对不上; 点"是"进程直接退出。错误日志里还能看到同一批模板创建事件(列表项模板创建结束)里先 `Sync` 了一次已销毁的控件。
+     - **根因**: 虚表只保留可见行的项模板实例, 滚出视野的实例会被 List **销毁**, 里面的控件随之销毁; 但 `cellWidgets` 以宿主句柄为键, 而宿主 / 控件句柄会被后续新实例回收复用。旧条目留在地图里, 新实例拿到同一个宿主句柄时就命中了旧条目, `Sync` 写的是已销毁的控件句柄 → xcgui.dll 内部报错(继续走 C 代码会访问违例, Go 侧无法 recover)。
+     - **修法**: 订阅 `XE_LIST_TEMP_DESTROY`, 事件里按"上次同步的行"(`tableCellEntry.lastRow == pItem.Index`)把该实例的条目删掉 —— 销毁事件里不要再调 `GetTemplateObject`, 模板对象可能已失效; `syncRowWidgets` 取到条目后先用 `XC_IsHELE` 校验宿主与控件句柄, 失效的删掉重建, 再用 `Sync` 写入。不要用"只建一次、永不清理"的地图, 滚动越久条目越多, `applyCellBackdrop` 每帧遍历也会越来越慢。
+     - **实测**: 10 万行虚表连续滚动 60+ 次(约 5000 行)、再隐藏 / 显示控件列并继续滚动, 映射条目稳定在 48~92(可见行 × 控件列), `xcgui_err.log` 无新增; 修复前同样的滚动会先后在 `DatePicker.SetValue` 与 `Checkbox.SetChecked` 上触发无效句柄。
