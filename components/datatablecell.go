@@ -165,7 +165,9 @@ func CheckboxCell(get func(row int) bool, onChange func(row int, checked bool)) 
 				if get != nil {
 					v = get(c.Row)
 				}
-				cb.SetChecked(v) // 程序化写入不触发 OnChange
+				// 静默写入: 模板创建 / 滚动复用 / 双击编辑刷新都不是用户点击,
+				// 不能让勾号再播一遍过渡(否则每滚出一行都闪一下)。
+				cb.setCheckedSilently(v)
 			},
 		}
 	}

@@ -158,6 +158,45 @@ func HoverItem(hOwner int, index int32, active bool) float64 {
 	return hoverValue(hOwner, index+itemKeyBase, active)
 }
 
+// SnapHoverItem 把 hOwner 上第 index 项的过渡值直接钉到 active 对应的端点(0 / 1),
+// 不播放过渡。给"把数据刷进控件"的场景用(表格单元格模板创建 / 复用 / 数据刷新):
+// 那不是一次交互, 让勾号 / 滑块在滚动或重建时自己画一遍会穿帮。钉完后绘制读到的是
+// 终值, 之后的 HoverItem 调用照常从这个值继续过渡。
+//
+// 只用于没有 apply/done 回调的普通 hover 条目(键的生命周期由调用方自己管)。
+func SnapHoverItem(hOwner int, index int32, active bool) {
+	if hOwner == 0 {
+		return
+	}
+	key := index + itemKeyBase
+	target := 0.0
+	if active {
+		target = 1.0
+	}
+	now := time.Now()
+	hovers.mu.Lock()
+	defer hovers.mu.Unlock()
+	o := hovers.owners[hOwner]
+	if o == nil {
+		if target == 0 {
+			return
+		}
+		o = newHoverOwner(hOwner)
+		hovers.owners[hOwner] = o
+	}
+	it := o.items[key]
+	if it == nil {
+		it = &hoverItem{}
+		o.items[key] = it
+	}
+	// 直接落位: 清掉覆盖项, 免得进行中的过渡继续写值 / 到点回调。
+	it.cur, it.from, it.target = target, target, target
+	it.start = now
+	it.settled = true
+	it.dur, it.ease, it.apply, it.done = 0, nil, nil, nil
+	it.once = false
+}
+
 // Spin 返回 hOwner 上持续旋转动画的相位(0..1), active=true 时启动/继续,
 // active=false 时停止并返回 0。周期固定 1s(与 tailwind 的 animate-spin 一致),
 // 由运行时同一个重绘定时器约 60fps 驱动 —— 组件在绘制回调里每帧调用即可,

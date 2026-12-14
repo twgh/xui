@@ -1711,3 +1711,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **根因**: 虚表只保留可见行的项模板实例, 滚出视野的实例会被 List **销毁**, 里面的控件随之销毁; 但 `cellWidgets` 以宿主句柄为键, 而宿主 / 控件句柄会被后续新实例回收复用。旧条目留在地图里, 新实例拿到同一个宿主句柄时就命中了旧条目, `Sync` 写的是已销毁的控件句柄 → xcgui.dll 内部报错(继续走 C 代码会访问违例, Go 侧无法 recover)。
      - **修法**: 订阅 `XE_LIST_TEMP_DESTROY`, 事件里按"上次同步的行"(`tableCellEntry.lastRow == pItem.Index`)把该实例的条目删掉 —— 销毁事件里不要再调 `GetTemplateObject`, 模板对象可能已失效; `syncRowWidgets` 取到条目后先用 `XC_IsHELE` 校验宿主与控件句柄, 失效的删掉重建, 再用 `Sync` 写入。不要用"只建一次、永不清理"的地图, 滚动越久条目越多, `applyCellBackdrop` 每帧遍历也会越来越慢。
      - **实测**: 10 万行虚表连续滚动 60+ 次(约 5000 行)、再隐藏 / 显示控件列并继续滚动, 映射条目稳定在 48~92(可见行 × 控件列), `xcgui_err.log` 无新增; 修复前同样的滚动会先后在 `DatePicker.SetValue` 与 `Checkbox.SetChecked` 上触发无效句柄。
+
+226. **把状态刷进带过渡的控件时, 过渡会从 0 重播一遍**(`anim.go` 的 `HoverItem` / `SnapHoverItem` + `checkbox.go` 的 `setCheckedSilently`):
+     - **现象**: 虚表滚出新行时, 已勾选的复选框会从空框"画"到勾选; 双击可编辑列触发刷新时, 勾选框会闪一下, 像又播了一遍勾选动画。
+     - **根因**: 勾选态由 `HoverItem` 的 0→1 过渡驱动, 新建元素的过渡条目从 0 起步; 模板创建 / 滚动复用 / 编辑刷新用 `SetChecked` 写数据时, 被当成一次状态变化 → 播放一次过渡(浏览器里没有这个问题: 首次挂载不播 transition, 复用模板也不存在)。
+     - **修法**: 数据回填走"静默落位": `Checkbox.setCheckedSilently` 先写原生状态, 再用 `SnapHoverItem(h, checkboxStateKey, v)` 把过渡值直接钉到 0/1, 不登记动画; 初始选中 `WithCheckboxChecked` 同样落位。只有真实用户交互(点击 / 空格 / `Toggle`)才走 `HoverItem` 过渡; 表格的 `SwitchCell` 用 `setCheckedSilently` 是同一套处理。
+     - **实测**: 探针在 `Sync` 后立刻读 `HoverItem` 为 1.000(修复前约 0), 40ms 后仍为 1.000; 同一元素从 0 拉起到 1 的交互路径 40ms 时约 0.35, 证明只关掉了回填动画。

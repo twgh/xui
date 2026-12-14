@@ -48,10 +48,12 @@ func WithCheckboxIndeterminate() CheckboxOption {
 
 // WithCheckboxChecked 初始选中的非受控写法(对应 Base UI 的 defaultChecked)。
 // 受控写法用 SetChecked + OnChange; 两者等价, 这个选项只是构造时少写一行。
+// 初始态直接落位(不走勾选过渡), 与浏览器首次挂载不播 transition 一致。
 func WithCheckboxChecked(v bool) CheckboxOption {
 	return func(c *Checkbox) {
 		if v {
 			c.SetCheck(true)
+			xui.SnapHoverItem(c.Handle, checkboxStateKey, true)
 		}
 	}
 }
@@ -72,6 +74,8 @@ func WithCheckboxDisabled() CheckboxOption {
 const (
 	checkboxIndicatorW int32 = 40
 	checkboxIndicatorH int32 = 32
+	// checkboxStateKey 是勾选态过渡在运行时过渡表里的键(itemKeyBase 之上; 0 留给元素级 hover)。
+	checkboxStateKey int32 = 1
 )
 
 // NewCheckbox 创建复选框。cy 传 0 时: 有文字用行高 24, 纯指示器用 32(点击热区);
@@ -223,8 +227,9 @@ func (c *Checkbox) SetFocusRingProxy(v bool) *Checkbox {
 // FocusRingProxy 返回是否由外层代理键盘焦点环。
 func (c *Checkbox) FocusRingProxy() bool { return c.focusRingProxy }
 
-// SetChecked 设置选中状态(立即重绘; 原生勾选不会自动失效重绘)。
-// 同时清除不确定态。
+// SetChecked 设置选中状态(立即重绘; 原生勾选不会自动失效重绘)。同时清除不确定态。
+// 勾号按 transition-colors 播放过渡; 往表格单元格这类"数据回填"场景用静默版本
+// (见 CheckboxCell)。
 func (c *Checkbox) SetChecked(v bool) *Checkbox {
 	if c.IsCheck() == v && !c.indeterminate {
 		return c
@@ -233,6 +238,22 @@ func (c *Checkbox) SetChecked(v bool) *Checkbox {
 	c.SetCheck(v)
 	c.Redraw(false)
 	return c
+}
+
+// setCheckedSilently 直接落位, 不跑勾选过渡。给"把数据刷进控件"的场景用(表格单元格
+// 模板创建 / 复用 / 数据刷新): 那不是一次交互, 勾号在滚动 / 重建时自己画一遍会穿帮
+// (同 Switch.setCheckedSilently)。
+func (c *Checkbox) setCheckedSilently(v bool) {
+	if c == nil {
+		return
+	}
+	if c.IsCheck() == v && !c.indeterminate {
+		return
+	}
+	c.indeterminate = false
+	c.SetCheck(v)
+	xui.SnapHoverItem(c.Handle, checkboxStateKey, v)
+	c.Redraw(false)
 }
 
 // SetIndeterminate 设置不确定态。为 true 时清除选中(与 Radix 的
@@ -424,10 +445,10 @@ func (c *Checkbox) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	//   禁用 = disabled:opacity-50 —— 组级透明, 每个图层各自再乘 50%(给颜色加 alpha 走
 	//   画家混合, 与"整组半透明合成"等价; 见语义汇总表)。
 	//
-	// transition-colors: 选中/取消用运行时过渡值插值(键 1 = 选中态), 不要在组件里
-	// 起定时器。纯指示器的首帧会从 0 淡入一次, 与浏览器首次挂载不过渡略有出入,
-	// 但交互后的表现与 tailwind 一致。
-	stateT := xui.HoverItem(hEle, 1, active)
+	// transition-colors: 选中/取消用运行时过渡值插值(键 checkboxStateKey = 选中态),
+	// 不要在组件里起定时器。初始选中(WithCheckboxChecked)与表格回填(CheckboxCell)
+	// 会先用 SnapHoverItem 落位, 所以首帧 / 滚动复用不会播一遍勾选动画;
+	stateT := xui.HoverItem(hEle, checkboxStateKey, active)
 	uncheckedFill := xui.None
 	if t.IsDark() {
 		uncheckedFill = t.Input.ScaleAlpha(0.30)
