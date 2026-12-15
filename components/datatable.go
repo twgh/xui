@@ -111,10 +111,10 @@ type DataColumn struct {
 	// CheckboxCell / ComboboxCell / DatePickerCell / RatingCell / InputCell /
 	// TimePickerCell / ColorPickerCell / ButtonCell / ButtonGroupCell 构造。
 	//
-	// 口径: 需要光标 / 键盘 / 弹层的交互才用控件列; 纯展示(徽章 / 图标 / 一排行操作钮)
-	// 用 Render 自绘 —— 后者每行零元素, 一个 OnCellClick 覆盖整格(多图标用 OnCellClickAt
-	// + PaintIconButtonsCell / CellIconButtonAt 判命中)。同是文本, "偶尔改"
-	// 用 WithDataTableEditing 的共享输入框, "常显可编辑"才用 InputCell(每行一个 Edit)。
+	// 口径: 需要光标 / 键盘 / 弹层的交互才用控件列; 纯展示(徽章 / 图标文字)用 Render 自绘,
+	// 一个 OnCellClick 覆盖整格。行操作(按钮)一律用真实的 ButtonCell / ButtonGroupCell:
+	// 悬停 / 按压 / 焦点 / 键盘 / 禁用都是控件自己的行为, 自绘按钮只能手画外观、这些状态全缺。
+	// 同是文本, "偶尔改"用 WithDataTableEditing 的共享输入框, "常显可编辑"才用 InputCell(每行一个 Edit)。
 	Cell func(host int) DataCellControl
 }
 
@@ -1229,8 +1229,7 @@ func (d *DataTable) OnCellClick(fn func(row, col int)) *DataTable {
 }
 
 // OnCellClickAt 同 OnCellClick, 额外给出单元格矩形与点击点(都是表格元素坐标, 逻辑像素),
-// 给"一格里有多个自绘按钮"做命中判断: 与 Render 里 PaintIconButtonsCell 返回的矩形是
-// 同一套坐标, 配合 CellIconButtonAt 就能知道点的是第几个。控件列(Cell)同样不上报。
+// 给"一格分成多个自绘热区"做命中判断(比如把一格横向切成几段)。控件列(Cell)同样不上报。
 func (d *DataTable) OnCellClickAt(fn func(row, col int, cell xc.RECT, x, y int32)) *DataTable {
 	d.onCellAt = fn
 	return d

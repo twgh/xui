@@ -40,12 +40,12 @@ type TimePicker struct {
 
 // 时间弹层几何(逻辑像素): 两列 64 宽、8 项可见(28×8), p-3 内边距、两列间 8px。
 const (
-	tpColW    int32 = 64
-	tpListH   int32 = 224
-	tpPad     int32 = 12
-	tpGap     int32 = 8
-	tpItemH   int32 = 28
-	tpGapY    int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
+	tpColW     int32 = 64
+	tpListH    int32 = 224
+	tpPad      int32 = 12
+	tpGap      int32 = 8
+	tpItemH    int32 = 28
+	tpGapY     int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
 	tpClearGap int32 = 8 // "清空"按钮与两列之间的间距
 )
 
@@ -97,6 +97,7 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 	}
 	t.Element = e
 	e.EnableBkTransparent(true)
+	e.EnableDrawBorder(false).EnableDrawFocus(false) // 原生焦点框灭掉, 开着/悬停的观感自己画
 	e.AddEvent_Paint(t.onPaint)
 	e.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		if !t.IsEnable() {
@@ -224,6 +225,10 @@ func (t *TimePicker) Open() *TimePicker {
 	}
 	t.syncLists()
 	t.panel.Show(t.Handle, tpGapY)
+	// 弹层打开后触发区要立刻变成"打开中"的观感(底色按 t.IsOpen() 取): 只改状态不
+	// 重绘的话, 要等下一次别的原因重绘(比如点了个时间)才看得到, 表现为"弹出列表时
+	// 时间框没有高亮"。关闭时同理(见 ensurePopup 的 OnHide)。
+	t.Redraw(false)
 	return t
 }
 
@@ -299,6 +304,8 @@ func (t *TimePicker) ensurePopup() bool {
 			}
 		}
 	}
+	// 弹层被关掉(点外部 / ESC / 点"清空"): 触发区的"打开中"底色要跟着褪回去。
+	panel.OnHide = func() { t.Redraw(false) }
 	t.panel = panel
 	return true
 }
@@ -467,9 +474,9 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		p.Draw.SetFont(f)
 	}
 	trc := xc.RECT{
-		Left:   icon.Right + 8,
+		Left:   icon.Right + 6,
 		Top:    p.Rc.Top,
-		Right:  p.Rc.Right - 10,
+		Right:  p.Rc.Right - 8,
 		Bottom: p.Rc.Bottom,
 	}
 	text, textFore := t.Text(), fore

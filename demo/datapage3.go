@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/twgh/xcgui/widget"
-	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xui"
 	ui "github.com/twgh/xui/components"
 	"github.com/twgh/xui/icons"
@@ -110,35 +109,15 @@ func buildDataPage3(body *widget.LayoutEle) {
 				fmt.Printf("多按钮: 删除 %s\n", rows[row][cCellColName])
 			}},
 		})},
-		// 对照: 同一格里的 3 个动作钮不建元素, 由 Render 自绘 + OnCellClickAt 命中。
-		{Title: "图标操作", Width: 104, NoHide: true, Render: func(p *xui.Painter, c ui.DataCell) {
-			ui.PaintIconButtonsCell(p, c, cCellIconActions)
-		}},
 	}
 	dt := ui.NewDataTable(0, 0, 0, 0, v.Handle, cols,
-		ui.WithDataTableNoSearch(),        // 矩阵演示不需要关键字筛选
-		ui.WithDataTableColumnToggle(),    // 工具栏「视图」: 列头隐藏掉的列要从这里勾回来
+		ui.WithDataTableNoSearch(),     // 矩阵演示不需要关键字筛选
+		ui.WithDataTableColumnToggle(), // 工具栏「视图」: 列头隐藏掉的列要从这里勾回来
 		ui.WithDataTablePageSize(10))
 	xui.ItemFill(dt)
 	xui.ItemFillHeight(dt) // 表格吃满卡片剩余高度(铺满型页面)
-	dt.OnCellClickAt(func(row, col int, cell xc.RECT, x, y int32) {
-		if col < 0 || col >= len(cols) || cols[col].Title != "图标操作" {
-			return
-		}
-		switch ui.CellIconButtonAt(cell, len(cCellIconActions), x, y) {
-		case 0:
-			fmt.Printf("图标: 编辑 %s\n", rows[row][cCellColName])
-		case 1:
-			fmt.Printf("图标: 复制 %s\n", rows[row][cCellColName])
-		case 2:
-			fmt.Printf("图标: 删除 %s\n", rows[row][cCellColName])
-		}
-	})
 	dt.SetRows(rows)
 }
-
-// cCellIconActions 是「图标操作」列自绘的三个动作钮(顺序 = 命中下标)。
-var cCellIconActions = []string{icons.IconPencil, icons.IconCopy, icons.IconTrash2}
 
 // splitClock 把 "HH:mm" 拆成时 / 分; 空串或解析失败返回 ok=false(时间框画占位符)。
 func splitClock(s string) (int, int, bool) {

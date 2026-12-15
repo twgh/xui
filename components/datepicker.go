@@ -766,9 +766,9 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		p.Draw.SetFont(f)
 	}
 	trc := xc.RECT{
-		Left:   icon.Right + 8,
+		Left:   icon.Right + 6,
 		Top:    p.Rc.Top,
-		Right:  p.Rc.Right - 10,
+		Right:  p.Rc.Right - 8,
 		Bottom: p.Rc.Bottom,
 	}
 	p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)

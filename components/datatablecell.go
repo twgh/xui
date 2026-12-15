@@ -466,7 +466,7 @@ func ButtonCell(text string, onClick func(row int), opts ...ButtonOption) func(h
 		})
 		return DataCellControl{
 			Handle: btn.Handle,
-			Sync: func(c DataCell) { row = c.Row },
+			Sync:   func(c DataCell) { row = c.Row },
 		}
 	}
 }
@@ -534,76 +534,6 @@ func ButtonGroupCell(buttons []CellButton) func(host int) DataCellControl {
 			Sync:   func(c DataCell) { rowIdx = c.Row },
 		}
 	}
-}
-
-// 行操作图标钮的几何(逻辑像素): 28×28(size-7 的 ghost 钮) + 4 间距, 贴单元格右缘(p-2),
-// 与 shadcn 的 DataTableRowActions(一排 size-7 图标钮)同一口径。
-const (
-	cellActionBtnSize  int32 = 28
-	cellActionGap      int32 = 4
-	cellActionIconSize int32 = 16
-)
-
-// iconButtonsRects 算出一排图标钮的矩形(与 PaintIconButtonsCell / CellIconButtonAt 共用)。
-func iconButtonsRects(rc xc.RECT, n int) []xc.RECT {
-	if n <= 0 {
-		return nil
-	}
-	out := make([]xc.RECT, n)
-	total := int32(n)*cellActionBtnSize + int32(n-1)*cellActionGap
-	x := rc.Right - cellPadX - total
-	top := rc.Top + (rc.Bottom-rc.Top-cellActionBtnSize)/2
-	for i := range out {
-		l := x + int32(i)*(cellActionBtnSize+cellActionGap)
-		out[i] = xc.RECT{Left: l, Top: top, Right: l + cellActionBtnSize, Bottom: top + cellActionBtnSize}
-	}
-	return out
-}
-
-// PaintIconButtonsCell 在单元格右侧画一排图标按钮(不建元素, 每行零开销), 返回每个按钮的
-// 矩形(表格元素坐标); 点击在 OnCellClickAt 里用同一格矩形 + CellIconButtonAt 判断点了第几个。
-//
-//	{Title: "操作", Width: 104, NoHide: true, Render: func(p *xui.Painter, c ui.DataCell) {
-//		ui.PaintIconButtonsCell(p, c, []string{icons.IconPencil, icons.IconCopy, icons.IconTrash2})
-//	}}
-//
-// 图标用 muted 前景、悬停行提亮到前景色 —— 单个按钮的悬停态画不出来(不建元素就没有
-// 逐按钮的 hover 状态), 需要逐钮悬停反馈就改用 ButtonGroupCell。
-func PaintIconButtonsCell(p *xui.Painter, cell DataCell, icons []string) []xc.RECT {
-	if p == nil || len(icons) == 0 {
-		return nil
-	}
-	rects := iconButtonsRects(cell.Rc, len(icons))
-	th := xui.Current()
-	fore := th.MutedForeground
-	if cell.Hover {
-		fore = th.Foreground
-	}
-	for i, name := range icons {
-		if name == "" {
-			continue
-		}
-		rc := rects[i]
-		ir := xc.RECT{
-			Left: rc.Left + (cellActionBtnSize-cellActionIconSize)/2,
-			Top:  rc.Top + (cellActionBtnSize-cellActionIconSize)/2,
-		}
-		ir.Right = ir.Left + cellActionIconSize
-		ir.Bottom = ir.Top + cellActionIconSize
-		p.Icon(name, &ir, fore, 2)
-	}
-	return rects
-}
-
-// CellIconButtonAt 返回点击(表格元素坐标 x,y)落在第几个图标按钮上(-1 = 没命中)。
-// cell 就是 OnCellClickAt 拿到的单元格矩形, n 与绘制时的按钮数一致。
-func CellIconButtonAt(cell xc.RECT, n int, x, y int32) int {
-	for i, rc := range iconButtonsRects(cell, n) {
-		if x >= rc.Left && x < rc.Right && y >= rc.Top && y < rc.Bottom {
-			return i
-		}
-	}
-	return -1
 }
 
 // 单元格形态的几何(逻辑像素), 与 shadcn 组件默认尺寸对齐。
