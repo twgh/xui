@@ -661,7 +661,8 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  float32(p.Rc.Right - 30),
 		Bottom: float32(p.Rc.Bottom) - dy,
 	}
-	p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+	// NoWrap: 窄列(表格单元格)里不让 "#rrggbb" 折成两行 —— 触发区只显示一行文本。
+	p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 
 	icon := xc.RECT{
 		Left:   p.Rc.Right - 26,

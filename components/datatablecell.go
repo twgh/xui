@@ -286,9 +286,184 @@ func RatingCell(get func(row int) float64, onChange func(row int, value float64)
 	}
 }
 
+// InputCell 返回一个"常显输入框"列: 每行一个 xui.Input(单行, 高度 28、宽度跟随列宽),
+// 内容由 get 取, 用户每改一次文字就(延后一拍)调 onChange(row, text)。
+//
+//	{Title: "备注", Width: 200,
+//		Cell: ui.InputCell(
+//			func(row int) string { return notes[row] },
+//			func(row int, s string) { notes[row] = s },
+//		)}
+//
+// 这是**真的要常显可编辑**时才用的列 —— 光标 / 输入法 / 选择 / 复制都是原生 Edit 的,
+// 画不出也模拟不来。只是"偶尔改一列文本"时仍用 WithDataTableEditing 的双击编辑: 那是
+// 全表共享一个输入框, 这里则是每可见行一个原生 Edit, 大表(几百行以上)不要用。
+//
+// ⚠️ 回调里只改自己的数据, **不要**在那里面 SetCellValue / Refresh: 那会重建整表行、
+// 把正在输入的控件一起销毁(焦点与光标当场丢失, 每敲一个字跳一次)。要让排序 / 筛选
+// 看到新值, 攒到输入结束(点别处 / 切走 / 翻页)之后再刷, 或者干脆不刷 —— 单元格里
+// 看到的文字本来就是控件自己的。
+//
+// Sync 回写走"同值不重写": 表格刷新时若数据没变, 不清空也不移动光标。
+func InputCell(get func(row int) string, onChange func(row int, text string), opts ...InputOption) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		in := NewInput(0, 0, 0, cellFieldH, host, opts...)
+		if in == nil {
+			return DataCellControl{}
+		}
+		// 宽度跟着列走: 布局项 Fill + 左右 p-2 内边距; 高度固定由构造函数给。
+		xui.ItemFill(in)
+		xui.ItemMargin(in, cellPadX, 0, cellPadX, 0)
+		row := -1
+		in.OnChange(func(text string) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r, v := row, text
+			// 同 SwitchCell: 延后一拍再派发 —— 在输入框自己的事件里重建/销毁它并不安全。
+			xc.XC_CallUT(func() { onChange(r, v) })
+		})
+		return DataCellControl{
+			Handle: in.Handle,
+			Sync: func(c DataCell) {
+				row = c.Row
+				v := ""
+				if get != nil {
+					v = get(c.Row)
+				}
+				if in.Value() == v {
+					return
+				}
+				// 程序化回写不该当成"用户改了内容": 置 suppressChange 后原生变更事件
+				// 不会广播到 onChange, 也不会与调用方的 SetCellValue 互相触发。
+				in.suppressChange = true
+				in.SetValue(v)
+				in.suppressChange = false
+			},
+		}
+	}
+}
+
+// TimePickerCell 返回一个"时间选择"列: 每行一个 xui.TimePicker(高度 28、宽度跟随列宽),
+// 点开是时 / 分两列滚动列表; 当前时间由 get 取, 用户选中后调 onChange(row, hour, minute)。
+//
+//	{Title: "提醒", Width: 120,
+//		Cell: ui.TimePickerCell(
+//			func(row int) (int, int) { return at[row].Hour(), at[row].Minute() },
+//			func(row int, h, m int) { at[row] = time.Date(..., h, m, ...) },
+//		)}
+//
+// TimePicker 没有空态(没选时显示 00:00), 需要"未设置"的列请自己写 Cell 工厂。
+func TimePickerCell(get func(row int) (hour, minute int), onChange func(row int, hour, minute int)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		tp := NewTimePicker(0, 0, 0, cellFieldH, host)
+		if tp == nil {
+			return DataCellControl{}
+		}
+		xui.ItemFill(tp)
+		xui.ItemMargin(tp, cellPadX, 0, cellPadX, 0)
+		row := -1
+		tp.OnChange(func(h, m int) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r := row
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
+			xc.XC_CallUT(func() { onChange(r, h, m) })
+		})
+		return DataCellControl{
+			Handle: tp.Handle,
+			Sync: func(c DataCell) {
+				row = c.Row
+				h, m := 0, 0
+				if get != nil {
+					h, m = get(c.Row)
+				}
+				tp.SetTime(h, m) // SetTime 不触发 OnChange
+			},
+		}
+	}
+}
+
+// ColorPickerCell 返回一个"颜色选择"列: 每行一个 xui.ColorPicker(高度 28、宽度跟随列宽),
+// 触发区是色块 + "#rrggbb", 点开是色板弹层; 当前颜色由 get 取(空串 = 未设置),
+// 用户选色后调 onChange(row, hex)。
+//
+//	{Title: "标签色", Width: 132,
+//		Cell: ui.ColorPickerCell(
+//			func(row int) string { return tags[row].Color },
+//			func(row int, hex string) { tags[row].Color = hex },
+//		)}
+func ColorPickerCell(get func(row int) string, onChange func(row int, hex string)) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		cp := NewColorPicker(0, 0, 0, cellFieldH, host)
+		if cp == nil {
+			return DataCellControl{}
+		}
+		xui.ItemFill(cp)
+		xui.ItemMargin(cp, cellPadX, 0, cellPadX, 0)
+		row := -1
+		cp.OnChange(func(hex string) {
+			if row < 0 || onChange == nil {
+				return
+			}
+			r, v := row, hex
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
+			xc.XC_CallUT(func() { onChange(r, v) })
+		})
+		return DataCellControl{
+			Handle: cp.Handle,
+			Sync: func(c DataCell) {
+				row = c.Row
+				v := ""
+				if get != nil {
+					v = get(c.Row)
+				}
+				cp.SetValue(v) // SetValue 不触发 OnChange
+			},
+		}
+	}
+}
+
+// ButtonCell 返回一个"单按钮操作"列: 每行一个真实 xui.Button(默认 sm + outline, 宽度按文字
+// 量出、在单元格里居中), 点击后调 onClick(row)。
+//
+//	{Title: "操作", Width: 84, NoHide: true,
+//		Cell: ui.ButtonCell("查看", func(row int) { showDetail(row) })}
+//
+// 变体 / 图标 / 尺寸用 opts 透传(WithVariant / WithIcon / WithSize …)。默认 outline 而不是
+// primary: 每行一个实心主按钮太重, 行的"主操作"用 WithVariant(ButtonPrimary) 显式指定。
+// 只有**一个**动作时才值得放真实按钮 —— 它有焦点环、Tab / Enter 与禁用态; 两三个
+// 图标钮(或一个"更多"菜单)的行操作列仍用 DataColumn.Render 自绘 + OnCellClick, 一个
+// 点击处理器覆盖整格, 不必每行建元素。
+func ButtonCell(text string, onClick func(row int), opts ...ButtonOption) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		btn := NewButton(0, 0, 0, 0, text, host,
+			append([]ButtonOption{WithSize(ButtonSizeSm), WithVariant(ButtonOutline)}, opts...)...)
+		if btn == nil {
+			return DataCellControl{}
+		}
+		row := -1
+		btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+			if row < 0 || onClick == nil {
+				return 0
+			}
+			r := row
+			// 同 SwitchCell: 延后一拍, 允许回调里重建表格(会销毁正在派发事件的按钮)。
+			xc.XC_CallUT(func() { onClick(r) })
+			return 0
+		})
+		return DataCellControl{
+			Handle: btn.Handle,
+			Sync: func(c DataCell) { row = c.Row },
+		}
+	}
+}
+
 // 单元格形态的几何(逻辑像素), 与 shadcn 组件默认尺寸对齐。
 const (
 	cellSelectH   int32 = 28 // 表格里的 Select 触发器比表单里的 h-9 矮一档
+	cellFieldH    int32 = 28 // 常显输入框 / 时间 / 颜色触发区的高度(与 Select 同档, 比表单里的 32 矮一档)
 	cellBadgeH    int32 = 18
 	cellBadgePadX int32 = 6
 	cellIconSize  int32 = 14

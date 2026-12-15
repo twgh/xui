@@ -543,21 +543,29 @@ func (t *Table) applyCellTemplate() {
 
 // cellItemTemplateXML 按当前列生成 List 项模板: 每个可见列一个 layoutEleUI;
 // 文本列铺 shapeText(itemID=1, 绑定 nameN), 控件列只留空宿主。
+//
+// <list_Item> 显式写 widthT/heightT(= t.rowH): 换了自定义模板后行高不该再靠"内容把行
+// 撑开"来定, 写死与 t.rowH 一致, 表头 / 行几何才和自绘的 36 逻辑像素完全对齐。
 func (t *Table) cellItemTemplateXML() string {
 	var b strings.Builder
-	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<head />\n<xc_template_list>\n\t<listHeader_item>\n")
+	fmt.Fprintf(&b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<head />\n<xc_template_list>\n\t<listHeader_item>\n")
 	for i := range t.cols {
 		b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"true\" layout.horizon=\"true\" layout.alignH=\"left\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
 		fmt.Fprintf(&b, "\t\t\t<shapeText itemID=\"1\" content=\"{binding field=name%d}\" layout.width=\"fill\" layout.height=\"fill\" />\n", i+1)
 		b.WriteString("\t\t</layoutEleUI>\n")
 	}
-	b.WriteString("\t</listHeader_item>\n\t<list_Item>\n")
+	fmt.Fprintf(&b, "\t</listHeader_item>\n\t<list_Item widthT=\"300\" heightT=\"%d\">\n", t.rowH)
 	for i, c := range t.cols {
 		if c.Cell != nil {
 			// 控件宿主: 不铺文本, 控件由 Go 侧建在这层 layout 下(见 syncRowWidgets)。
 			// enableFocus/drawFocus 必须关: 宿主是普通 Element, 点击控件后焦点落到它身上会
 			// 在单元格上画一圈系统焦点框(见 DESIGN 8.210).
-			b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"false\" enableFocus=\"false\" drawFocus=\"false\" layout.horizon=\"false\" layout.alignH=\"center\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\" />\n")
+			// 里面仍留一个 0×0 的空 shapeText(itemID=1): 原生 AddRowText 只往"首列"的
+			// itemID=1 写文本, 找不到就不建行 —— 首列是控件列时整表会一行都加不进去
+			// (见 DESIGN 8.227)。
+			b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"false\" enableFocus=\"false\" drawFocus=\"false\" layout.horizon=\"false\" layout.alignH=\"center\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
+			fmt.Fprintf(&b, "\t\t\t<shapeText itemID=\"1\" content=\"{binding field=name%d}\" layout.width=\"0\" layout.height=\"0\" />\n", i+1)
+			b.WriteString("\t\t</layoutEleUI>\n")
 			continue
 		}
 		b.WriteString("\t\t<layoutEleUI enableCanvas=\"false\" drawBorder=\"false\" mouseThrough=\"true\" layout.horizon=\"true\" layout.alignH=\"left\" layout.alignV=\"center\" layout.width=\"fill\" layout.height=\"fill\">\n")
