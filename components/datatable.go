@@ -107,12 +107,13 @@ type DataColumn struct {
 	// 控件列自动按只读处理(双击不弹输入框), OnCellClick 也不会为它触发 —— 点击由
 	// 控件自己消费。host 是单元格宿主元素句柄, 每个可见行调用一次, 滚动复用同一实例;
 	// 控件状态在每行的 Sync 里按当前数据重刷。开关 / 下拉 / 复选 / 可搜索下拉 / 日期 /
-	// 评分 / 常显输入框 / 时间 / 颜色 / 单按钮直接用 SwitchCell / SelectCell /
+	// 评分 / 常显输入框 / 时间 / 颜色 / 单按钮 / 多按钮直接用 SwitchCell / SelectCell /
 	// CheckboxCell / ComboboxCell / DatePickerCell / RatingCell / InputCell /
-	// TimePickerCell / ColorPickerCell / ButtonCell 构造。
+	// TimePickerCell / ColorPickerCell / ButtonCell / ButtonGroupCell 构造。
 	//
 	// 口径: 需要光标 / 键盘 / 弹层的交互才用控件列; 纯展示(徽章 / 图标 / 一排行操作钮)
-	// 用 Render 自绘 —— 后者每行零元素, 一个 OnCellClick 覆盖整格。同是文本, "偶尔改"
+	// 用 Render 自绘 —— 后者每行零元素, 一个 OnCellClick 覆盖整格(多图标用 OnCellClickAt
+	// + PaintIconButtonsCell / CellIconButtonAt 判命中)。同是文本, "偶尔改"
 	// 用 WithDataTableEditing 的共享输入框, "常显可编辑"才用 InputCell(每行一个 Edit)。
 	Cell func(host int) DataCellControl
 }
@@ -342,6 +343,7 @@ type DataTable struct {
 	onFilter   func(text string)
 	onRow      func(row int)
 	onCell     func(row, col int)
+	onCellAt   func(row, col int, cell xc.RECT, x, y int32)
 	onSel      func(rows []int)
 	onFacet    func(col int, values []string)
 
@@ -573,9 +575,36 @@ func (d *DataTable) tableColumns() []TableColumn {
 	if d.selectOn {
 		tc = append(tc, TableColumn{Title: "", Width: dataTableSelectW})
 	}
+	// 撑满列(Width <= 0)被隐藏时剩余列全是固定宽, 表格会缩在左边、右侧一大片留白。
+	// 这时把 Fill 角色转给第一个可见列(操作列 NoHide, 撑大会很怪, 跳过); 只有当原始列
+	// 里本来就有撑满列时才这么做 —— 全部列都显式给宽度的表格保持调用方的意图。
+	fillDefined, fillVisible := false, false
+	for _, c := range d.cols {
+		if c.Width <= 0 {
+			fillDefined = true
+		}
+	}
+	for _, ci := range d.visible {
+		if d.cols[ci].Width <= 0 {
+			fillVisible = true
+		}
+	}
+	takeover := -1
+	if fillDefined && !fillVisible {
+		for _, ci := range d.visible {
+			if !d.cols[ci].NoHide {
+				takeover = ci
+				break
+			}
+		}
+	}
 	for _, ci := range d.visible {
 		c := d.cols[ci]
-		col := TableColumn{Title: c.Title, Width: c.Width, Align: c.Align}
+		w := c.Width
+		if ci == takeover {
+			w = 0
+		}
+		col := TableColumn{Title: c.Title, Width: w, Align: c.Align}
 		if c.Cell != nil {
 			ci, build := ci, c.Cell
 			col.Cell = func(host int) *TableCell {
@@ -721,19 +750,31 @@ func (d *DataTable) buildTable() {
 			}
 			return 0
 		}
-		if !d.selectOn {
-			// 非勾选模式不吞按下消息(原生 List 照常选中行), 但单元格点击照样上报 ——
-			// 点开详情这类交互不该被"必须开勾选"绑住。控件列(Cell)不上报: 点击由控件
-			// 自己消费, 再回调一次会变成双重处理。
-			if ci >= 0 && d.onCell != nil && d.cols[ci].Cell == nil {
+		// 单元格点击上报(控件列由控件自己消费, 不重复回调)。
+		emitCell := func() {
+			if ci < 0 || d.cols[ci].Cell != nil {
+				return
+			}
+			var rc xc.RECT
+			hasRc := false
+			if d.onCellAt != nil {
+				rc, hasRc = d.cellRectFor(row, sub)
+			}
+			if d.onCell != nil {
 				d.onCell(raw, ci)
 			}
+			if hasRc {
+				d.onCellAt(raw, ci, rc, pPt.X, pPt.Y)
+			}
+		}
+		if !d.selectOn {
+			// 非勾选模式不吞按下消息(原生 List 照常选中行), 但单元格点击照样上报 ——
+			// 点开详情这类交互不该被"必须开勾选"绑住。
+			emitCell()
 			return 0
 		}
 		*pbHandled = true
-		if ci >= 0 && d.onCell != nil && d.cols[ci].Cell == nil {
-			d.onCell(raw, ci)
-		}
+		emitCell()
 		if d.onRow != nil {
 			d.onRow(raw)
 		}
@@ -1184,6 +1225,14 @@ func (d *DataTable) OnRowClick(fn func(row int)) *DataTable {
 // 模式下原生仍会选中行, 但单元格回调同样会触发。
 func (d *DataTable) OnCellClick(fn func(row, col int)) *DataTable {
 	d.onCell = fn
+	return d
+}
+
+// OnCellClickAt 同 OnCellClick, 额外给出单元格矩形与点击点(都是表格元素坐标, 逻辑像素),
+// 给"一格里有多个自绘按钮"做命中判断: 与 Render 里 PaintIconButtonsCell 返回的矩形是
+// 同一套坐标, 配合 CellIconButtonAt 就能知道点的是第几个。控件列(Cell)同样不上报。
+func (d *DataTable) OnCellClickAt(fn func(row, col int, cell xc.RECT, x, y int32)) *DataTable {
+	d.onCellAt = fn
 	return d
 }
 

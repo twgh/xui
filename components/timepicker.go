@@ -27,7 +27,10 @@ type TimePicker struct {
 
 	hour, minute int
 	placeholder  string
+	empty        bool // 未设置: 触发区画占位符, 不画 00:00
+	clearable    bool // 弹层底部是否提供"清空"
 	onChange     func(hour, minute int)
+	onClear      func()
 	invalid      bool
 
 	panel    *popoverPanel
@@ -37,12 +40,13 @@ type TimePicker struct {
 
 // 时间弹层几何(逻辑像素): 两列 64 宽、8 项可见(28×8), p-3 内边距、两列间 8px。
 const (
-	tpColW  int32 = 64
-	tpListH int32 = 224
-	tpPad   int32 = 12
-	tpGap   int32 = 8
-	tpItemH int32 = 28
-	tpGapY  int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
+	tpColW    int32 = 64
+	tpListH   int32 = 224
+	tpPad     int32 = 12
+	tpGap     int32 = 8
+	tpItemH   int32 = 28
+	tpGapY    int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
+	tpClearGap int32 = 8 // "清空"按钮与两列之间的间距
 )
 
 // TimePickerWidth 返回弹层卡片的宽度。
@@ -54,9 +58,15 @@ func TimePickerHeight() int32 { return tpPad*2 + tpListH }
 // TimePickerOption 时间框配置项。
 type TimePickerOption func(*TimePicker)
 
-// WithTimePickerPlaceholder 设置未选择时的占位文本。
+// WithTimePickerPlaceholder 设置未选择时的占位文本(默认"选择时间")。
 func WithTimePickerPlaceholder(s string) TimePickerOption {
 	return func(t *TimePicker) { t.placeholder = s }
+}
+
+// WithTimePickerClearable 让弹层底部出现"清空": 点它把值清成未设置并关闭弹层,
+// 触发区回到占位符(见 SetEmpty / OnClear)。
+func WithTimePickerClearable() TimePickerOption {
+	return func(t *TimePicker) { t.clearable = true }
 }
 
 // WithTimePickerValue 设置初始时间(时 0-23, 分 0-59)。
@@ -120,6 +130,7 @@ func (t *TimePicker) Minute() int { return t.minute }
 func (t *TimePicker) SetTime(hour, minute int) *TimePicker {
 	t.hour = clampInt(hour, 0, 23)
 	t.minute = clampInt(minute, 0, 59)
+	t.empty = false
 	if t.panel != nil && t.panel.IsOpen() {
 		t.scrollTo(t.hourList, t.hour)
 		t.scrollTo(t.minList, t.minute)
@@ -128,8 +139,42 @@ func (t *TimePicker) SetTime(hour, minute int) *TimePicker {
 	return t
 }
 
-// Text 返回 "HH:mm" 格式的当前值。
+// SetEmpty 把值清成"未设置": 触发区显示占位符, 不回调(程序化写入不算用户操作)。
+func (t *TimePicker) SetEmpty() *TimePicker {
+	if t.empty {
+		return t
+	}
+	t.empty = true
+	t.Redraw(false)
+	return t
+}
+
+// Empty 报告当前是否"未设置"。
+func (t *TimePicker) Empty() bool { return t.empty }
+
+// OnClear 注册"清空"回调(只有点了弹层底部的清空、或调用 Clear 才会触发)。
+func (t *TimePicker) OnClear(fn func()) *TimePicker {
+	t.onClear = fn
+	return t
+}
+
+// Clear 以编程方式清空并回调 OnClear。
+func (t *TimePicker) Clear() *TimePicker {
+	t.SetEmpty()
+	if t.panel != nil {
+		t.panel.Hide()
+	}
+	if t.onClear != nil {
+		t.onClear()
+	}
+	return t
+}
+
+// Text 返回 "HH:mm" 格式的当前值; 未设置时返回空串。
 func (t *TimePicker) Text() string {
+	if t.empty {
+		return ""
+	}
 	return fmt.Sprintf("%02d:%02d", t.hour, t.minute)
 }
 
@@ -208,7 +253,11 @@ func (t *TimePicker) ensurePopup() bool {
 	if t.panel != nil {
 		return true
 	}
-	panel := newPopoverPanel(TimePickerWidth(), TimePickerHeight(), t.Handle)
+	h := TimePickerHeight()
+	if t.clearable {
+		h += tpClearGap + tpItemH // 底部"清空"按钮
+	}
+	panel := newPopoverPanel(TimePickerWidth(), h, t.Handle)
 	if panel == nil {
 		return false
 	}
@@ -224,6 +273,17 @@ func (t *TimePicker) ensurePopup() bool {
 	if t.hourList == nil || t.minList == nil {
 		panel.Destroy()
 		return false
+	}
+	if t.clearable {
+		// "清空": 一行 ghost 按钮(与两列同宽), 点了把值清成未设置并收起弹层。
+		cb := NewButton(tpPad, tpPad+tpListH+tpClearGap, TimePickerWidth()-2*tpPad, tpItemH,
+			"清空", body, WithSize(ButtonSizeSm), WithVariant(ButtonGhost))
+		if cb != nil {
+			cb.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+				t.Clear()
+				return 0
+			})
+		}
 	}
 	// 首帧绘制前的初始态: 两列滚到当前值(布局已完成, 且选中态已不依赖原生 Select,
 	// 没有内建异步滚动来捣乱) + 滚动条隐藏(显隐归 showScrollBarOnHover 管)。
@@ -346,6 +406,7 @@ func (t *TimePicker) scrollTo(lb *widget.ListBox, idx int) {
 
 // finishChange 回写触发区并回调(不关闭弹层)。
 func (t *TimePicker) finishChange() {
+	t.empty = false
 	t.Redraw(false)
 	if t.onChange != nil {
 		t.onChange(t.hour, t.minute)
@@ -411,6 +472,18 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  p.Rc.Right - 10,
 		Bottom: p.Rc.Bottom,
 	}
-	p.Text(t.Text(), &trc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+	text, textFore := t.Text(), fore
+	if t.empty {
+		// 未设置: 占位符用 muted 前景, 与输入框的 placeholder 同口径。
+		text, textFore = t.placeholder, th.MutedForeground
+		if st.Disabled {
+			textFore = fore
+		}
+	}
+	// NoWrap + 裁剪: 窄列里时间 / 占位符只占一行, 放不下就截断 —— 折成两行会把
+	// 28 高的触发区撑破(与 ColorPicker 触发区同一个处理)。
+	p.Draw.SetClipRect(&trc)
+	p.Text(text, &trc, textFore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+	p.Draw.ClearClip()
 	return 0
 }

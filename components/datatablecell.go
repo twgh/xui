@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
@@ -345,41 +346,51 @@ func InputCell(get func(row int) string, onChange func(row int, text string), op
 }
 
 // TimePickerCell 返回一个"时间选择"列: 每行一个 xui.TimePicker(高度 28、宽度跟随列宽),
-// 点开是时 / 分两列滚动列表; 当前时间由 get 取, 用户选中后调 onChange(row, hour, minute)。
+// 点开是时 / 分两列滚动列表, 底部还有"清空"; get 的 ok 表示这一格有没有时间 ——
+// false 时触发区画占位符(默认"选择时间")。
 //
 //	{Title: "提醒", Width: 120,
 //		Cell: ui.TimePickerCell(
-//			func(row int) (int, int) { return at[row].Hour(), at[row].Minute() },
-//			func(row int, h, m int) { at[row] = time.Date(..., h, m, ...) },
+//			func(row int) (int, int, bool) {
+//				if at[row].Hour() < 0 { return 0, 0, false }
+//				return at[row].Hour(), at[row].Minute(), true
+//			},
+//			func(row int, h, m int, ok bool) { /* ok=false 表示被清空 */ },
 //		)}
 //
-// TimePicker 没有空态(没选时显示 00:00), 需要"未设置"的列请自己写 Cell 工厂。
-func TimePickerCell(get func(row int) (hour, minute int), onChange func(row int, hour, minute int)) func(host int) DataCellControl {
+// 用户选时间回调 onChange(row, h, m, true), 点"清空"回调 onChange(row, 0, 0, false)。
+func TimePickerCell(get func(row int) (hour, minute int, ok bool), onChange func(row int, hour, minute int, ok bool)) func(host int) DataCellControl {
 	return func(host int) DataCellControl {
-		tp := NewTimePicker(0, 0, 0, cellFieldH, host)
+		tp := NewTimePicker(0, 0, 0, cellFieldH, host, WithTimePickerClearable())
 		if tp == nil {
 			return DataCellControl{}
 		}
 		xui.ItemFill(tp)
 		xui.ItemMargin(tp, cellPadX, 0, cellPadX, 0)
 		row := -1
-		tp.OnChange(func(h, m int) {
+		emit := func(h, m int, ok bool) {
 			if row < 0 || onChange == nil {
 				return
 			}
 			r := row
 			// 同 SwitchCell: 延后一拍, 允许回调里重建表格。
-			xc.XC_CallUT(func() { onChange(r, h, m) })
-		})
+			xc.XC_CallUT(func() { onChange(r, h, m, ok) })
+		}
+		tp.OnChange(func(h, m int) { emit(h, m, true) })
+		tp.OnClear(func() { emit(0, 0, false) })
 		return DataCellControl{
 			Handle: tp.Handle,
 			Sync: func(c DataCell) {
 				row = c.Row
-				h, m := 0, 0
+				h, m, ok := 0, 0, false
 				if get != nil {
-					h, m = get(c.Row)
+					h, m, ok = get(c.Row)
 				}
-				tp.SetTime(h, m) // SetTime 不触发 OnChange
+				if ok {
+					tp.SetTime(h, m) // SetTime 不触发 OnChange
+					return
+				}
+				tp.SetEmpty()
 			},
 		}
 	}
@@ -458,6 +469,141 @@ func ButtonCell(text string, onClick func(row int), opts ...ButtonOption) func(h
 			Sync: func(c DataCell) { row = c.Row },
 		}
 	}
+}
+
+// CellButton 是 ButtonGroupCell 里的一个按钮。
+type CellButton struct {
+	Text    string        // 文字(纯图标按钮留空)
+	Icon    string        // 可选 lucide path, 画在文字前; Text 为空时就是图标按钮
+	Variant ButtonVariant // 变体, 零值 = ButtonPrimary(与 NewButton 一致); 行操作通常写 ButtonOutline / ButtonGhost
+	OnClick func(row int) // 点击回调, row 是原始数据行
+}
+
+// ButtonGroupCell 返回一个"多按钮操作"列: 每行一排真实按钮(横排、居中、间距 8),
+// 点哪个调它自己的 OnClick(row)。每个按钮独立变体 / 图标, 可见行一个按钮实例、滚动复用。
+//
+//	{Title: "操作", Width: 188, NoHide: true,
+//		Cell: ui.ButtonGroupCell([]ui.CellButton{
+//			{Text: "查看", Variant: ui.ButtonOutline, OnClick: func(row int) { showDetail(row) }},
+//			{Icon: icons.IconPencil, Variant: ui.ButtonGhost, OnClick: func(row int) { edit(row) }},
+//			{Text: "删除", Variant: ui.ButtonDestructive, OnClick: func(row int) { del(row) }},
+//		})}
+//
+// 两三个按钮才用这列真实控件; 再多就换成一排自绘图标钮或"更多"菜单(Render + OnCellClick),
+// 每行建一长串按钮不划算。
+func ButtonGroupCell(buttons []CellButton) func(host int) DataCellControl {
+	return func(host int) DataCellControl {
+		if len(buttons) == 0 {
+			return DataCellControl{}
+		}
+		// 单元格宿主是"竖向"布局, 横排按钮需要一个行容器: 宽度 Auto(按内容), 高度吃满行再居中。
+		row := widget.NewLayoutEle(0, 0, 0, 0, host)
+		row.EnableHorizon(true)
+		row.EnableLayout(true)
+		row.EnableBkTransparent(true)
+		row.EnableAutoWrap(false)
+		row.EnableDrawFocus(false)
+		row.SetSpace(8)
+		row.SetAlignV(xcc.Layout_Align_Center)
+		row.LayoutItem_SetWidth(xcc.Layout_Size_Auto, 0)
+		row.LayoutItem_SetHeight(xcc.Layout_Size_Fill, 0)
+
+		rowIdx := -1
+		for _, b := range buttons {
+			b := b
+			opts := []ButtonOption{WithSize(ButtonSizeSm), WithVariant(b.Variant)}
+			if b.Icon != "" {
+				opts = append(opts, WithIcon(b.Icon))
+			}
+			btn := NewButton(0, 0, 0, 0, b.Text, row.Handle, opts...)
+			if btn == nil {
+				continue
+			}
+			btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+				if rowIdx < 0 || b.OnClick == nil {
+					return 0
+				}
+				r := rowIdx
+				// 同 SwitchCell: 延后一拍, 允许回调里重建表格(会销毁正在派发事件的按钮)。
+				xc.XC_CallUT(func() { b.OnClick(r) })
+				return 0
+			})
+		}
+		return DataCellControl{
+			Handle: row.Handle,
+			Sync:   func(c DataCell) { rowIdx = c.Row },
+		}
+	}
+}
+
+// 行操作图标钮的几何(逻辑像素): 28×28(size-7 的 ghost 钮) + 4 间距, 贴单元格右缘(p-2),
+// 与 shadcn 的 DataTableRowActions(一排 size-7 图标钮)同一口径。
+const (
+	cellActionBtnSize  int32 = 28
+	cellActionGap      int32 = 4
+	cellActionIconSize int32 = 16
+)
+
+// iconButtonsRects 算出一排图标钮的矩形(与 PaintIconButtonsCell / CellIconButtonAt 共用)。
+func iconButtonsRects(rc xc.RECT, n int) []xc.RECT {
+	if n <= 0 {
+		return nil
+	}
+	out := make([]xc.RECT, n)
+	total := int32(n)*cellActionBtnSize + int32(n-1)*cellActionGap
+	x := rc.Right - cellPadX - total
+	top := rc.Top + (rc.Bottom-rc.Top-cellActionBtnSize)/2
+	for i := range out {
+		l := x + int32(i)*(cellActionBtnSize+cellActionGap)
+		out[i] = xc.RECT{Left: l, Top: top, Right: l + cellActionBtnSize, Bottom: top + cellActionBtnSize}
+	}
+	return out
+}
+
+// PaintIconButtonsCell 在单元格右侧画一排图标按钮(不建元素, 每行零开销), 返回每个按钮的
+// 矩形(表格元素坐标); 点击在 OnCellClickAt 里用同一格矩形 + CellIconButtonAt 判断点了第几个。
+//
+//	{Title: "操作", Width: 104, NoHide: true, Render: func(p *xui.Painter, c ui.DataCell) {
+//		ui.PaintIconButtonsCell(p, c, []string{icons.IconPencil, icons.IconCopy, icons.IconTrash2})
+//	}}
+//
+// 图标用 muted 前景、悬停行提亮到前景色 —— 单个按钮的悬停态画不出来(不建元素就没有
+// 逐按钮的 hover 状态), 需要逐钮悬停反馈就改用 ButtonGroupCell。
+func PaintIconButtonsCell(p *xui.Painter, cell DataCell, icons []string) []xc.RECT {
+	if p == nil || len(icons) == 0 {
+		return nil
+	}
+	rects := iconButtonsRects(cell.Rc, len(icons))
+	th := xui.Current()
+	fore := th.MutedForeground
+	if cell.Hover {
+		fore = th.Foreground
+	}
+	for i, name := range icons {
+		if name == "" {
+			continue
+		}
+		rc := rects[i]
+		ir := xc.RECT{
+			Left: rc.Left + (cellActionBtnSize-cellActionIconSize)/2,
+			Top:  rc.Top + (cellActionBtnSize-cellActionIconSize)/2,
+		}
+		ir.Right = ir.Left + cellActionIconSize
+		ir.Bottom = ir.Top + cellActionIconSize
+		p.Icon(name, &ir, fore, 2)
+	}
+	return rects
+}
+
+// CellIconButtonAt 返回点击(表格元素坐标 x,y)落在第几个图标按钮上(-1 = 没命中)。
+// cell 就是 OnCellClickAt 拿到的单元格矩形, n 与绘制时的按钮数一致。
+func CellIconButtonAt(cell xc.RECT, n int, x, y int32) int {
+	for i, rc := range iconButtonsRects(cell, n) {
+		if x >= rc.Left && x < rc.Right && y >= rc.Top && y < rc.Bottom {
+			return i
+		}
+	}
+	return -1
 }
 
 // 单元格形态的几何(逻辑像素), 与 shadcn 组件默认尺寸对齐。
