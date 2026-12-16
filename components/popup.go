@@ -426,6 +426,12 @@ func newPopoverPanelForWindow(cw, ch int32, hWindow int, layoutBody, activate bo
 		return 0
 	})
 	win.AddEvent_KeyDown(func(hWindow int, wParam, lParam uintptr, pbHandled *bool) int {
+		// 先给内容一次处理机会: 搜索框里的 Esc 要先清搜索词, 再按一次才关弹层。
+		// 内容没吃掉再走默认的 Esc 关闭。
+		if p.OnKeyDown != nil && p.open && p.OnKeyDown(wParam) {
+			*pbHandled = true
+			return 0
+		}
 		if wParam == xcc.VK_Esc && p.open {
 			p.Hide()
 			if p.OnEsc != nil {
@@ -433,9 +439,6 @@ func newPopoverPanelForWindow(cw, ch int32, hWindow int, layoutBody, activate bo
 			}
 			*pbHandled = true
 			return 0
-		}
-		if p.OnKeyDown != nil && p.open && p.OnKeyDown(wParam) {
-			*pbHandled = true
 		}
 		return 0
 	})

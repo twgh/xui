@@ -6,7 +6,7 @@
 >
 > **口径**: **特性照搬、视觉不照搬** —— 触发区 / 弹层 / 条目 / 状态一律按 shadcn 令牌与本地参考实现 (`D:\GOProject\src\ui\shadcn`); antd 的选中底色、字重、尺寸档、变体命名只作语义参考。
 >
-> **状态**: `待评估`(已分析, 未定是否做) / `待实现`(已定要做, 未排期) / `已落地`(实现并验收) / `不做`(明确放弃, 写理由)。
+> **状态**: `待评估`(已分析, 未定是否做) / `待实现`(已定要做, 未排期) / `部分落地`(拆了批次, 部分语义已实现) / `已落地`(实现并验收) / `不做`(明确放弃, 写理由)。
 >
 > **编号**: 组件前缀 + 序号(如 `CASC1`), 只在本台账内部引用; **不得写进 DESIGN / README / 组件源码注释 / demo 文案**(用户可见文件禁止内部台账编号)。
 
@@ -14,7 +14,7 @@
 
 | # | Ant Design 组件 | 文档 | 本库对应 | 状态 | 备注 |
 |---:|---|---|---|---|---|
-| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader`(未创建) | 待实现 | 见第二节; P0 单选核心 + P1 搜索优先, 多选 / 动态加载后置 |
+| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 部分落地 | 见第二节; P0 单选核心 + P1 搜索已落地, P2 多选 / 动态加载 / 内嵌面板待排期 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -28,18 +28,18 @@ antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径�
 
 | 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
 |---|---|---|---|---|---|
-| CASC1 | 多列级联 | 点父项在右侧展开下一列, 叶子即完成; 只显示当前路径经过的列 | 原样吸收, 弹层内横向排列多列 | P0 | 待实现 |
-| CASC2 | 路径值 | `value` 是路径数组, 触发区默认 `浙江 / 杭州 / 西湖`, `displayRender` 可自定义 | `[]string` 路径 + 可配置分隔符 / 格式化 | P0 | 待实现 |
-| CASC3 | 叶子提交 | 单选默认只有叶子能完成选择并关闭弹层 | 原样吸收 | P0 | 待实现 |
-| CASC4 | 展开方式 | `expandTrigger: click`(默认) / `hover` | 吸收为选项; 默认 click, hover 只换预览列、不提交 | P0 | 待实现 |
-| CASC5 | 清除 | `allowClear` 默认开, 有值悬停显示 ×, 点击清空且不打开 | 吸收, 与 Combobox 清除钮同规格 | P0 | 待实现 |
-| CASC6 | 节点禁用 | 节点 `disabled`, 可高亮浏览但不能展开 / 提交 | 吸收; 多选的 `disableCheckbox` 归入 CASC13 | P0 | 待实现 |
-| CASC7 | 键盘 | 方向键在列间移动、Enter 选中、Esc 关闭 | 吸收并补全: `↑↓` 列内, `→` 进子列, `←` 回父列, `Home/End`, `Enter` 提交 / 展开, `Tab` 离开 | P0 | 待实现 |
-| CASC8 | 定位与开合 | 四角 placement、`open` / `defaultOpen` / `onOpenChange` | 取 `side(top/bottom) + align + sideOffset`, 放不下翻转并夹进工作区; 打开时恢复上次路径 | P0 | 待实现 |
-| CASC9 | 搜索 | 输入后列视图切成完整路径平铺结果; 默认匹配路径任一层; `limit` 50; 与 `loadData` 互斥 | 吸收; 搜索行放**弹层顶部**(Command 形态), 结果行显示完整路径, 空态"没有找到结果。" | P1 | 待实现 |
-| CASC10 | changeOnSelect | 单选时可只选父级, 点哪层提交到哪层 | 吸收 | P1 | 待实现 |
-| CASC11 | 空态 | `notFoundContent`, 中文"暂无数据" | 吸收 | P1 | 待实现 |
-| CASC12 | 尺寸 / 校验 / 禁用 / 只读 | `size` 三档、`status: error/warning`、整体 `disabled` | 只取 default 32 / sm 28、`aria-invalid`、整体禁用、只读(可浏览不可选); 不做 warning | P1 | 待实现 |
+| CASC1 | 多列级联 | 点父项在右侧展开下一列, 叶子即完成; 只显示当前路径经过的列 | 原样吸收, 弹层内横向排列多列 | P0 | 已落地 |
+| CASC2 | 路径值 | `value` 是路径数组, 触发区默认 `浙江 / 杭州 / 西湖`, `displayRender` 可自定义 | `[]string` 路径 + 可配置分隔符 / 格式化 | P0 | 已落地 |
+| CASC3 | 叶子提交 | 单选默认只有叶子能完成选择并关闭弹层 | 原样吸收 | P0 | 已落地 |
+| CASC4 | 展开方式 | `expandTrigger: click`(默认) / `hover` | 吸收为选项; 默认 click, hover 只换预览列、不提交 | P0 | 已落地 |
+| CASC5 | 清除 | `allowClear` 默认开, 有值悬停显示 ×, 点击清空且不打开 | 吸收, 与 Combobox 清除钮同规格 | P0 | 已落地 |
+| CASC6 | 节点禁用 | 节点 `disabled`, 可高亮浏览但不能展开 / 提交 | 吸收; 多选的 `disableCheckbox` 归入 CASC13 | P0 | 已落地 |
+| CASC7 | 键盘 | 方向键在列间移动、Enter 选中、Esc 关闭 | 吸收并补全: `↑↓` 列内, `→` 进子列, `←` 回父列, `Home/End`, `Enter` 提交 / 展开, `Tab` 离开 | P0 | 已落地 |
+| CASC8 | 定位与开合 | 四角 placement、`open` / `defaultOpen` / `onOpenChange` | 取 `side(top/bottom) + align + sideOffset`, 放不下翻转并夹进工作区; 打开时恢复上次路径 | P0 | 已落地 |
+| CASC9 | 搜索 | 输入后列视图切成完整路径平铺结果; 默认匹配路径任一层; `limit` 50; 与 `loadData` 互斥 | 吸收; 搜索行放**弹层顶部**(Command 形态), 结果行显示完整路径, 空态"没有找到结果。" | P1 | 已落地 |
+| CASC10 | changeOnSelect | 单选时可只选父级, 点哪层提交到哪层 | 吸收 | P1 | 已落地 |
+| CASC11 | 空态 | `notFoundContent`, 中文"暂无数据" | 吸收 | P1 | 已落地 |
+| CASC12 | 尺寸 / 校验 / 禁用 / 只读 | `size` 三档、`status: error/warning`、整体 `disabled` | 只取 default 32 / sm 28、`aria-invalid`、整体禁用、只读(可浏览不可选); 不做 warning | P1 | 已落地 |
 | CASC13 | 多选 | 每级复选框, 父勾选级联后代、半选态; 值始终是**叶子集合**; `showCheckedStrategy` 只影响触发区回填 | 吸收; `SHOW_PARENT` / `SHOW_CHILD`; chips 可单个移除、溢出 "+N" | P2 | 待实现 |
 | CASC14 | 搜索联动多选 | 搜索结果行带复选框, 切换勾选但弹层不关 | 吸收, 随 CASC13 一起 | P2 | 待实现 |
 | CASC15 | 动态加载 | `loadData(selectedOptions)` + `isLeaf`; 加载中显示 loading 图标; 与搜索互斥 | 吸收但后置; 未加载节点显示展开箭头, 行尾 Spinner, 回调返回 children | P2 | 待实现 |
@@ -68,7 +68,7 @@ antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径�
 | 部位 | 规格 |
 |---|---|
 | 触发区 | 与 Select 同款: h-8 / sm h-7、rounded-lg、border-input、px-2.5、text-sm、占位符 muted、ChevronDown 16; focus-visible ring-3 ring-ring/50; invalid destructive |
-| 弹层 | 复用 `popoverPanel`: bg-popover、rounded-lg、foreground/10 ring、shadow-md、p-1; 列间 1px border, 每列独立 `ScrollArea`, 列宽 160–240(默认 180), 列高上限 320 |
+| 弹层 | 复用 `popoverPanel`: bg-popover、rounded-lg、foreground/10 ring、shadow-md、p-1; 列间 1px border, 每列独立 `ScrollArea`, 列宽按最长文字量夹在 160–240, 列高上限 320 |
 | 条目 | ComboboxItem 同款: h-7、rounded-md、px-1.5、text-sm; 悬停 / 当前列 bg-accent; 父项右侧 ChevronRight, 选中叶子右侧 Check; 禁用 opacity-50 |
 | 搜索行 | h-9、底部分隔线、Search 图标 16、无边框输入(Command 风格) |
 | 多选 chips | h-21、rounded-sm、bg-muted、text-xs、px-1.5、X 移除; 溢出 "+N" |
@@ -83,7 +83,6 @@ type CascaderNode struct {
 	Text     string
 	Children []*CascaderNode
 	Disabled bool
-	IsLeaf   bool // 动态加载时用: false 且无 Children = 可展开
 }
 
 func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Cascader
@@ -98,9 +97,11 @@ WithCascaderDisplayText(fn func(path []*CascaderNode) string)
 // 行为
 WithCascaderChangeOnSelect()
 WithCascaderExpandOnHover()
-WithCascaderClear()
+WithCascaderClear(on bool) // 默认 true
 WithCascaderSearch()
 WithCascaderSearchLimit(n int)
+
+// P2 预留(尚未实现)
 WithCascaderMultiple()
 WithCascaderCheckedStrategy(s CascaderCheckedStrategy) // CascaderShowParent / CascaderShowChild
 WithCascaderMaxTagCount(n int)
@@ -119,10 +120,12 @@ Value() []string
 SelectedPath() []*CascaderNode
 SetValue(path []string) *Cascader
 SetNodes(nodes []*CascaderNode) *Cascader
-Open() / Close()
+Nodes() []*CascaderNode
+Open() / Close() / IsOpen()
 OnChange(fn func(path []*CascaderNode, values []string)) *Cascader
 OnOpenChange(fn func(open bool)) *Cascader
 SetInvalid(bool) / SetDisabled(bool) / SetReadOnly(bool)
+SetPlaceholder(string) / FitWidth()
 SetFieldState(invalid, disabled bool) // Field 集成
 FieldValue() string                   // Field 必填校验: 路径拼字符串
 ```
@@ -134,17 +137,17 @@ FieldValue() string                   // Field 必填校验: 路径拼字符串
 - **展开**: click 模式下点父项展开子列; hover 模式悬停只切换预览列, 点叶子才提交。父项被展开时在列内保持 `bg-accent`。
 - **changeOnSelect**: 点任意层级即提交当前路径并关闭; 触发区显示到该层。
 - **单选**: 叶子右侧 Check; 触发区路径的分隔符用 muted, 段名用 foreground。
-- **多选**: 复选框自绘 16px(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 父勾选级联后代, 子项变化回算父的半选; 值始终是叶子集合, `SHOW_PARENT` / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; 搜索框为空时 `Backspace` 删末尾 chip。
+- **多选(P2, 未实现)**: 复选框自绘 16px(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 父勾选级联后代, 子项变化回算父的半选; 值始终是叶子集合, `SHOW_PARENT` / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; 搜索框为空时 `Backspace` 删末尾 chip。
 - **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 多选时结果行带复选框, 切换后弹层不关; 有 `LoadData` 时按 antd 语义与搜索互斥。
 - **键盘**: `↑↓` 列内移动(跳过禁用), `→` 进子列, `←` 回父列, `Home/End` 首末, `Enter` 提交 / 展开, `Tab` 关闭。
 - **宽度**: 弹层宽度随列增长; 总宽超出工作区时夹取, 必要时减少同时显示的祖先列(实现时确认交互)。
 
 ### 2.7 落地批次
 
-1. **批次 A(P0 单选核心)**: 多列 + 展开 + 键盘 + 清除 + 禁用 + invalid + 空态; changeOnSelect 语义简单, 与同批一起完成。
-2. **批次 B(P1 搜索)**: 弹层搜索行 + 平铺路径 + 空态 + 键盘联动。
-3. **批次 C(P2 多选)**: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动。
-4. **批次 D(P2 动态加载 / 内嵌面板)**: 按实际需求再排。
+1. **批次 A(P0 单选核心)** — 已落地: 多列 + 展开 + 键盘 + 清除 + 禁用 + invalid + 空态; changeOnSelect 与同批完成。
+2. **批次 B(P1 搜索)** — 已落地: 弹层搜索行 + 平铺路径 + 空态 + 键盘联动; Esc 先清词再关弹层。
+3. **批次 C(P2 多选)** — 待实现: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动。
+4. **批次 D(P2 动态加载 / 内嵌面板)** — 待实现: 按实际需求再排。
 
 每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
@@ -156,6 +159,8 @@ FieldValue() string                   // Field 必填校验: 路径拼字符串
 - 自绘复选框的半选态与行高亮叠加效果; 列间分隔线关掉焦点三件套(见 DESIGN 210)。
 - 150% DPI 下触发区、列宽、条目高度与 Select / Combobox 的像素对照。
 - 弹层开着时切主题: 弹层窗口要自己订阅主题重绘(见 DESIGN 58)。
+
+**实测(P0+P1)**: 已用 demo 表单7 页真实点击验证 —— 多列展开 / 叶子提交 / changeOnSelect 父级提交 / 悬停预览 / 清除 / 搜索(含无结果空态与 Esc 清词) / 键盘跨列 / 禁用·invalid·只读·sm; 18 项的列出现滚动条且滚轮按光标所在列滚动; 弹层随列与搜索态缩放并重定位, 无闪烁; 搜索 Edit 的方向键 / Enter / Esc 正常转给列表。仍待验收: 150% DPI 像素对照、暗色主题与弹层开着切主题、工作区边缘翻转、超长路径裁切。
 
 ### 2.9 验收要点
 

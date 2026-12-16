@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **新增 Cascader 级联选择**(2026-12-16):
+  - **新增**: `Cascader` / `CascaderNode` —— 单浮层多列级联、路径值(`[]string`)、自定义分隔符 / 显示文字、changeOnSelect、点击展开 / 悬停预览、清除钮、节点禁用、invalid / 禁用 / 只读 / default·sm 尺寸、弹层顶部搜索(完整路径平铺结果, 上限 50)、空态「暂无数据」/「没有找到结果。」、键盘 ↑↓ / ←→ / Home·End / Enter / Esc; 弹层定位复用 Popover 的 side / align / sideOffset。
+  - **语义**: 借鉴 Ant Design Cascader 的交互语义, 视觉按 shadcn —— 触发区同 Select, 弹层同 Popover / Combobox, 条目同 ComboboxItem, 路径分隔符与搜索结果祖先段用 muted; 多选 / 动态加载 / 内嵌面板未实现, 排在 [ANTD-AUDIT.md](ANTD-AUDIT.md) 的批次 C/D。
+  - **修复**: `popoverPanel` 的 Esc 先给内容层一次处理机会 —— 搜索框里的 Esc 先清关键词, 再按一次才关弹层; 其余弹层组件行为不变。
+  - **验收**: demo 表单7 页真实点击验证 —— 多列展开 / 叶子提交 / changeOnSelect 父级提交 / 悬停预览 / 清除 / 搜索(含无结果空态与 Esc 清词) / 键盘跨列 / 禁用·invalid·只读·sm; 18 项的列出现滚动条且滚轮按光标所在列滚动; 无值打开不预高亮; `go build ./...` / `go vet ./...` / `go test ./...` 全绿; `add cascader` 与 `add --all` 逐组件安装编译通过。
+
 - ✅ **移除自绘图标操作列助手, 行操作统一用真实按钮**(2026-12-15):
   - **变更**: 删除 `PaintIconButtonsCell` / `CellIconButtonAt` 及配套几何, 以及只为它服务的 `DataCell.MouseX/MouseY` / `Pressed` 与鼠标跟踪(按下 / 松开状态、行内移动重绘); demo「数据3」页去掉「图标操作」对照列, 行操作只留 `ButtonCell`(单按钮)与 `ButtonGroupCell`(多按钮)。保留 `DataTable.OnCellClickAt` —— 一格分多个热区(标签 / 链接 / 迷你图点选)时要拿单元格矩形与点击点。
   - **原因**: 自绘按钮只能手画悬停 / 按压, 焦点环、键盘激活、禁用态、提示都缺, 放在真实按钮旁边对比明显; 而表格只为可见行创建控件("每行零元素"省得很少), 不值得拿交互保真度去换。指针位置 / 按压态只服务于"自绘可交互子区域"这一种模式, 留着是死代码 + 每次移动都重绘自绘列的隐性开销。

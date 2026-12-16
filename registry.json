@@ -223,6 +223,10 @@
       "files": ["combobox_search.go", "select_model.go", "popup.go", "scrollarea.go", "scrollbar.go", "label.go", "group.go", "textopt.go"],
       "deps": []
     },
+    "cascader": {
+      "files": ["cascader.go", "select_model.go", "popup.go", "scrollarea.go", "scrollbar.go", "textopt.go"],
+      "deps": []
+    },
     "input-group": {
       "files": ["inputgroup.go", "input.go", "scrollbar.go", "group.go", "button.go", "d2dfill.go", "kbd.go", "spinner.go", "textopt.go", "press.go", "cursor.go", "filedialog.go"],
       "deps": ["menu"]
