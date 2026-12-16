@@ -28,6 +28,7 @@
 
 - 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 78 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README。
 - ⬜ **可选(不阻塞)**: 补齐本地 shadcn 参考实现中旧批次组件的 tsx 与 App.tsx 对照卡(alert / alert-dialog / aspect-ratio / breadcrumb / button-group / calendar / chart / context-menu / empty / field / item / sonner / toggle / toggle-group); 对应 Go 组件均已实现并验收, 仅用于逐像素视觉对照。calendar / chart / sonner 需要额外 npm 依赖。Data Table 是组合模式, 无独立 tsx; Combobox 在 base 变体里已有独立 tsx(已装)。
+- ⬜ **Ant Design 特性借鉴**: Cascader 已完成特性分析(汲取项 / 不搬项 / 落地批次 / 探针验证点见 [ANTD-AUDIT.md](ANTD-AUDIT.md)); 后续 Ant Design 组件的特性分析统一记在该文档。
 
 ## 仓库结构
 
@@ -64,6 +65,7 @@ D:\GOProject\src\ui\xui\          ← 本仓库(模块 github.com/twgh/xui)
 ├── .github\workflows\ci.yml      CI: vet/test/build(amd64+386) + 逐组件安装编译(Windows)
 ├── docs\DESIGN.md                知识库: 架构设计 + xcgui 踩坑索引(第八节)
 ├── docs\DESIGN-PITFALLS.md       xcgui 踩坑全集(第八节完整条目, DESIGN 的配套文件)
+├── docs\ANTD-AUDIT.md            Ant Design 组件特性借鉴台账(内部, 不随 init 下发)
 ├── docs\HANDOFF.md               本文
 ├── docs\CHANGELOG.md             历史记录(按时间; 现象 / 根因 / 修法 / 验收)
 ├── README.md                     用法
@@ -193,6 +195,7 @@ go mod tidy && go build -mod=mod ./ui
 | 当前进度 / 待办 / 命令 / 仓库结构 / 验证工作流 | **本文** |
 | 按时间记录的完成 / 修复条目(含报障现象、根因、验收) | [CHANGELOG.md](CHANGELOG.md) |
 | 组件特性核查结论 / 逐组件缺口 / 已落地批次 | [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md) |
+| Ant Design 组件的特性借鉴清单 / 待办 | [ANTD-AUDIT.md](ANTD-AUDIT.md) |
 | 架构原理、分层边界、主题令牌、组件解剖 | DESIGN.md 一~四节 |
 | **交互语义(改交互前必看)** | DESIGN.md 第四节末「与 shadcn 对齐的语义(权威汇总)」+ 本地 shadcn 源码 |
 | **我们与 shadcn 的差异 / 变体尺寸映射** | DESIGN.md 第四节末「变体/尺寸与上游的映射、已知差异」 |

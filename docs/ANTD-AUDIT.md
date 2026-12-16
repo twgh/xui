@@ -1,0 +1,201 @@
+# ANTD-AUDIT — Ant Design 组件特性借鉴台账
+
+> **用途**: 记录从 Ant Design 各组件中**要汲取的交互语义**(不搬视觉), 以及优先级、状态、落地批次与实现前验证点。**后续 Ant Design 组件的特性分析一律加在这里**, 不再散落到会话或临时笔记。
+>
+> **边界**: 本文只收 Ant Design 借鉴项; shadcn 上游组件的特性缺口在 [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md); 设计原理在 [DESIGN.md](DESIGN.md); 完成记录在 [CHANGELOG.md](CHANGELOG.md)。本文是仓库内部台账, **不随 `xui init` 下发**。
+>
+> **口径**: **特性照搬、视觉不照搬** —— 触发区 / 弹层 / 条目 / 状态一律按 shadcn 令牌与本地参考实现 (`D:\GOProject\src\ui\shadcn`); antd 的选中底色、字重、尺寸档、变体命名只作语义参考。
+>
+> **状态**: `待评估`(已分析, 未定是否做) / `待实现`(已定要做, 未排期) / `已落地`(实现并验收) / `不做`(明确放弃, 写理由)。
+>
+> **编号**: 组件前缀 + 序号(如 `CASC1`), 只在本台账内部引用; **不得写进 DESIGN / README / 组件源码注释 / demo 文案**(用户可见文件禁止内部台账编号)。
+
+## 一、组件清单
+
+| # | Ant Design 组件 | 文档 | 本库对应 | 状态 | 备注 |
+|---:|---|---|---|---|---|
+| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader`(未创建) | 待实现 | 见第二节; P0 单选核心 + P1 搜索优先, 多选 / 动态加载后置 |
+
+> 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
+
+## 二、Cascader
+
+### 2.1 结论
+
+antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径搜索 + 多选级联勾选**; 视觉全部换成 shadcn: 触发区同 Select, 弹层同 Popover / Combobox, 条目同 ComboboxItem, 多选 chips 同 Combobox chip。不做 TreeSelect 式的树形浏览 —— 级联选择保持"列"的形态。
+
+### 2.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| CASC1 | 多列级联 | 点父项在右侧展开下一列, 叶子即完成; 只显示当前路径经过的列 | 原样吸收, 弹层内横向排列多列 | P0 | 待实现 |
+| CASC2 | 路径值 | `value` 是路径数组, 触发区默认 `浙江 / 杭州 / 西湖`, `displayRender` 可自定义 | `[]string` 路径 + 可配置分隔符 / 格式化 | P0 | 待实现 |
+| CASC3 | 叶子提交 | 单选默认只有叶子能完成选择并关闭弹层 | 原样吸收 | P0 | 待实现 |
+| CASC4 | 展开方式 | `expandTrigger: click`(默认) / `hover` | 吸收为选项; 默认 click, hover 只换预览列、不提交 | P0 | 待实现 |
+| CASC5 | 清除 | `allowClear` 默认开, 有值悬停显示 ×, 点击清空且不打开 | 吸收, 与 Combobox 清除钮同规格 | P0 | 待实现 |
+| CASC6 | 节点禁用 | 节点 `disabled`, 可高亮浏览但不能展开 / 提交 | 吸收; 多选的 `disableCheckbox` 归入 CASC13 | P0 | 待实现 |
+| CASC7 | 键盘 | 方向键在列间移动、Enter 选中、Esc 关闭 | 吸收并补全: `↑↓` 列内, `→` 进子列, `←` 回父列, `Home/End`, `Enter` 提交 / 展开, `Tab` 离开 | P0 | 待实现 |
+| CASC8 | 定位与开合 | 四角 placement、`open` / `defaultOpen` / `onOpenChange` | 取 `side(top/bottom) + align + sideOffset`, 放不下翻转并夹进工作区; 打开时恢复上次路径 | P0 | 待实现 |
+| CASC9 | 搜索 | 输入后列视图切成完整路径平铺结果; 默认匹配路径任一层; `limit` 50; 与 `loadData` 互斥 | 吸收; 搜索行放**弹层顶部**(Command 形态), 结果行显示完整路径, 空态"没有找到结果。" | P1 | 待实现 |
+| CASC10 | changeOnSelect | 单选时可只选父级, 点哪层提交到哪层 | 吸收 | P1 | 待实现 |
+| CASC11 | 空态 | `notFoundContent`, 中文"暂无数据" | 吸收 | P1 | 待实现 |
+| CASC12 | 尺寸 / 校验 / 禁用 / 只读 | `size` 三档、`status: error/warning`、整体 `disabled` | 只取 default 32 / sm 28、`aria-invalid`、整体禁用、只读(可浏览不可选); 不做 warning | P1 | 待实现 |
+| CASC13 | 多选 | 每级复选框, 父勾选级联后代、半选态; 值始终是**叶子集合**; `showCheckedStrategy` 只影响触发区回填 | 吸收; `SHOW_PARENT` / `SHOW_CHILD`; chips 可单个移除、溢出 "+N" | P2 | 待实现 |
+| CASC14 | 搜索联动多选 | 搜索结果行带复选框, 切换勾选但弹层不关 | 吸收, 随 CASC13 一起 | P2 | 待实现 |
+| CASC15 | 动态加载 | `loadData(selectedOptions)` + `isLeaf`; 加载中显示 loading 图标; 与搜索互斥 | 吸收但后置; 未加载节点显示展开箭头, 行尾 Spinner, 回调返回 children | P2 | 待实现 |
+| CASC16 | 内嵌面板 | `Cascader.Panel`, 无浮层, 放表单 / Dialog 里 | 后置; 复用同一套列与键盘逻辑 | P2 | 待实现 |
+
+### 2.3 不搬
+
+- **antd 视觉**: `#e6f4ff` 选中底、600 字重、111px 列宽、40/32/24 尺寸、四角 placement、`filled / underlined / borderless` 变体 —— 全部换成 shadcn 令牌。
+- **React / DOM 专属 API**: `fieldNames`、`classNames / styles`、`popupRender`、`optionRender(ReactNode)`、`getPopupContainer`、`maxTagCount="responsive"`、服务端搜索 —— Go 侧不需要; 真要每项自定义绘制, 后续单开绘制钩子。
+- **warning 状态**: shadcn 只有 `aria-invalid`(destructive), 不做 warning。
+- **自定义 prefix / suffix / expand / loading 图标**: 先用固定 lucide(`chevron-right` / `check` / `x` / `search` / `minus` / `loader-circle`), 确有需求再开图标名参数。
+- **TreeSelect 化**: 不做树形展开 / 折叠 / 连接线; 需要树形浏览用 `tree`。
+
+### 2.4 shadcn 映射
+
+```
+┌──────────────────────────────────┐
+│ 🔍 搜索...                        │ ← P1, 有搜索时
+├──────────┬──────────┬────────────┤
+│ 浙江   › │ 杭州   › │ 西湖    ✓  │
+│ 江苏   › │ 宁波     │ 萧山       │
+│ 安徽     │ 温州     │ …          │
+└──────────┴──────────┴────────────┘
+```
+
+| 部位 | 规格 |
+|---|---|
+| 触发区 | 与 Select 同款: h-8 / sm h-7、rounded-lg、border-input、px-2.5、text-sm、占位符 muted、ChevronDown 16; focus-visible ring-3 ring-ring/50; invalid destructive |
+| 弹层 | 复用 `popoverPanel`: bg-popover、rounded-lg、foreground/10 ring、shadow-md、p-1; 列间 1px border, 每列独立 `ScrollArea`, 列宽 160–240(默认 180), 列高上限 320 |
+| 条目 | ComboboxItem 同款: h-7、rounded-md、px-1.5、text-sm; 悬停 / 当前列 bg-accent; 父项右侧 ChevronRight, 选中叶子右侧 Check; 禁用 opacity-50 |
+| 搜索行 | h-9、底部分隔线、Search 图标 16、无边框输入(Command 风格) |
+| 多选 chips | h-21、rounded-sm、bg-muted、text-xs、px-1.5、X 移除; 溢出 "+N" |
+| 空态 | 居中、text-sm、muted |
+| 分隔线 / 空白 | 纯装饰元素必须 `EnableMouseThrough(true)` + `EnableFocus(false)` + `EnableDrawFocus(false)`(见 DESIGN 210) |
+
+### 2.5 建议 API
+
+```go
+type CascaderNode struct {
+	Value    string
+	Text     string
+	Children []*CascaderNode
+	Disabled bool
+	IsLeaf   bool // 动态加载时用: false 且无 Children = 可展开
+}
+
+func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Cascader
+
+// 数据 / 值 / 显示
+WithCascaderNodes(nodes []*CascaderNode)
+WithCascaderValue(path []string)
+WithCascaderPlaceholder(s string)
+WithCascaderSeparator(s string) // 默认 " / "
+WithCascaderDisplayText(fn func(path []*CascaderNode) string)
+
+// 行为
+WithCascaderChangeOnSelect()
+WithCascaderExpandOnHover()
+WithCascaderClear()
+WithCascaderSearch()
+WithCascaderSearchLimit(n int)
+WithCascaderMultiple()
+WithCascaderCheckedStrategy(s CascaderCheckedStrategy) // CascaderShowParent / CascaderShowChild
+WithCascaderMaxTagCount(n int)
+WithCascaderLoadData(fn func(path []*CascaderNode, done func([]*CascaderNode)))
+
+// 外观 / 状态 / 定位
+WithCascaderSize(SelectSize)
+WithCascaderInvalid()
+WithCascaderDisabled()
+WithCascaderSide(PopoverSide)
+WithCascaderAlign(PopoverAlign)
+WithCascaderSideOffset(px int32)
+
+// 方法
+Value() []string
+SelectedPath() []*CascaderNode
+SetValue(path []string) *Cascader
+SetNodes(nodes []*CascaderNode) *Cascader
+Open() / Close()
+OnChange(fn func(path []*CascaderNode, values []string)) *Cascader
+OnOpenChange(fn func(open bool)) *Cascader
+SetInvalid(bool) / SetDisabled(bool) / SetReadOnly(bool)
+SetFieldState(invalid, disabled bool) // Field 集成
+FieldValue() string                   // Field 必填校验: 路径拼字符串
+```
+
+### 2.6 交互与键盘
+
+- **打开**: 点触发区 / `↓` / `Enter`; 有值时沿已选路径恢复列, 无值时只显示第一列; 每列自动滚到高亮项。
+- **关闭**: `Esc`、`Tab`、点外部失焦、叶子提交(单选)。搜索中 `Esc` 先清搜索, 再按一次才关弹层。
+- **展开**: click 模式下点父项展开子列; hover 模式悬停只切换预览列, 点叶子才提交。父项被展开时在列内保持 `bg-accent`。
+- **changeOnSelect**: 点任意层级即提交当前路径并关闭; 触发区显示到该层。
+- **单选**: 叶子右侧 Check; 触发区路径的分隔符用 muted, 段名用 foreground。
+- **多选**: 复选框自绘 16px(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 父勾选级联后代, 子项变化回算父的半选; 值始终是叶子集合, `SHOW_PARENT` / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; 搜索框为空时 `Backspace` 删末尾 chip。
+- **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 多选时结果行带复选框, 切换后弹层不关; 有 `LoadData` 时按 antd 语义与搜索互斥。
+- **键盘**: `↑↓` 列内移动(跳过禁用), `→` 进子列, `←` 回父列, `Home/End` 首末, `Enter` 提交 / 展开, `Tab` 关闭。
+- **宽度**: 弹层宽度随列增长; 总宽超出工作区时夹取, 必要时减少同时显示的祖先列(实现时确认交互)。
+
+### 2.7 落地批次
+
+1. **批次 A(P0 单选核心)**: 多列 + 展开 + 键盘 + 清除 + 禁用 + invalid + 空态; changeOnSelect 语义简单, 与同批一起完成。
+2. **批次 B(P1 搜索)**: 弹层搜索行 + 平铺路径 + 空态 + 键盘联动。
+3. **批次 C(P2 多选)**: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动。
+4. **批次 D(P2 动态加载 / 内嵌面板)**: 按实际需求再排。
+
+每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
+
+### 2.8 实现前探针验证
+
+- 一个 `popoverPanel` 里放多个 `ScrollArea`(每列一个)时, 滚轮是否按光标所在列滚动、滚动条显隐是否互不干扰。
+- 弹层宽度随列增长: `popoverPanel` 创建时固定尺寸, 需要 `resize` + `Relocate` + 重新量宽, 验证不闪、不跳。
+- 弹层内搜索 `Edit` 的键盘事件: 方向键 / Esc 先经 Edit, 再转给弹层; 参考 `combobox_search.go` 的现有做法。
+- 自绘复选框的半选态与行高亮叠加效果; 列间分隔线关掉焦点三件套(见 DESIGN 210)。
+- 150% DPI 下触发区、列宽、条目高度与 Select / Combobox 的像素对照。
+- 弹层开着时切主题: 弹层窗口要自己订阅主题重绘(见 DESIGN 58)。
+
+### 2.9 验收要点
+
+- 触发区与 Select 同尺寸档像素一致; 条目与 ComboboxItem 同高、同圆角、同悬停底色。
+- 多列展开 / 收起、路径高亮、键盘跨列、搜索平铺、清除、禁用、invalid 全部可用。
+- 多选: 父勾选级联、半选、策略回填、chips 移除 / 溢出。
+- 窗口缩放与工作区夹取; 暗色主题; 150% DPI。
+- 分隔线 / 空白 / 列容器点击不出现原生焦点框。
+- `Field` 必填与校验联动(`FieldValue` / `SetFieldState`)。
+- `registry.json` 登记为 `cascader`(kebab-case), 逐组件单独安装 + `go build ./ui` 通过; demo 新增页面。
+
+## 附录、新组件记录模板
+
+```markdown
+## <N>、<组件名>
+
+### <N>.1 结论
+一句话: 这个 antd 组件值得借鉴的是什么, 哪些不借鉴。
+
+### <N>.2 特性汲取表
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+
+### <N>.3 不搬
+- ...
+
+### <N>.4 shadcn 映射
+- 触发区 / 弹层 / 条目 / 状态分别对应哪些现有组件与令牌。
+
+### <N>.5 建议 API
+- Go 侧数据模型、配置项、方法。
+
+### <N>.6 交互与键盘
+- 打开 / 关闭 / 提交 / 键盘 / 边界。
+
+### <N>.7 落地批次
+- 批次 A / B / C ...
+
+### <N>.8 实现前探针验证
+- ...
+
+### <N>.9 验收要点
+- ...
+```
