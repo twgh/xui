@@ -52,7 +52,7 @@ func buildForm7Page(body *widget.LayoutEle) {
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
 		"changeOnSelect / 悬停展开 / 搜索 / 尺寸与校验", v2.Handle))
 
-	xui.ItemFill(hint(v2.Handle, "changeOnSelect(可只选父级)"))
+	xui.ItemFill(hint(v2.Handle, "changeOnSelect(单击父级=淡色临时值, 双击/点外部确认)"))
 	c4 := ui.NewCascader(0, 0, 0, 0, v2.Handle,
 		ui.WithCascaderNodes(nodes),
 		ui.WithCascaderChangeOnSelect(),
@@ -86,9 +86,9 @@ func buildForm7Page(body *widget.LayoutEle) {
 
 	xui.ItemFill(hint(v2.Handle, "尺寸与状态: sm / 禁用 / 校验失败 / 只读"))
 	stateRow1 := xui.HStack(v2.Handle, 32, 10)
-	ui.NewCascader(0, 0, 100, 0, stateRow1.Handle,
+	ui.NewCascader(0, 0, 120, 0, stateRow1.Handle,
 		ui.WithCascaderNodes(nodes), ui.WithCascaderSize(ui.SelectSizeSm),
-		ui.WithCascaderPlaceholder("sm"))
+		ui.WithCascaderValue([]string{"js", "sz"}), ui.WithCascaderPlaceholder("sm"))
 	ui.NewCascader(0, 0, 150, 0, stateRow1.Handle,
 		ui.WithCascaderNodes(nodes), ui.WithCascaderDisabled(),
 		ui.WithCascaderValue([]string{"zj", "nb"}))

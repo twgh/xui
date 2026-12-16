@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
@@ -16,7 +17,9 @@ import (
 //
 // 已实现的语义:
 //   - 路径值: Value 是 []string 路径, 触发区按 separator 拼接显示(可自定义显示);
-//   - changeOnSelect: 点任意层级即提交, 否则只有叶子能完成选择;
+//   - changeOnSelect: 允许选中任意层级; 单击父项只生成淡色临时值并展开下一列,
+//     双击同一父项(500ms 内)或点弹层外部才确认, Esc 取消; 叶子单击直接提交;
+//     键盘 Enter 视为明确的确认动作, 直接提交; 否则只有叶子能完成选择;
 //   - expandTrigger: 默认点击展开, WithCascaderExpandOnHover 改为悬停预览;
 //   - 搜索: 弹层顶部搜索行, 输入后把列视图换成完整路径平铺结果;
 //   - 清除 / 节点禁用 / 整体禁用 / invalid / 只读 / default 与 sm 尺寸;
@@ -42,6 +45,13 @@ type Cascader struct {
 
 	value      []string
 	valueNodes []*CascaderNode
+
+	// changeOnSelect 的临时值: 单击父级先只改触发区显示(淡色), 双击 / 点外部才确认。
+	pending      bool
+	pendingNodes []*cascaderNode
+	lastClickAt  time.Time
+	lastClickD   int32
+	lastClickI   int32
 
 	side       PopoverSide
 	align      PopoverAlign
@@ -170,13 +180,15 @@ func WithCascaderDisplayText(fn func(path []*CascaderNode) string) CascaderOptio
 	return func(c *Cascader) { c.displayText = fn }
 }
 
-// WithCascaderChangeOnSelect 允许提交任意层级(antd 的 changeOnSelect)。
+// WithCascaderChangeOnSelect 允许选中任意层级(antd 的 changeOnSelect)。
+// 单击父项只产生淡色临时值并展开下一列, 双击同一父项或点弹层外部才确认 ——
+// 这样"只选父级"与"展开浏览"在用鼠标时不会互相抢动作。
 func WithCascaderChangeOnSelect() CascaderOption {
 	return func(c *Cascader) { c.changeOnSelect = true }
 }
 
 // WithCascaderExpandOnHover 改为悬停展开子列(默认点击展开)。
-// 悬停只切换预览列, 提交仍要点击叶子 / changeOnSelect 的层级项。
+// 悬停只切换预览列, 提交仍要点击叶子 / 双击 changeOnSelect 的父项。
 func WithCascaderExpandOnHover() CascaderOption {
 	return func(c *Cascader) { c.expandOnHover = true }
 }
@@ -282,7 +294,7 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 			return 0
 		}
 		xui.NotePointerPress()
-		if c.clearOn && len(c.valueNodes) > 0 && !c.readOnly {
+		if c.clearOn && len(c.displayNodes()) > 0 && !c.readOnly {
 			rc := c.triggerClearRect()
 			if cascaderInRect(rc, pPt.X, pPt.Y) {
 				c.clearValue(true)
@@ -311,7 +323,7 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 		return 0
 	})
 	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-		hover := c.clearOn && !c.readOnly && len(c.valueNodes) > 0 &&
+		hover := c.clearOn && !c.readOnly && len(c.displayNodes()) > 0 &&
 			cascaderInRect(c.triggerClearRect(), pPt.X, pPt.Y)
 		if hover != c.clearHover {
 			c.clearHover = hover
@@ -354,6 +366,7 @@ func (c *Cascader) SetNodes(nodes []*CascaderNode) *Cascader {
 		return nil
 	}
 	wasOpen := c.IsOpen()
+	c.cancelPending()
 	c.nodes = nodes
 	c.syncValue()
 	c.prepareCursor()
@@ -378,6 +391,7 @@ func (c *Cascader) SetValue(path []string) *Cascader {
 	if c == nil {
 		return nil
 	}
+	c.cancelPending()
 	c.value = append([]string(nil), path...)
 	c.syncValue()
 	c.prepareCursor()
@@ -406,6 +420,17 @@ func (c *Cascader) SelectedPath() []*CascaderNode {
 	return append([]*CascaderNode(nil), c.valueNodes...)
 }
 
+// HasPending 返回 changeOnSelect 下是否已有"单击父级但尚未确认"的临时值。
+func (c *Cascader) HasPending() bool { return c != nil && c.pending }
+
+// PendingValue 返回临时值(尚未确认, 不算选中); 没有时返回 nil。
+func (c *Cascader) PendingValue() []string {
+	if c == nil || !c.pending {
+		return nil
+	}
+	return cascaderPathValues(c.pendingNodes)
+}
+
 // FieldValue 实现 FieldValueProvider: 必填校验与 Field 校验器读取选中值。
 func (c *Cascader) FieldValue() string {
 	if c == nil {
@@ -414,7 +439,8 @@ func (c *Cascader) FieldValue() string {
 	return strings.Join(c.value, "/")
 }
 
-// OnChange 注册选定回调(用户提交 / 清除时触发; SetValue 不触发)。
+// OnChange 注册选定回调(叶子提交 / changeOnSelect 父项双击或点外部确认 / 清除时触发; SetValue 不触发)。
+// changeOnSelect 下单击父级只产生临时值(触发区淡色显示), 不算选中, 不触发本回调。
 // 清除时 path 与 values 都是空。
 func (c *Cascader) OnChange(fn func(path []*CascaderNode, values []string)) *Cascader {
 	if c == nil || fn == nil {
@@ -465,6 +491,7 @@ func (c *Cascader) SetDisabled(v bool) *Cascader {
 	c.disabled = v
 	c.Enable(!v)
 	if v {
+		c.cancelPending()
 		c.Close()
 	}
 	c.Redraw(false)
@@ -542,6 +569,7 @@ func (c *Cascader) clearValue(notify bool) {
 	if c == nil {
 		return
 	}
+	c.pending, c.pendingNodes = false, nil
 	c.value, c.valueNodes = nil, nil
 	c.prepareCursor()
 	c.Close()
@@ -565,6 +593,7 @@ func (c *Cascader) Open() *Cascader {
 	if c == nil || c.disabled || c.IsOpen() {
 		return c
 	}
+	c.cancelPending()
 	c.prepareCursor()
 	if !c.built {
 		c.build()
@@ -624,6 +653,7 @@ func (c *Cascader) destroyPopup() {
 		c.panel.Destroy()
 	}
 	c.panel, c.columns, c.results, c.searchRow, c.edit = nil, nil, nil, nil, nil
+	c.pending, c.pendingNodes = false, nil
 	c.cols, c.searchRows, c.searchEmpty = nil, nil, nil
 	c.built = false
 	c.query, c.searchMode, c.searchCount, c.searchActive, c.searchWidth = "", false, 0, -1, 0
@@ -644,9 +674,19 @@ func (c *Cascader) build() {
 	panel.OnHide = func() {
 		c.hoverDepth, c.hoverIdx = -1, -1
 		c.notifyOpen(false)
+		// 单击父级产生的临时值: 点外部 / 失焦关闭即确认(antd changeOnSelect 的"点外面提交")。
+		if c.pending {
+			c.confirmPending(false)
+		}
 	}
 	panel.OnEsc = func() { c.SetFocus() }
 	panel.OnKeyDown = func(wParam uintptr) bool {
+		if wParam == xcc.VK_Esc && c.pending && !c.searchMode {
+			c.cancelPending()
+			c.Close()
+			c.SetFocus()
+			return true
+		}
 		if c.searchMode {
 			return c.searchKey(wParam)
 		}
@@ -1029,10 +1069,6 @@ func (c *Cascader) rebuildColumn(depth int, parent *cascaderNode, nodes []*Casca
 			c.hoverRow(r.depth, r.idx)
 			return 0
 		})
-		ele.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
-			c.unhoverRow(r.depth, r.idx)
-			return 0
-		})
 		ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 			c.clickRow(r.depth, r.idx)
 			return 0
@@ -1287,8 +1323,14 @@ func (c *Cascader) setCursor(depth, idx int32) {
 }
 
 // hoverRow 鼠标悬停高亮; hover 模式下同时切换预览列。
+// 禁用项不参与悬停高亮(antd 同); 换列时必须整列重绘 —— 否则该列原来"已选 / 路径"
+// 那一行的底色不会跟着消失, 看起来像选中项和悬停项同时高亮。
 func (c *Cascader) hoverRow(depth, idx int32) {
 	if c == nil {
+		return
+	}
+	n := c.nodeAt(depth, idx)
+	if n == nil || n.Disabled {
 		return
 	}
 	if c.hoverDepth == depth && c.hoverIdx == idx {
@@ -1296,22 +1338,20 @@ func (c *Cascader) hoverRow(depth, idx int32) {
 	}
 	oldD, oldI := c.hoverDepth, c.hoverIdx
 	c.hoverDepth, c.hoverIdx = depth, idx
-	c.redrawRow(oldD, oldI)
-	c.redrawRow(depth, idx)
+	if oldD == depth {
+		c.redrawRow(oldD, oldI)
+		c.redrawRow(depth, idx)
+	} else {
+		c.redrawColumn(oldD)
+		c.redrawColumn(depth)
+	}
 	if c.expandOnHover {
 		c.setCursor(depth, idx)
 	}
 }
 
-func (c *Cascader) unhoverRow(depth, idx int32) {
-	if c == nil || c.hoverDepth != depth || c.hoverIdx != idx {
-		return
-	}
-	c.hoverDepth, c.hoverIdx = -1, -1
-	c.redrawRow(depth, idx)
-}
-
-// clickRow 点一行: changeOnSelect 或叶子提交; 父项展开子列。
+// clickRow 点一行: 叶子提交; changeOnSelect 的父项单击先落临时值(淡色)+展开,
+// 双击同一父项(500ms 内)才确认; 非 changeOnSelect 的父项只展开。
 func (c *Cascader) clickRow(depth, idx int32) {
 	n := c.nodeAt(depth, idx)
 	if n == nil || n.Disabled {
@@ -1322,10 +1362,23 @@ func (c *Cascader) clickRow(depth, idx int32) {
 		c.SetFocus()
 		return
 	}
-	if c.changeOnSelect || len(n.Children) == 0 {
+	if len(n.Children) == 0 {
 		c.commit(c.pathTo(depth, n))
 		return
 	}
+	if !c.changeOnSelect {
+		c.setCursor(depth, idx)
+		return
+	}
+	now := time.Now()
+	dbl := c.pending && c.lastClickD == depth && c.lastClickI == idx &&
+		now.Sub(c.lastClickAt) <= 500*time.Millisecond
+	c.lastClickAt, c.lastClickD, c.lastClickI = now, depth, idx
+	if dbl {
+		c.confirmPending(true)
+		return
+	}
+	c.setPending(c.pathTo(depth, n))
 	c.setCursor(depth, idx)
 }
 
@@ -1341,10 +1394,44 @@ func (c *Cascader) pathTo(depth int32, n *cascaderNode) []*cascaderNode {
 	return append(p, n)
 }
 
-func (c *Cascader) commit(path []*cascaderNode) {
-	if len(path) == 0 {
+// setPending 记录 changeOnSelect 的临时值: 触发区立刻显示(淡色), 但不算选中。
+func (c *Cascader) setPending(path []*cascaderNode) {
+	c.pending = true
+	c.pendingNodes = append([]*cascaderNode(nil), path...)
+	c.Redraw(false)
+}
+
+// confirmPending 把临时值转成正式值; close=true 时同时收起弹层并聚焦触发区。
+func (c *Cascader) confirmPending(close bool) {
+	if c == nil || !c.pending {
 		return
 	}
+	path := append([]*cascaderNode(nil), c.pendingNodes...)
+	c.pending, c.pendingNodes = false, nil
+	c.valueNodes = path
+	c.value = cascaderPathValues(path)
+	if close {
+		c.Close()
+		c.SetFocus()
+	}
+	c.Redraw(false)
+	c.emitChange(c.valueNodes, c.value)
+}
+
+// cancelPending 丢弃临时值, 触发区回到已确认值。
+func (c *Cascader) cancelPending() {
+	if c == nil || !c.pending {
+		return
+	}
+	c.pending, c.pendingNodes = false, nil
+	c.Redraw(false)
+}
+
+func (c *Cascader) commit(path []*cascaderNode) {
+	if len(path) == 0 || !cascaderPathEnabled(path) {
+		return
+	}
+	c.pending, c.pendingNodes = false, nil
 	c.valueNodes = append([]*cascaderNode(nil), path...)
 	c.value = cascaderPathValues(path)
 	c.Close()
@@ -1357,29 +1444,31 @@ func (c *Cascader) commit(path []*cascaderNode) {
 
 func (c *Cascader) columnsKey(vk uintptr) bool {
 	switch vk {
+	case xcc.VK_Up, xcc.VK_Down, xcc.VK_Left, xcc.VK_Right,
+		xcc.VK_Home, xcc.VK_End, xcc.VK_Enter, xcc.VK_Space:
+		// 键盘接管: 先清掉"留在最后悬停行"的鼠标高亮, 否则它会压住键盘光标。
+		c.hoverDepth, c.hoverIdx = -1, -1
+		c.redrawColumns()
+	default:
+		return false
+	}
+	switch vk {
 	case xcc.VK_Up:
 		c.moveColumn(-1)
-		return true
 	case xcc.VK_Down:
 		c.moveColumn(1)
-		return true
 	case xcc.VK_Left:
 		c.navLeft()
-		return true
 	case xcc.VK_Right:
 		c.navRight()
-		return true
 	case xcc.VK_Home:
 		c.jumpColumn(1)
-		return true
 	case xcc.VK_End:
 		c.jumpColumn(-1)
-		return true
 	case xcc.VK_Enter, xcc.VK_Space:
 		c.activate()
-		return true
 	}
-	return false
+	return true
 }
 
 func (c *Cascader) moveColumn(dir int32) {
@@ -1471,7 +1560,8 @@ func (c *Cascader) navRight() {
 	}
 }
 
-// activate Enter / 空格: changeOnSelect 或叶子提交; 父项展开并进入子列。
+// activate Enter / 空格: 叶子提交; changeOnSelect 下 Enter 视为明确确认, 直接提交
+// (鼠标单击父项只落临时值, 键盘没有第二个键可表达"确认"); 其余父项展开并进入子列。
 func (c *Cascader) activate() {
 	n := c.activeNode()
 	if n == nil || n.Disabled {
@@ -1591,6 +1681,7 @@ func (c *Cascader) searchKey(vk uintptr) bool {
 			c.setQuery("")
 			return true
 		}
+		c.cancelPending()
 		c.Close()
 		c.SetFocus()
 		return true
@@ -1693,19 +1784,15 @@ func (c *Cascader) firstSearchEnabled(dir int32) int32 {
 	}
 	if dir >= 0 {
 		for i := int32(0); i < n; i++ {
-			if row := c.searchRowAt(i); row != nil {
-				if last := cascaderLast(row.path); last != nil && !last.Disabled {
-					return i
-				}
+			if row := c.searchRowAt(i); row != nil && cascaderPathEnabled(row.path) {
+				return i
 			}
 		}
 		return -1
 	}
 	for i := n - 1; i >= 0; i-- {
-		if row := c.searchRowAt(i); row != nil {
-			if last := cascaderLast(row.path); last != nil && !last.Disabled {
-				return i
-			}
+		if row := c.searchRowAt(i); row != nil && cascaderPathEnabled(row.path) {
+			return i
 		}
 	}
 	return -1
@@ -1727,13 +1814,11 @@ func (c *Cascader) moveSearch(dir int32) {
 			return
 		}
 		row := c.searchRowAt(i)
-		if row == nil {
+		if row == nil || !cascaderPathEnabled(row.path) {
 			continue
 		}
-		if last := cascaderLast(row.path); last != nil && !last.Disabled {
-			c.setSearchActive(i)
-			return
-		}
+		c.setSearchActive(i)
+		return
 	}
 }
 
@@ -1778,11 +1863,7 @@ func (c *Cascader) revealSearchRow(idx int32) {
 }
 
 func (c *Cascader) commitSearchRow(row *cascaderSearchRow) {
-	if row == nil || len(row.path) == 0 {
-		return
-	}
-	last := cascaderLast(row.path)
-	if last == nil || last.Disabled {
+	if row == nil || len(row.path) == 0 || !cascaderPathEnabled(row.path) {
 		return
 	}
 	if c.readOnly {
@@ -1814,16 +1895,28 @@ func (c *Cascader) naturalWidth() int32 {
 	return w
 }
 
+// displayNodes 返回触发区当前要显示的节点链: changeOnSelect 的临时值优先。
+func (c *Cascader) displayNodes() []*cascaderNode {
+	if c == nil {
+		return nil
+	}
+	if c.pending {
+		return c.pendingNodes
+	}
+	return c.valueNodes
+}
+
 // display 返回触发区的完整显示文字(自定义格式化优先, 否则按 separator 拼接)。
 func (c *Cascader) display() string {
-	if c == nil || len(c.valueNodes) == 0 {
+	nodes := c.displayNodes()
+	if len(nodes) == 0 {
 		return ""
 	}
 	if c.displayText != nil {
-		return c.displayText(c.valueNodes)
+		return c.displayText(nodes)
 	}
-	parts := make([]string, 0, len(c.valueNodes))
-	for _, n := range c.valueNodes {
+	parts := make([]string, 0, len(nodes))
+	for _, n := range nodes {
 		parts = append(parts, cascaderLabel(n))
 	}
 	return strings.Join(parts, c.separator)
@@ -1888,6 +1981,9 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	fore := t.Foreground
 	if st.Disabled {
 		fore = fore.Mix(t.Card, 0.5)
+	} else if c.pending {
+		// 临时值用淡色, 与已确认值区分。
+		fore = t.MutedForeground
 	}
 	rc := xc.RECTF{
 		Left:   float32(p.Rc.Left + 10),
@@ -1895,23 +1991,25 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  float32(p.Rc.Right - 30),
 		Bottom: float32(p.Rc.Bottom),
 	}
-	if len(c.valueNodes) == 0 {
+	if len(c.displayNodes()) == 0 {
 		ph := t.MutedForeground
 		if st.Disabled {
 			ph = ph.Mix(t.Card, 0.5)
 		}
 		if c.placeholder != "" {
-			p.TextF(c.placeholder, &rc, ph, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+			p.TextF(c.placeholder, &rc, ph,
+				xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 		}
 	} else if c.displayText != nil {
-		p.TextF(c.display(), &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		p.TextF(c.display(), &rc, fore,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	} else {
 		c.paintTriggerPath(p, rc, fore, t.MutedForeground)
 	}
 
 	// 右侧图标: 有值且悬停在清除区时显示 ×, 否则 chevron-down。
 	icon := icons.IconChevronDown
-	if c.clearOn && !c.readOnly && len(c.valueNodes) > 0 && c.clearHover {
+	if c.clearOn && !c.readOnly && len(c.displayNodes()) > 0 && c.clearHover {
 		icon = icons.IconX
 	}
 	iconRC := xc.RECT{
@@ -1928,7 +2026,7 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 func (c *Cascader) paintTriggerPath(p *xui.Painter, rc xc.RECTF, fore, muted xui.Color) {
 	f := xui.FontHandle(xui.Current().FontDefault)
 	x := rc.Left
-	for i, n := range c.valueNodes {
+	for i, n := range c.displayNodes() {
 		if i > 0 {
 			w := xui.TextWidth(c.separator, f)
 			if x >= rc.Right {
@@ -1936,7 +2034,8 @@ func (c *Cascader) paintTriggerPath(p *xui.Painter, rc xc.RECTF, fore, muted xui
 			}
 			r := xc.RECTF{Left: x, Top: rc.Top - textVDy(c.separator), Bottom: rc.Bottom - textVDy(c.separator)}
 			r.Right = cascaderMinF32(x+float32(w)+2, rc.Right)
-			p.TextF(c.separator, &r, muted, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+			p.TextF(c.separator, &r, muted,
+				xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 			x += float32(w)
 		}
 		label := cascaderLabel(n)
@@ -1946,7 +2045,8 @@ func (c *Cascader) paintTriggerPath(p *xui.Painter, rc xc.RECTF, fore, muted xui
 		}
 		r := xc.RECTF{Left: x, Top: rc.Top - textVDy(label), Bottom: rc.Bottom - textVDy(label)}
 		r.Right = cascaderMinF32(x+float32(w)+2, rc.Right)
-		p.TextF(label, &r, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		p.TextF(label, &r, fore,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 		x += float32(w)
 	}
 }
@@ -1972,9 +2072,15 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 	*pbHandled = true
 	t := xui.Current()
 	p.FillRound(&p.Rc, t.Popover, 0) // 擦底
-	lit := c.rowLit(r)
-	if hv := xui.Hover(hEle, lit); hv > 0 {
-		p.FillRound(&p.Rc, t.Accent.ScaleAlpha(hv), t.RadiusSm())
+	// 当前操作路径用 accent 混一点前景色(更实); 鼠标悬停的另一项用标准 accent。
+	// 已提交值不再参与底色 —— 点另一个父项后, 旧路径的选中底色必须消失, 只留勾。
+	active, hovered := c.rowFill(r)
+	if hv := xui.Hover(hEle, active || hovered); hv > 0 {
+		bg := t.Accent
+		if active {
+			bg = t.Accent.Mix(t.PopoverForeground, 0.06)
+		}
+		p.FillRound(&p.Rc, bg.ScaleAlpha(hv), t.RadiusSm())
 	}
 
 	fore := t.PopoverForeground
@@ -1994,7 +2100,8 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 			Right:  float32(p.Rc.Right - 24),
 			Bottom: float32(p.Rc.Bottom) - dy,
 		}
-		p.TextF(label, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		p.TextF(label, &rc, fore,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	}
 	iconRC := xc.RECT{
 		Left:   p.Rc.Right - 24,
@@ -2014,33 +2121,34 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 	}
 }
 
-func (c *Cascader) rowLit(r *cascaderRow) bool {
+// rowFill 返回该行是否为当前操作路径(强高亮)以及是否被鼠标悬停(弱高亮)。
+func (c *Cascader) rowFill(r *cascaderRow) (active, hovered bool) {
 	if r == nil {
-		return false
+		return false, false
 	}
-	if c.hoverDepth == r.depth {
-		return c.hoverIdx == r.idx
-	}
-	if c.activeAt(r.depth) == r.idx {
-		return true
-	}
-	return c.isPathNode(r.depth, r.node)
+	// 强高亮只跟当前操作路径(点击 / 键盘 / 打开时按已选路径恢复): 光标移开后旧行
+	// 立刻恢复, 否则方向键往下一格, 上面那格会一直亮着。已选值只由 isSelectedNode
+	// 画的勾表示(changeOnSelect 的临时值优先), 不再留底色。
+	active = c.activeAt(r.depth) == r.idx
+	hovered = c.hoverDepth == r.depth && c.hoverIdx == r.idx
+	return active, hovered
 }
 
-// isPathNode 判断节点是否在已选路径上(祖先也高亮)。
-func (c *Cascader) isPathNode(depth int32, n *cascaderNode) bool {
-	if n == nil || depth < 0 || int(depth) >= len(c.valueNodes) {
-		return false
-	}
-	return c.valueNodes[depth] == n
-}
-
-// isSelectedNode 只有路径末节点(真正提交的那一层)才算选中, 祖先仍显示展开箭头。
+// isSelectedNode 只有选中路径的末节点(真正提交 / 待确认的那一层)才算选中, 祖先仍显示展开箭头。
 func (c *Cascader) isSelectedNode(depth int32, n *cascaderNode) bool {
-	if n == nil || depth < 0 || int(depth) != len(c.valueNodes)-1 {
+	path := c.selectedNodes()
+	if n == nil || depth < 0 || int(depth) != len(path)-1 {
 		return false
 	}
-	return c.valueNodes[depth] == n
+	return path[depth] == n
+}
+
+// selectedNodes 返回当前应在列表里打勾的路径: changeOnSelect 的临时值优先。
+func (c *Cascader) selectedNodes() []*cascaderNode {
+	if c.pending {
+		return c.pendingNodes
+	}
+	return c.valueNodes
 }
 
 // paintSearchRow 搜索结果: 祖先段 muted、末段 foreground, 选中路径右侧 check; 高亮 bg-accent。
@@ -2077,7 +2185,8 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 			r2 := xc.RECTF{Left: float32(x), Top: float32(p.Rc.Top) - textVDy(c.separator),
 				Bottom: float32(p.Rc.Bottom) - textVDy(c.separator)}
 			r2.Right = cascaderMinF32(float32(x)+float32(w)+2, float32(right))
-			p.TextF(c.separator, &r2, t.MutedForeground, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+			p.TextF(c.separator, &r2, t.MutedForeground,
+				xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 			x += w
 		}
 		label := cascaderLabel(n)
@@ -2095,7 +2204,8 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 		r2 := xc.RECTF{Left: float32(x), Top: float32(p.Rc.Top) - textVDy(label),
 			Bottom: float32(p.Rc.Bottom) - textVDy(label)}
 		r2.Right = cascaderMinF32(float32(x)+float32(w)+2, float32(right))
-		p.TextF(label, &r2, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		p.TextF(label, &r2, fore,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 		x += w
 	}
 	if c.pathSelected(r.path) {
@@ -2110,11 +2220,12 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 }
 
 func (c *Cascader) pathSelected(path []*cascaderNode) bool {
-	if len(path) == 0 || len(path) != len(c.valueNodes) {
+	sel := c.selectedNodes()
+	if len(path) == 0 || len(path) != len(sel) {
 		return false
 	}
 	for i := range path {
-		if path[i] != c.valueNodes[i] {
+		if path[i] != sel[i] {
 			return false
 		}
 	}
@@ -2127,6 +2238,17 @@ func (c *Cascader) redrawColumns() {
 			if r.ele != nil {
 				r.ele.Redraw(false)
 			}
+		}
+	}
+}
+
+func (c *Cascader) redrawColumn(depth int32) {
+	if depth < 0 || int(depth) >= len(c.cols) {
+		return
+	}
+	for _, r := range c.cols[depth].rows {
+		if r.ele != nil {
+			r.ele.Redraw(false)
 		}
 	}
 }
@@ -2200,11 +2322,13 @@ func cascaderPathValues(path []*CascaderNode) []string {
 	return out
 }
 
-func cascaderLast(path []*cascaderNode) *cascaderNode {
-	if len(path) == 0 {
-		return nil
+func cascaderPathEnabled(path []*cascaderNode) bool {
+	for _, n := range path {
+		if n == nil || n.Disabled {
+			return false
+		}
 	}
-	return path[len(path)-1]
+	return len(path) > 0
 }
 
 // cascaderColumnWidth 按该列最长文字量列宽(pl 6 + 右侧 24 + 滚动条 12), 夹在 160~240。
@@ -2239,7 +2363,8 @@ func cascaderSearch(nodes []*CascaderNode, query string, limit int, includeParen
 	var walk func(list []*CascaderNode, path []*cascaderNode) bool
 	walk = func(list []*CascaderNode, path []*cascaderNode) bool {
 		for _, n := range list {
-			if n == nil {
+			// 禁用节点的整棵子树都不可选(antd 同): 搜索结果里也不出现。
+			if n == nil || n.Disabled {
 				continue
 			}
 			p := append(path, n)
