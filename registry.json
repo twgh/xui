@@ -129,7 +129,7 @@
     },
     "time-picker": {
       "files": ["timepicker.go", "popup.go", "scrollbar.go"],
-      "deps": []
+      "deps": ["button"]
     },
     "dialog": {
       "files": ["dialog.go", "sheet.go", "backdrop.go", "scrollarea.go", "scrollbar.go"],
