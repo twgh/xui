@@ -5,6 +5,14 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **v0.16.1 发布(2026-12-17)**: 修复 v0.16.0 升级问题 —— `xui update` 刷新已装组件时不补装它跨版本新增的依赖(data-table → rating), 更新完编译不过。只改 CLI, 组件源码与 v0.16.0 相同; `cliChange` 与 `runtime` 同步抬到 v0.16.1。
+  - **顺序**: 修复 + 测试 + 文档(`d1e4bee`)→ 版本示例 + `fallbackXuiVersion` 提交(`296349b`)→ 轻量 tag `v0.16.1`(指向 `296349b`)→ `runtime` / `cliChange` 同批抬到 v0.16.1(`087e602`)。
+  - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)全部成功。
+  - **Release**: https://github.com/twgh/xui/releases/tag/v0.16.1 , 名称 `v0.16.1 — xui update 补装已装组件新增依赖`; name/body 从 `.verify/v0.16.1.name.txt` / `.verify/v0.16.1.md` 以 UTF-8 读入后 POST, 线上逐字校验一致(756 字符), `draft=false / prerelease=false`。
+  - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.16.1"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 首次拉新 tag 报 stream INTERNAL_ERROR, 回退 direct 拉到并编译通过)。
+  - **CI**: `087e602` 的 CI #40 两个 job 全 success。
+  - **线上校验**: GitHub `main` = `087e602`, `registry.json` 为 `runtime=v0.16.1 / cliChange=v0.16.1`; README 两处版本示例与 `fallbackXuiVersion` 已指向 v0.16.1; tag `refs/tags/v0.16.1` = `296349b`。
+
 - ✅ **`xui update` 升级已装组件时不补装新增依赖**(2026-12-17):
   - **现象**: 已有项目里装过 `data-table`, 升级到含单元格控件的版本后跑 `xui update`, 报 `rating 没装过, update 只更新已装组件 —— 要装它: xui add rating`, 没有装 `rating`; 随后编译报 `ui\datatablecell.go:259:9: undefined: NewRating` / `WithRatingSize` / `RatingSmall`(手工 `xui add rating` 后编译通过)。
   - **根因**: `update` 先按依赖闭包展开出 `rating` 等新依赖, 再用 `dropUninstalled` 把"本地一个文件都没有"的组件一律当成"没装过"丢弃并提示 —— 没区分"用户没装过的独立组件"与"已装组件跨版本新增的依赖"。`rating` 只有 `rating.go` 一个文件(不像 switch / checkbox 有共享的 `cursor.go` 蹭中 `anyFileLocal`), 于是唯独它被丢掉, 父组件却照常刷新 → 编译不过。
