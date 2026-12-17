@@ -28,7 +28,7 @@ shadcn 风格的 xcgui 自绘组件库(copy-not-install 分发)。**本文件只
 - **`registry.json` 的组件 key 一律 kebab-case**: 与 shadcn 文档路径同名(`navigation-menu` / `date-picker` / `scroll-area` / `button-group` / `radio-group`), 不写连写名(`navigationmenu`、`datepicker`);Go 文件名与类型名不能带连字符是另一回事(`navigationmenu.go` / `DatePicker`)。CLI 的大小写与连字符容错(`xui add datepicker` 也能装)只是给用户的容错, **不是命名许可** —— 新组件仍按 kebab-case 起 key
 - **`registry.json` 的 `cliChange` 是升级提示的唯一依据, 只在真改了 CLI 时才抬**:它 = CLI 最后一次改动的 tag(改 `cmd/xui` 的命令行为 / 内嵌模板 / 资源才算;只改组件、只改设计文档、机械抬 `fallbackXuiVersion` 与 `runtime` 都不算, 留着不动)。设计文档(`docs/DESIGN*.md`)与组件**同源**, 由数据源下发(`docContent` 走 `src.read("docs/...")`, 拉不通才退回 CLI 自带并 warn), 所以发新 tag 不等于"用户的 CLI 该升级了" —— 以前那种"每条命令都按 @latest 提示有新版"是噪音。顺序仍与 `runtime` 一致(先打 tag, 同一批改它);忘抬只是少提示一次, 不影响装组件。**但没打的 tag 一律不许提前写**:提示是"装的版本 < `cliChange`"的状态比较而不是事件, 等发出来再抬一个用户都不会漏, 而写一个还不存在的版本号 = 用户 `self-update` 只装到 @latest、永远达不到依据、每条命令闭不了嘴。见 HANDOFF「发布流程」
 - **`registry.json` 的 `runtime` 每次发布都要抬成刚发的 tag**(= 与 main 上组件**配套**的运行时版本, 不只是"最低要求"):组件跟 `main` 下发、运行时 `github.com/twgh/xui` 按 tag 取, 落后就等于让用户少拿运行时的修复;只改 CLI、没动组件也照样抬。顺序: 先打 tag, 同一批把 `runtime` 改成它(schema 有校验, CI 用这个 tag 逐组件编译, 写早了会红)。CLI 的 `add`/`update`/`init` 会据此把用户项目 `go.mod` 的依赖抬上去(`--dry-run` / `--no-install` / 本地 `replace` 时不动)。见 HANDOFF「发布流程」与「依赖回归」
-- **用 computer-use-windows 的 MCP 工具前先读技能文档, 并先调 `request_access`**: 任何截图/点击/输入/切前台之前, 必须先加载该 skill、按文档传入应用名与理由申请白名单;白名单为空时 `screenshot` 等工具会直接失败。**不要跳过技能文档直接调 MCP 工具**
+- **有 computer-use-windows 技能就优先用它**(桌面截图 / 点击 / 输入 / 切前台 / 视觉验证等): 先加载该 skill 再按文档使用; 调它的 MCP 工具前必须先 `request_access` —— 任何截图/点击/输入/切前台之前, 按文档传入应用名与理由申请白名单;白名单为空时 `screenshot` 等工具会直接失败。**不要跳过技能文档直接调 MCP 工具**
 
 ## 运行时基建(踩过坑, 照做)
 

@@ -11,7 +11,6 @@
 ## 当前状态(截至 2026-12-17)
 
 - **阶段**: P0 运行时 + P1/P2/P3 组件已完成并视觉验收; P4(文档站、主题画廊)骨架已起并**拆到独立仓库 `D:\GOProject\src\ui\xui-site`**, 后续扩量不在本仓库(见「待办」)。
-- **v0.16.x 已发布**: 新增 Cascader 级联选择(单选多列 + changeOnSelect + 悬停预览 + 弹层搜索 + 键盘, 批次 C 多选: 复选框级联 / 半选、chips 回填策略 `SHOW_PARENT` / `SHOW_CHILD`、`MaxTagCount`、搜索联动多选; 批次 D 动态加载 `WithCascaderLoadData` + `IsLeaf` / 行尾旋转图标 / 与搜索互斥, 以及内嵌面板 `NewCascaderPanel` / `CascaderPanel`; 见 ANTD-AUDIT); 已修选中/悬停双高亮、禁用项悬停高亮、搜索穿透禁用子树、sm 路径折行、移出列表后悬停高亮回跳、点另一父项旧路径高亮不消失; changeOnSelect 改为单击父级淡色临时值、双击/点外部确认, 临时值期间勾跟临时值走、旧值不再残留, 方向键移开后上一行不再留底色(强高亮只跟当前路径); 借鉴 Ant Design 的 `ButtonDashed` 虚线变体与悬浮按钮 `float-button`(FloatButton / FloatButtonGroup); DataTable 单元格真实控件(项模板宿主 + `SwitchCell` / `SelectCell` / `CheckboxCell` / `ComboboxCell` / `DatePickerCell` / `RatingCell` / `InputCell` / `TimePickerCell` / `ColorPickerCell` / `ButtonCell`, `DataColumn.Cell`; demo 新增「数据3」单元格控件矩阵页); 以及虚线按钮悬停配色、悬浮按钮按压位移 / 投影 / 收起残影、单元格控件焦点框与行底色、虚表滚动销毁模板实例后控件句柄失效导致的崩溃、单元格复选框回填时重播勾选动画、ColorPicker 触发区色值折行、隐藏首列(首列是控件列)后整表行区空白、隐藏撑满列后表格缩在左边等修复; 多按钮列 `ButtonGroupCell`、`DataTable.OnCellClickAt`(单元格矩形 + 点击点)、TimePicker 空态与"清空"、时间框占位符在窄列被裁与弹层开合时触发区高亮不跟手; 行操作统一用真实按钮(自绘图标列 `PaintIconButtonsCell` / `CellIconButtonAt` 与 `DataCell.MouseX/MouseY` / `Pressed` 已移除)。逐条现象 / 根因 / 验收见 [CHANGELOG.md](CHANGELOG.md)。v0.16.1 只改 CLI(`update` 补装已装组件新增的依赖), 组件源码与 v0.16.0 相同。
 - **发布**: 最新 tag **v0.16.1**(2026-12-17)。`registry.json` 现为 `runtime` = v0.16.1、`cliChange` = v0.16.1(CLI 自 v0.16.1 有改动: `update` 补装已装组件新增的依赖)。下次发版: 组件变更走 minor、只有 CLI 变更走 patch, 先打 tag 再同批抬 `runtime`, 改了 CLI 同批抬 `cliChange`。
 - **组件特性核查**: 已收官 —— 63 个可核查组件全部核查完, 无待核查项; 结论、已拍板项与明确不做项见 [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md)。
 - **组件覆盖**: 79 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 16 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar / float-button / cascader); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
@@ -28,7 +27,6 @@
 
 - 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 79 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README。
 - ⬜ **可选(不阻塞)**: 补齐本地 shadcn 参考实现中旧批次组件的 tsx 与 App.tsx 对照卡(alert / alert-dialog / aspect-ratio / breadcrumb / button-group / calendar / chart / context-menu / empty / field / item / sonner / toggle / toggle-group); 对应 Go 组件均已实现并验收, 仅用于逐像素视觉对照。calendar / chart / sonner 需要额外 npm 依赖。Data Table 是组合模式, 无独立 tsx; Combobox 在 base 变体里已有独立 tsx(已装)。
-- ⬜ **Ant Design 特性借鉴**: Cascader 各批次(A 单选核心 / B 搜索 / C 多选 / D 动态加载与内嵌面板)全部落地(见 [ANTD-AUDIT.md](ANTD-AUDIT.md)); 后续 Ant Design 组件的特性分析统一记在该文档。
 
 ## 仓库结构
 
@@ -195,7 +193,7 @@ go mod tidy && go build -mod=mod ./ui
 | 当前进度 / 待办 / 命令 / 仓库结构 / 验证工作流 | **本文** |
 | 按时间记录的完成 / 修复条目(含报障现象、根因、验收) | [CHANGELOG.md](CHANGELOG.md) |
 | 组件特性核查结论 / 逐组件缺口 / 已落地批次 | [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md) |
-| Ant Design 组件的特性借鉴清单 / 待办 | [ANTD-AUDIT.md](ANTD-AUDIT.md) |
+| Ant Design 组件的特性借鉴台账 | [ANTD-AUDIT.md](ANTD-AUDIT.md) |
 | 架构原理、分层边界、主题令牌、组件解剖 | DESIGN.md 一~四节 |
 | **交互语义(改交互前必看)** | DESIGN.md 第四节末「与 shadcn 对齐的语义(权威汇总)」+ 本地 shadcn 源码 |
 | **我们与 shadcn 的差异 / 变体尺寸映射** | DESIGN.md 第四节末「变体/尺寸与上游的映射、已知差异」 |
