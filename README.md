@@ -138,6 +138,7 @@ demo 的标题栏调色板与「基础1 → 主题色」卡片演示了这套做
 | Toggle / ToggleGroup | 双状态按钮与按钮组:default / outline 两变体、三档尺寸;鼠标/空格/回车切换;悬停与按下同为浅底;自身 / 组级禁用互不覆盖;单选组默认互斥且可全部取消,可纵向、可否决,`spacing=0` 做成分段控件 |
 | NativeSelect | 原生下拉框:`<option value>` 字符串语义,最省事的选择框;富条目(图标/禁用/分组)用 Select |
 | Select | 自绘下拉(radix item-aligned 弹层):条目可带图标/禁用/分组;弹层盖住触发区、选中项正对触发区,键盘 ↑↓/Home/End/Enter/ESC |
+| Cascader | 级联选择(桌面扩展, 借鉴 Ant Design):单浮层多列级联、路径值(`[]string`)、自定义分隔符 / 显示文字、悬停预览、弹层搜索(完整路径平铺)、键盘 ↑↓/←→/Home·End/Enter/ESC、禁用 / invalid / 只读 / sm;`WithCascaderChangeOnSelect` 单击父级显示淡色临时值(双击或点外部确认、Esc 取消);多选 `WithCascaderMultiple` + `WithCascaderCheckedStrategy`(`CascaderShowParent` 默认 / `CascaderShowChild`)/ `WithCascaderMaxTagCount`(复选框级联 + 半选、chips 回填、搜索联动);动态加载 `WithCascaderLoadData` + `CascaderNode.IsLeaf`(行尾旋转图标、与搜索互斥);内嵌面板 `NewCascaderPanel` / `CascaderPanel` |
 | InputOTP | 验证码输入:逐格输入、打进已填格替换并前进,Ctrl+V 分发粘贴;可限字符模式与分隔位,全满触发 `OnComplete` |
 | TagInput | 标签输入:回车成标签 / 逗号(含中文逗号、换行)分隔、空输入退格删末个、点 × 删除;胶囊排满自动换行并撑高;`WithTagInputMax` 限数量、`WithTagInputValidator` 校验、`WithTagInputAllowDuplicates` 允许重复, `OnChange` 只在交互时触发(程序化改值不广播) |
 | Questionnaire | 多步问卷:每步一道题(单选 / 多选 / 自由输入),可选题显式 Skip、必答题校验、进度文案、字母或数字快捷键;↑/↓ 在选项间移动(单选顺带选中)、←/→ 切题、Enter 继续、Ctrl+Enter 校验并继续/提交;`SetItemDisabled` 动态启用条件题(不参与进度/校验/提交),`Answers` / `Status` 取作答结果 |
@@ -173,7 +174,7 @@ demo 的标题栏调色板与「基础1 → 主题色」卡片演示了这套做
 | Rating | 星级评分(纯自绘):整星 / 半星、悬停预览、只读与禁用;点击提交(再点当前星清零)、聚焦后 ←/↓ 减一档、→/↑ 加一档、Home/End 两端;`WithRatingSize` 三档尺寸、`WithRatingLabels` 文案展现、`WithRatingIcons` 自定义图标、`OnHoverChange` 预览回调、`WithRatingKeyboard(false)` 关闭键盘;`OnFocus`/`OnBlur`/`OnKeyDown` 焦点与按键回调、`Blur()` 移除焦点 |
 | Calendar | 月历(全自绘):6×7 网格、范围选择(两次点击落区间)、多月并排、ISO 周数列、禁用与预订划线、年月可下拉或纯文字标题、可隐藏越界日期、页脚/预设;键盘方向键移动(自动翻月)、PageUp/Down 换月、Enter 选中;格子大小 `WithCalendarCellSize`,尺寸有 helper 算宽 |
 | DatePicker | 日期框:outline 触发区 + 弹层内放 Calendar,下方放不下自动翻到上方;范围模式并排两个月、预设按钮、禁用日期、可输入形态(键入 `2026-10-22` / `今天` / `3天后`,输入即解析)、`OnOpenChange` 开合回调;弹层月历大小用 `WithDatePickerCellSize(px)` 放大(默认 28) |
-| TimePicker | 时间框:弹层内"时/分"两列滚动列表,选择即生效、弹层保持打开 |
+| TimePicker | 时间框:弹层内"时/分"两列滚动列表,选择即生效、弹层保持打开;支持空态(`SetEmpty` / `Empty` / `Clear` / `OnClear`)与 `WithTimePickerClearable`(弹层底部"清空") |
 | ColorPicker | 颜色选择器:触发区(色块 + `#rrggbb` + chevron)+ 弹层(SV 方块 / 色相条 / 预设色 / Hex 输入);颜色以 `#rrggbb` 进出 |
 | FileDialog | 系统原生文件对话框:打开 / 多选 / 保存 / 选择文件夹;过滤器 = 名称 + 通配符,取消返回空串 / nil;不套 xui 主题 |
 | Table | 数据表格(原生 `List` 载体 + 自绘皮肤):表头/行边框/悬浮/选中/主题化细滚动条;列宽可"占满剩余宽度" |
