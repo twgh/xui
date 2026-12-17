@@ -5,6 +5,14 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **v0.16.0 发布(2026-12-17)**: 自 v0.15.0 以来新增 Cascader 级联选择与 FloatButton 悬浮按钮(含按钮组)、DataTable 单元格真实控件(11 种工厂)与 Button 虚线变体; 虚表滚动崩溃、悬浮 / 虚线按钮与 Cascader 系列修复; 组件 / API 变更走 minor, **无破坏性变更**。本周期 CLI 未改, `cliChange` 保持 v0.14.0, `runtime` 抬到 v0.16.0。
+  - **顺序**: README 组件表补 Cascader / TimePicker 空态(`3193769`)→ 版本示例 + `fallbackXuiVersion` 提交(`a083d93`)→ 轻量 tag `v0.16.0`(指向 `a083d93`)→ `runtime` 抬到 v0.16.0(`6464428`, tag 之后)→ registry 给 `time-picker` 补 `button` 依赖(`ba71d0a`)。
+  - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)。GitHub 直连当时不稳(本机 hosts 的 302 加速通道时通时断), 最终经加速通道补推成功。
+  - **Release**: https://github.com/twgh/xui/releases/tag/v0.16.0 , 名称 `v0.16.0 — Cascader 级联选择 / DataTable 单元格真实控件 / 悬浮按钮与虚线按钮`; name/body 从 `.verify/v0.16.0.name.txt` / `.verify/v0.16.0.md` 以 UTF-8 读入后 POST, 线上逐字校验一致(3216 字符), `draft=false / prerelease=false`。
+  - **CI**: 首跑(`6464428`, #37)`registry-closure` 在 `time-picker` 单独安装编译失败 —— `WithTimePickerClearable` 的清空按钮引用 `NewButton` / `WithSize` 等, registry 的 `time-picker.deps` 漏了 `button`; 补上后本地 79 个组件逐个安装编译全通过, 推送 `ba71d0a` 后 CI #38 两个 job 全 success。
+  - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.16.0"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 已收录新 tag)。
+  - **线上校验**: GitHub `main` = `ba71d0a`, `registry.json` 为 `runtime=v0.16.0 / cliChange=v0.14.0`(79 组件); README 两处版本示例与 `fallbackXuiVersion` 已指向 v0.16.0; tag `refs/tags/v0.16.0` = `a083d93`。
+
 - ✅ **Cascader 内嵌面板: 第三级点选后高亮消失**(2026-12-17):
   - **现象**: 内嵌面板展开三列后点击第三级叶子, 该行只剩勾选, 高亮只剩上级列 / 叶子行失去高亮。
   - **根因**: `commit` 只更新了 `value / valueNodes`, 没有把当前操作路径(`active / chain / curDepth`)对齐到已提交路径; 浮层形态提交后弹层关闭, 重新打开由 `prepareCursor` 恢复高亮, 内嵌面板不关闭所以暴露。
