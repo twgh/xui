@@ -3,7 +3,12 @@ package ui
 import (
 	"reflect"
 	"testing"
+
+	"github.com/twgh/xui"
 )
+
+// 内嵌面板可直接当布局项使用(与触发区形态共用同一套值 / 回调 API)。
+var _ xui.Item = (*CascaderPanel)(nil)
 
 func cascaderTestNodes() []*CascaderNode {
 	return []*CascaderNode{
@@ -239,5 +244,95 @@ func TestCascaderMultiClearAndEmptyField(t *testing.T) {
 	}
 	if c.FieldValue() != "" {
 		t.Fatalf("空值 FieldValue 应为空, got %q", c.FieldValue())
+	}
+}
+
+func TestCascaderSyncActiveToPath(t *testing.T) {
+	nodes := cascaderTestNodes()
+	c := &Cascader{nodes: nodes}
+	path := cascaderResolve(nodes, []string{"js", "nj", "gl"})
+	c.syncActiveToPath(path)
+	if !reflect.DeepEqual(c.active, []int32{1, 0, 0}) {
+		t.Fatalf("active 应指向已选路径各层下标, got %v", c.active)
+	}
+	if len(c.chain) != 2 || c.chain[0] != nodes[1] || c.chain[1] != nodes[1].Children[0] {
+		t.Fatalf("chain 应为已选路径的祖先链, got %+v", c.chain)
+	}
+	if c.curDepth != 2 {
+		t.Fatalf("curDepth 应落在末节点, got %d", c.curDepth)
+	}
+}
+
+func TestCascaderDynamicLoadLeaf(t *testing.T) {
+	c := &Cascader{loadData: func([]*CascaderNode, func([]*CascaderNode)) {}}
+	root := &CascaderNode{Value: "a"}
+	if c.nodeIsLeaf(root) {
+		t.Fatal("LoadData 下未加载且未标 IsLeaf 的节点应视为非叶子")
+	}
+	if !c.nodeIsLeaf(&CascaderNode{Value: "b", IsLeaf: true}) {
+		t.Fatal("IsLeaf=true 应为叶子")
+	}
+	parent := &CascaderNode{Value: "p", Children: []*CascaderNode{{Value: "c", IsLeaf: true}}}
+	if c.nodeIsLeaf(parent) {
+		t.Fatal("有 Children 应为非叶子")
+	}
+	c.loaded = map[*cascaderNode]bool{root: true}
+	if !c.nodeIsLeaf(root) {
+		t.Fatal("已回调 done 且仍无 Children 的节点应按叶子处理")
+	}
+	// 未配置 LoadData 时无 Children 即叶子(原静态树行为)。
+	static := &Cascader{}
+	if !static.nodeIsLeaf(root) {
+		t.Fatal("静态树无 Children 应为叶子")
+	}
+
+	// enabledLeaves 跳过未加载的动态子树, 只收已知的叶子与已加载的叶子。
+	c = &Cascader{loadData: func([]*CascaderNode, func([]*CascaderNode)) {}}
+	n := &CascaderNode{Value: "p", Children: []*CascaderNode{
+		{Value: "x", IsLeaf: true},
+		{Value: "y"},
+	}}
+	got := c.enabledLeaves(n)
+	if len(got) != 1 || got[0].Value != "x" {
+		t.Fatalf("可选叶子应跳过未加载节点, got %+v", got)
+	}
+	c.loaded = map[*cascaderNode]bool{n.Children[1]: true}
+	got = c.enabledLeaves(n)
+	if len(got) != 2 {
+		t.Fatalf("已加载且无下级的节点应算可选叶子, got %d", len(got))
+	}
+}
+
+func TestCascaderLoadDataDisablesSearch(t *testing.T) {
+	c := newCascaderBase(
+		WithCascaderNodes(cascaderTestNodes()),
+		WithCascaderSearch(),
+		WithCascaderLoadData(func([]*CascaderNode, func([]*CascaderNode)) {}),
+	)
+	if c.search {
+		t.Fatal("同时配置 LoadData 与 Search 时搜索应关闭")
+	}
+	c2 := newCascaderBase(WithCascaderNodes(cascaderTestNodes()), WithCascaderSearch())
+	if !c2.search {
+		t.Fatal("未配置 LoadData 时搜索应保留")
+	}
+}
+
+func TestCascaderDynamicMultiUnloadedUnchecked(t *testing.T) {
+	// 多选 + 动态加载: 未加载节点不算可选叶子, 复选框保持未选而不是禁用。
+	nodes := []*CascaderNode{{Value: "zj", Text: "浙江"}}
+	c := &Cascader{
+		nodes:     nodes,
+		multiple:  true,
+		loadData:  func([]*CascaderNode, func([]*CascaderNode)) {},
+		separator: cascaderDefaultSeparator,
+		hoverChip: -1,
+	}
+	c.syncMulti()
+	if c.checkState[nodes[0]] != cascaderCheckUnchecked {
+		t.Fatalf("未加载节点复选框应为未选态, got %d", c.checkState[nodes[0]])
+	}
+	if leaves := c.enabledLeaves(nodes[0]); len(leaves) != 0 {
+		t.Fatalf("未加载节点不应贡献可选叶子, got %+v", leaves)
 	}
 }

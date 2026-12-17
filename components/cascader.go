@@ -1,11 +1,14 @@
 package ui
 
 import (
+	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/twgh/xcgui/drawx"
+	"github.com/twgh/xcgui/objectbase"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
@@ -28,6 +31,10 @@ import (
 //   - 多选: 行首自绘 16px 复选框(全选 / 半选 / 未选 / 禁用), 父级级联全部可选后代,
 //     值始终是叶子路径集合; 触发区按 SHOW_PARENT / SHOW_CHILD 回填 chips(单个移除,
 //     溢出 +N); 勾选后弹层不关闭; 忽略 changeOnSelect, 变化走 OnValuesChange;
+//   - 动态加载(LoadData): 未加载节点显示展开箭头, 点击 / 悬停 / 键盘展开时异步加载子级,
+//     加载中行尾显示旋转图标; 与搜索互斥(同时配置时搜索关闭);
+//   - 内嵌面板(NewCascaderPanel): 无浮层, 列 / 搜索直接画在调用方容器里, 复用同一套列与
+//     键盘逻辑;
 //   - 清除 / 节点禁用 / 整体禁用 / invalid / 只读 / default 与 sm 尺寸;
 //   - 键盘: ↑↓ 列内移动, → 进子列, ← 回父列, Home/End 首末, Enter 提交/展开;
 //     多选空格切当前行勾选、Enter 展开父项或切换叶子、空搜索框 Backspace 移除末枚 chip;
@@ -116,14 +123,37 @@ type Cascader struct {
 
 	changes []func(path []*CascaderNode, values []string)
 	opens   []func(open bool)
+
+	// 动态加载(LoadData): 未加载的非叶子节点点击时请求子级, 加载中行尾旋转图标。
+	loadData   func(path []*CascaderNode, done func([]*CascaderNode))
+	loading    map[*cascaderNode]bool // 正在加载的节点
+	loaded     map[*cascaderNode]bool // 已回调过 done 的节点(空结果也算已加载)
+	loadExpand map[*cascaderNode]bool // 加载完成后需要展开下一列的节点
+	loadCheck  map[*cascaderNode]bool // 多选: 加载完成后要切换勾选的节点
+
+	// 内嵌面板(NewCascaderPanel): 无浮层, 内容直接建在 host 上; panel 保持 nil。
+	embedded     bool
+	host         *widget.Element
+	hostAutoW    bool
+	hostAutoH    bool
+	hostFixedW   int32
+	hostFixedH   int32
+	hostW, hostH int32
 }
 
 // CascaderNode 级联节点。Value 是程序侧标识, Text 是显示文字(空时回落 Value)。
+//
+// 动态加载(WithCascaderLoadData)下, IsLeaf 控制节点是否可继续加载:
+//   - IsLeaf=true: 叶子(可直接提交);
+//   - 有 Children: 父节点, 展开子列;
+//   - 无 Children 且 IsLeaf=false: 待加载的非叶子(显示展开箭头, 触发 LoadData);
+//   - 回调 done(nil / 空切片) 后该节点按叶子处理, 不需要再设 IsLeaf。
 type CascaderNode struct {
 	Value    string
 	Text     string
 	Children []*CascaderNode
 	Disabled bool
+	IsLeaf   bool
 }
 
 // cascaderNode 是内部写法别名(弹层内部一律用小写引用, 避免和公开 API 混在一起读)。
@@ -268,6 +298,7 @@ func WithCascaderClear(on bool) CascaderOption {
 }
 
 // WithCascaderSearch 在弹层顶部显示搜索行(输入即过滤, 以完整路径平铺结果)。
+// 与 WithCascaderLoadData 互斥(同时配置时搜索关闭)。
 func WithCascaderSearch() CascaderOption {
 	return func(c *Cascader) { c.search = true }
 }
@@ -337,9 +368,17 @@ func WithCascaderSideOffset(px int32) CascaderOption {
 	return func(c *Cascader) { c.sideOffset = px }
 }
 
-// NewCascader 创建级联选择。cx/cy 传 0: cy 用尺寸档高度, cx 按内容量宽
-// (放卡片里通常配 xui.ItemFill 让它铺满)。
-func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Cascader {
+// WithCascaderLoadData 配置异步加载子级(对应 antd Cascader 的 loadData + isLeaf)。
+// 未加载的非叶子节点显示展开箭头, 点击(或悬停展开 / 键盘展开)时调用 fn(path, done):
+// 加载期间行尾显示旋转图标; done(children) 返回后写入 Children 并展开下一列,
+// done(nil) / done(空切片) 表示该节点没有下级, 之后按叶子处理。done 可在任意 goroutine 调用。
+// 与搜索互斥(antd 同): 同时传 WithCascaderSearch 时搜索关闭。
+func WithCascaderLoadData(fn func(path []*CascaderNode, done func([]*CascaderNode))) CascaderOption {
+	return func(c *Cascader) { c.loadData = fn }
+}
+
+// newCascaderBase 初始化字段并套用配置 / 规范化多选值(不做任何 UI 创建, 供触发区与内嵌面板共用)。
+func newCascaderBase(opts ...CascaderOption) *Cascader {
 	c := &Cascader{
 		placeholder:  cascaderDefaultPlaceholder,
 		separator:    cascaderDefaultSeparator,
@@ -366,6 +405,10 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 	if c.maxTagCount < 0 {
 		c.maxTagCount = 0
 	}
+	if c.loadData != nil {
+		// antd 语义: 动态加载与搜索互斥, 同时配置时搜索关闭。
+		c.search = false
+	}
 	if c.multiple {
 		// WithCascaderValue 在多选里也能用: 当作一条初始路径加入集合。
 		if len(c.value) > 0 {
@@ -378,6 +421,13 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 	}
 	c.syncValue()
 	c.prepareCursor()
+	return c
+}
+
+// NewCascader 创建级联选择。cx/cy 传 0: cy 用尺寸档高度, cx 按内容量宽
+// (放卡片里通常配 xui.ItemFill 让它铺满)。
+func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Cascader {
+	c := newCascaderBase(opts...)
 
 	if cy <= 0 {
 		if c.size == SelectSizeSm {
@@ -460,6 +510,7 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 	})
 	btn.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
 		wasOpen := c.IsOpen()
+		c.stopAllSpins()
 		if c.panel != nil {
 			c.panel.Destroy()
 		}
@@ -478,6 +529,90 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 	return c
 }
 
+// refresh 重绘组件可见内容: 触发区模式下重绘按钮, 内嵌面板重绘卡片宿主与全部条目。
+func (c *Cascader) refresh() {
+	if c == nil {
+		return
+	}
+	if c.embedded {
+		if c.host != nil && xc.XC_IsHXCGUI(c.host.Handle, xcc.XC_ELE) {
+			c.host.Redraw(false)
+			c.redrawColumns()
+			c.redrawSearchRows()
+		}
+		return
+	}
+	if c.Button != nil {
+		c.Button.Redraw(false)
+	}
+}
+
+// focusSelf 把键盘焦点交给组件根元素(触发区或内嵌面板卡片)。
+func (c *Cascader) focusSelf() {
+	if c == nil {
+		return
+	}
+	if c.embedded {
+		if c.host != nil {
+			c.host.SetFocus()
+		}
+		return
+	}
+	if c.Button != nil {
+		c.Button.SetFocus()
+	}
+}
+
+// triggerWidth 返回触发区宽度(内嵌面板用卡片宿主宽), 搜索态据此决定结果区最小宽度。
+func (c *Cascader) triggerWidth() int32 {
+	if c == nil {
+		return 0
+	}
+	if c.embedded {
+		if c.host != nil {
+			if w := c.host.GetWidth(); w > 0 {
+				return w
+			}
+		}
+		return c.hostW
+	}
+	if c.Button != nil {
+		return c.Button.GetWidth()
+	}
+	return 0
+}
+
+// contentHost 返回弹层 / 内嵌面板里承载列与搜索结果的元素句柄。
+func (c *Cascader) contentHost() int {
+	if c == nil {
+		return 0
+	}
+	if c.embedded {
+		if c.host != nil && xc.XC_IsHXCGUI(c.host.Handle, xcc.XC_ELE) {
+			return c.host.Handle
+		}
+		return 0
+	}
+	if c.panel == nil {
+		return 0
+	}
+	return c.panel.Content()
+}
+
+// contentSize 返回内容卡片尺寸(弹层卡片或内嵌面板宿主)。
+func (c *Cascader) contentSize() (int32, int32) {
+	if c == nil {
+		return 0, 0
+	}
+	if c.embedded {
+		return c.hostW, c.hostH
+	}
+	if c.panel == nil {
+		return 0, 0
+	}
+	return c.panel.cw, c.panel.ch
+}
+
 // ===== 数据与值 =====
 
 // SetNodes 替换根节点并重建弹层(保持能匹配上的 value, 匹配不上就清空)。
@@ -488,13 +623,18 @@ func (c *Cascader) SetNodes(nodes []*CascaderNode) *Cascader {
 	wasOpen := c.IsOpen()
 	c.cancelPending()
 	c.nodes = nodes
+	c.loading, c.loaded, c.loadExpand, c.loadCheck = nil, nil, nil, nil
 	c.syncValue()
 	c.prepareCursor()
 	c.destroyPopup()
-	if wasOpen {
+	if c.embedded {
+		if c.host != nil && xc.XC_IsHXCGUI(c.host.Handle, xcc.XC_ELE) {
+			c.build()
+		}
+	} else if wasOpen {
 		c.notifyOpen(false)
 	}
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -526,7 +666,7 @@ func (c *Cascader) SetValue(path []string) *Cascader {
 		c.redrawColumns()
 		c.updatePopupSize()
 	}
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -552,7 +692,7 @@ func (c *Cascader) SetValues(paths [][]string) *Cascader {
 		c.redrawSearchRows()
 		c.updatePopupSize()
 	}
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -640,7 +780,7 @@ func (c *Cascader) SetPlaceholder(s string) *Cascader {
 		return nil
 	}
 	c.placeholder = s
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -649,8 +789,10 @@ func (c *Cascader) FitWidth() *Cascader {
 	if c == nil {
 		return nil
 	}
-	c.SetWidth(c.naturalWidth())
-	c.Redraw(false)
+	if !c.embedded && c.Button != nil {
+		c.Button.SetWidth(c.naturalWidth())
+	}
+	c.refresh()
 	return c
 }
 
@@ -660,7 +802,7 @@ func (c *Cascader) SetInvalid(v bool) *Cascader {
 		return c
 	}
 	c.invalid = v
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -673,12 +815,14 @@ func (c *Cascader) SetDisabled(v bool) *Cascader {
 		return nil
 	}
 	c.disabled = v
-	c.Enable(!v)
+	if c.Button != nil {
+		c.Enable(!v)
+	}
 	if v {
 		c.cancelPending()
 		c.Close()
 	}
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -691,7 +835,7 @@ func (c *Cascader) SetReadOnly(v bool) *Cascader {
 		return c
 	}
 	c.readOnly = v
-	c.Redraw(false)
+	c.refresh()
 	return c
 }
 
@@ -736,7 +880,7 @@ func cascaderCopyPaths(paths [][]string) [][]string {
 	return out
 }
 
-// cascaderEnabledLeaves 返回节点下全部可选叶子(跳过禁用子树)。
+// cascaderEnabledLeaves 返回节点下全部可选叶子(跳过禁用子树, 静态树口径)。
 func cascaderEnabledLeaves(n *cascaderNode) []*cascaderNode {
 	if n == nil || n.Disabled {
 		return nil
@@ -751,6 +895,49 @@ func cascaderEnabledLeaves(n *cascaderNode) []*cascaderNode {
 	return out
 }
 
+// nodeIsLeaf 判断节点当前是否叶子:
+//   - IsLeaf 显式 true → 叶子;
+//   - 有 Children → 非叶子;
+//   - 未配置 LoadData → 无 Children 即叶子;
+//   - 配置 LoadData 且节点未加载过 → 非叶子(显示展开箭头, 可触发加载);
+//   - 已回调过 done 且仍无 Children → 叶子(没有下级)。
+func (c *Cascader) nodeIsLeaf(n *cascaderNode) bool {
+	if n == nil {
+		return true
+	}
+	if n.IsLeaf {
+		return true
+	}
+	if len(n.Children) > 0 {
+		return false
+	}
+	if c == nil || c.loadData == nil {
+		return true
+	}
+	if c.loaded != nil && c.loaded[n] {
+		return true
+	}
+	return false
+}
+
+// enabledLeaves 返回节点下全部可选叶子; 动态加载模式下未加载的子树不算叶子。
+func (c *Cascader) enabledLeaves(n *cascaderNode) []*cascaderNode {
+	if c == nil || c.loadData == nil {
+		return cascaderEnabledLeaves(n)
+	}
+	if n == nil || n.Disabled {
+		return nil
+	}
+	if c.nodeIsLeaf(n) {
+		return []*cascaderNode{n}
+	}
+	var out []*cascaderNode
+	for _, ch := range n.Children {
+		out = append(out, c.enabledLeaves(ch)...)
+	}
+	return out
+}
+
 // syncMulti 按 multiValues(叶子路径集合)重建勾选表与聚合状态: 非法路径丢弃并回写规范化值。
 func (c *Cascader) syncMulti() {
 	checked := make(map[*cascaderNode]bool)
@@ -760,11 +947,11 @@ func (c *Cascader) syncMulti() {
 			continue
 		}
 		last := path[len(path)-1]
-		if len(last.Children) == 0 {
+		if c.nodeIsLeaf(last) {
 			checked[last] = true
 			continue
 		}
-		for _, leaf := range cascaderEnabledLeaves(last) {
+		for _, leaf := range c.enabledLeaves(last) {
 			checked[leaf] = true
 		}
 	}
@@ -798,7 +985,7 @@ func (c *Cascader) multiCheckedPaths() ([][]string, [][]*cascaderNode) {
 				continue
 			}
 			p := append(path, n)
-			if len(n.Children) == 0 {
+			if c.nodeIsLeaf(n) {
 				if c.checked[n] {
 					vals = append(vals, cascaderPathValues(p))
 					paths = append(paths, append([]*cascaderNode(nil), p...))
@@ -824,7 +1011,7 @@ func (c *Cascader) rebuildCheckStates() {
 			c.checkState[n] = cascaderCheckDisabled
 			return 0, 0
 		}
-		if len(n.Children) == 0 {
+		if c.nodeIsLeaf(n) {
 			if c.checked[n] {
 				c.checkState[n] = cascaderCheckChecked
 				return 1, 1
@@ -832,15 +1019,37 @@ func (c *Cascader) rebuildCheckStates() {
 			c.checkState[n] = cascaderCheckUnchecked
 			return 1, 0
 		}
+		if len(n.Children) == 0 {
+			// 动态加载的未加载节点: 还不知道有没有可选后代, 复选框保持未选、不禁用。
+			c.checkState[n] = cascaderCheckUnchecked
+			return 0, 0
+		}
 		total, hit := 0, 0
+		unknown := false
 		for _, ch := range n.Children {
 			t, h := walk(ch)
+			if t == 0 && ch != nil && !ch.Disabled && c.loadData != nil && !c.nodeIsLeaf(ch) {
+				unknown = true
+			}
 			total += t
 			hit += h
 		}
 		if total == 0 {
-			c.checkState[n] = cascaderCheckDisabled
+			if unknown {
+				c.checkState[n] = cascaderCheckUnchecked
+			} else {
+				c.checkState[n] = cascaderCheckDisabled
+			}
 			return 0, 0
+		}
+		if unknown {
+			// 还有未加载的分支: 即使已知叶子全选也不能算"全选"(分支内可能还有未选叶子)。
+			if hit == 0 {
+				c.checkState[n] = cascaderCheckUnchecked
+			} else {
+				c.checkState[n] = cascaderCheckPartial
+			}
+			return total, hit
 		}
 		switch {
 		case hit == 0:
@@ -858,12 +1067,18 @@ func (c *Cascader) rebuildCheckStates() {
 }
 
 // toggleNode 勾选 / 取消一条路径末节点: 叶子只切自己, 父级级联其下全部可选叶子
-// (已全选则全取消, 否则全勾选); 勾选后不关闭弹层。
+// (已全选则全取消, 否则全勾选); 勾选后不关闭弹层。未加载的动态节点先触发加载,
+// 加载完成后自动完成本次勾选。
 func (c *Cascader) toggleNode(path []*cascaderNode) {
 	if c == nil || c.readOnly || !c.multiple || len(path) == 0 || !cascaderPathEnabled(path) {
 		return
 	}
-	leaves := cascaderEnabledLeaves(path[len(path)-1])
+	last := path[len(path)-1]
+	if c.loadData != nil && !c.nodeIsLeaf(last) && len(last.Children) == 0 {
+		c.requestLoad(last, path, false, true)
+		return
+	}
+	leaves := c.enabledLeaves(last)
 	if len(leaves) == 0 {
 		return
 	}
@@ -889,7 +1104,7 @@ func (c *Cascader) uncheckPath(path []*cascaderNode) {
 	if c == nil || c.readOnly || !c.multiple || len(path) == 0 || !cascaderPathEnabled(path) {
 		return
 	}
-	leaves := cascaderEnabledLeaves(path[len(path)-1])
+	leaves := c.enabledLeaves(path[len(path)-1])
 	if len(leaves) == 0 {
 		return
 	}
@@ -913,7 +1128,7 @@ func (c *Cascader) afterMultiChange() {
 		c.redrawColumns()
 		c.redrawSearchRows()
 	}
-	c.Redraw(false)
+	c.refresh()
 	c.emitMultiChange(paths)
 }
 
@@ -939,7 +1154,7 @@ func (c *Cascader) chipEntries() []cascaderChip {
 				continue
 			}
 			p := append(path, n)
-			if len(n.Children) == 0 {
+			if c.nodeIsLeaf(n) {
 				if c.checked[n] {
 					out = append(out, cascaderChip{label: c.pathLabel(p), path: append([]*cascaderNode(nil), p...)})
 				}
@@ -1025,12 +1240,12 @@ func (c *Cascader) clearValue(notify bool) {
 		c.prepareCursor()
 		c.invalidateChipHits()
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 		if c.built {
 			c.redrawColumns()
 			c.redrawSearchRows()
 		}
-		c.Redraw(false)
+		c.refresh()
 		if notify {
 			c.emitMultiChange(nil)
 		}
@@ -1040,8 +1255,8 @@ func (c *Cascader) clearValue(notify bool) {
 	c.value, c.valueNodes = nil, nil
 	c.prepareCursor()
 	c.Close()
-	c.SetFocus()
-	c.Redraw(false)
+	c.focusSelf()
+	c.refresh()
 	if notify {
 		c.emitChange(nil, nil)
 	}
@@ -1057,7 +1272,7 @@ func (c *Cascader) emitChange(path []*CascaderNode, values []string) {
 
 // Open 打开弹层(按当前值恢复列路径)。
 func (c *Cascader) Open() *Cascader {
-	if c == nil || c.disabled || c.IsOpen() {
+	if c == nil || c.embedded || c.disabled || c.IsOpen() {
 		return c
 	}
 	c.cancelPending()
@@ -1084,12 +1299,12 @@ func (c *Cascader) Open() *Cascader {
 	return c
 }
 
-// Close 关闭弹层。
+// Close 关闭弹层(内嵌面板无浮层, 不处理)。
 func (c *Cascader) Close() *Cascader {
 	if c == nil {
 		return nil
 	}
-	if c.panel != nil {
+	if !c.embedded && c.panel != nil {
 		c.panel.Hide()
 	}
 	c.hoverDepth, c.hoverIdx = -1, -1
@@ -1114,9 +1329,21 @@ func (c *Cascader) notifyOpen(open bool) {
 	}
 }
 
-// destroyPopup 销毁弹层与全部子元素(不触发开合通知)。
+// destroyPopup 销毁弹层 / 内嵌内容与全部子元素(不触发开合通知)。
 func (c *Cascader) destroyPopup() {
-	if c.panel != nil {
+	c.stopAllSpins()
+	if c.embedded {
+		// 内嵌面板只销毁内容子元素, host 卡片本身保留。
+		if c.columns != nil {
+			c.columns.Destroy()
+		}
+		if c.results != nil {
+			c.results.Destroy()
+		}
+		if c.searchRow != nil {
+			c.searchRow.Destroy()
+		}
+	} else if c.panel != nil {
 		c.panel.Destroy()
 	}
 	c.panel, c.columns, c.results, c.searchRow, c.edit = nil, nil, nil, nil, nil
@@ -1126,40 +1353,55 @@ func (c *Cascader) destroyPopup() {
 	c.query, c.searchMode, c.searchCount, c.searchActive, c.searchWidth = "", false, 0, -1, 0
 }
 
+// handleKey 键盘分发: 先处理 changeOnSelect 临时值取消 / 搜索态, 再交给列导航。
+func (c *Cascader) handleKey(wParam uintptr) bool {
+	if wParam == xcc.VK_Esc && c.pending && !c.searchMode {
+		c.cancelPending()
+		c.Close()
+		c.focusSelf()
+		return true
+	}
+	if c.searchMode {
+		return c.searchKey(wParam)
+	}
+	return c.columnsKey(wParam)
+}
+
 // ===== 弹层构建 =====
 
-// build 构建弹层: 搜索行(可选) + 横向列宿主 + 搜索结果列表。
+// build 构建弹层 / 内嵌面板内容: 搜索行(可选) + 横向列宿主 + 搜索结果列表。
 func (c *Cascader) build() {
 	c.destroyPopup()
 	c.built = true
-	cw, ch := c.popupSize()
-	panel := newPopoverPanel(cw, ch, c.Handle)
-	if panel == nil {
+	if !c.embedded {
+		cw, ch := c.popupSize()
+		panel := newPopoverPanel(cw, ch, c.Handle)
+		if panel == nil {
+			c.built = false
+			return
+		}
+		c.panel = panel
+		panel.OnHide = func() {
+			c.hoverDepth, c.hoverIdx = -1, -1
+			c.notifyOpen(false)
+			// 单击父级产生的临时值: 点外部 / 失焦关闭即确认(antd changeOnSelect 的"点外面提交")。
+			if c.pending {
+				c.confirmPending(false)
+			}
+		}
+		panel.OnEsc = func() { c.focusSelf() }
+		panel.OnKeyDown = func(wParam uintptr) bool { return c.handleKey(wParam) }
+	}
+	c.buildContent()
+}
+
+// buildContent 在弹层卡片 / 内嵌宿主里建列与搜索结果。
+func (c *Cascader) buildContent() {
+	host := c.contentHost()
+	if host == 0 {
 		return
 	}
-	c.panel = panel
-	panel.OnHide = func() {
-		c.hoverDepth, c.hoverIdx = -1, -1
-		c.notifyOpen(false)
-		// 单击父级产生的临时值: 点外部 / 失焦关闭即确认(antd changeOnSelect 的"点外面提交")。
-		if c.pending {
-			c.confirmPending(false)
-		}
-	}
-	panel.OnEsc = func() { c.SetFocus() }
-	panel.OnKeyDown = func(wParam uintptr) bool {
-		if wParam == xcc.VK_Esc && c.pending && !c.searchMode {
-			c.cancelPending()
-			c.Close()
-			c.SetFocus()
-			return true
-		}
-		if c.searchMode {
-			return c.searchKey(wParam)
-		}
-		return c.columnsKey(wParam)
-	}
-
+	cw, _ := c.contentSize()
 	searchH := int32(0)
 	if c.search {
 		searchH = cascaderSearchH
@@ -1168,13 +1410,9 @@ func (c *Cascader) build() {
 	if searchH > 0 {
 		bodyY += cascaderPad // 搜索行底线与列表之间留 4px 空隙
 	}
-	bodyH := ch - bodyY - cascaderPad
-	if bodyH < 1 {
-		bodyH = 1
-	}
 
 	// 列宿主: 横向布局, 列与列之间夹 1px 分隔线。
-	c.columns = widget.NewLayoutEle(cascaderPad, bodyY, cw-cascaderPad*2, bodyH, panel.Content())
+	c.columns = widget.NewLayoutEle(cascaderPad, bodyY, cw-cascaderPad*2, cascaderMaxH, host)
 	if c.columns != nil {
 		c.columns.EnableHorizon(true)
 		c.columns.EnableLayout(true)
@@ -1190,7 +1428,7 @@ func (c *Cascader) build() {
 
 	// 搜索结果列表: 与列宿主同位置, 互斥显示(只有开了搜索才建)。
 	if c.search {
-		c.results = NewScrollArea(cascaderPad, bodyY, cw-cascaderPad*2, bodyH, panel.Content())
+		c.results = NewScrollArea(cascaderPad, bodyY, cw-cascaderPad*2, cascaderMaxH, host)
 		if c.results != nil {
 			c.results.Show(false)
 		}
@@ -1204,7 +1442,7 @@ func (c *Cascader) build() {
 
 // buildSearchRow 建弹层顶部搜索行: 搜索图标 + 无边框 Edit + 底部分隔线。
 func (c *Cascader) buildSearchRow(cw int32) {
-	row := widget.NewLayoutEle(cascaderPad, cascaderPad, cw-cascaderPad*2, cascaderSearchH, c.panel.Content())
+	row := widget.NewLayoutEle(cascaderPad, cascaderPad, cw-cascaderPad*2, cascaderSearchH, c.contentHost())
 	if row == nil {
 		return
 	}
@@ -1477,6 +1715,7 @@ func (c *Cascader) rebuildColumn(depth int, parent *cascaderNode, nodes []*Casca
 	col := c.cols[depth]
 	for _, r := range col.rows {
 		if r.ele != nil {
+			xui.Spin(r.ele.Handle, false)
 			r.ele.Destroy()
 		}
 	}
@@ -1624,12 +1863,16 @@ func (c *Cascader) searchBodyHeight() int32 {
 	return h
 }
 
-// layoutPopup 按弹层当前尺寸摆放搜索行 / 列宿主 / 结果列表。
+// layoutPopup 按弹层 / 内嵌宿主当前尺寸摆放搜索行 / 列宿主 / 结果列表。
 func (c *Cascader) layoutPopup() {
-	if c.panel == nil {
+	if c.embedded {
+		if c.host == nil {
+			return
+		}
+	} else if c.panel == nil {
 		return
 	}
-	cw, ch := c.panel.cw, c.panel.ch
+	cw, ch := c.contentSize()
 	searchH := int32(0)
 	if c.search {
 		searchH = cascaderSearchH
@@ -1690,8 +1933,16 @@ func (c *Cascader) layoutPopup() {
 }
 
 // updatePopupSize 按当前可见列/搜索结果重算弹层尺寸; 已打开时保持原弹出方向重定位。
+// 内嵌面板则更新卡片宿主尺寸并通知祖先流式容器重排。
 func (c *Cascader) updatePopupSize() {
-	if c == nil || c.panel == nil {
+	if c == nil {
+		return
+	}
+	if c.embedded {
+		c.updateEmbeddedSize()
+		return
+	}
+	if c.panel == nil {
 		return
 	}
 	cw, ch := c.popupSize()
@@ -1711,6 +1962,102 @@ func (c *Cascader) updatePopupSize() {
 	x, y := popupPosition(c.Handle, cw, ch, side, c.align, c.sideOffset)
 	c.lastTop = c.anchorAbove(y, ch)
 	c.panel.Relocate(c.Handle, x, y)
+}
+
+// updateEmbeddedSize 把内容尺寸同步到内嵌面板宿主: 构造时传 0 的轴按内容自适应,
+// 传正数的轴保持调用方给定尺寸。
+func (c *Cascader) updateEmbeddedSize() {
+	if c == nil || !c.embedded || c.host == nil || !xc.XC_IsHXCGUI(c.host.Handle, xcc.XC_ELE) {
+		return
+	}
+	nw, nh := c.popupSize()
+	if nw < 1 {
+		nw = 1
+	}
+	if nh < 1 {
+		nh = 1
+	}
+	cw, ch := c.hostW, c.hostH
+	if c.hostAutoW {
+		cw = nw
+	} else if w := c.host.GetWidth(); w > 0 {
+		cw = w
+	} else if c.hostFixedW > 0 {
+		cw = c.hostFixedW
+	}
+	if c.hostAutoH {
+		ch = nh
+	} else if h := c.host.GetHeight(); h > 0 {
+		ch = h
+	} else if c.hostFixedH > 0 {
+		ch = c.hostFixedH
+	}
+	changed := cw != c.hostW || ch != c.hostH
+	if changed {
+		// 缩小后新矩形之外的旧像素不会被元素自身重绘覆盖(弹层边框 / 列分隔线会留残影),
+		// 先记录旧矩形, 重排后整窗重绘一次。
+		var oldRc xc.RECT
+		xc.XEle_GetWndClientRect(c.host.Handle, &oldRc)
+		c.hostW, c.hostH = cw, ch
+		if c.hostAutoW {
+			c.host.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, cw)
+			c.host.SetWidth(cw)
+		}
+		if c.hostAutoH {
+			c.host.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, ch)
+			c.host.SetHeight(ch)
+		}
+		c.layoutPopup()
+		c.adjustAncestors()
+		var newRc xc.RECT
+		xc.XEle_GetWndClientRect(c.host.Handle, &newRc)
+		if oldRc.Left != newRc.Left || oldRc.Top != newRc.Top ||
+			oldRc.Right != newRc.Right || oldRc.Bottom != newRc.Bottom {
+			if hwnd := xc.XWidget_GetHWND(c.host.Handle); hwnd != 0 {
+				if hw := xc.XC_hWindowFromHWnd(hwnd); hw != 0 {
+					xc.XWnd_Redraw(hw, true)
+				}
+			}
+		}
+		return
+	}
+	if c.hostAutoW {
+		c.host.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, cw)
+		c.host.SetWidth(cw)
+	}
+	if c.hostAutoH {
+		c.host.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, ch)
+		c.host.SetHeight(ch)
+	}
+	c.layoutPopup()
+}
+
+// adjustAncestors 从内嵌面板宿主开始逐级通知祖先容器重排(高度 / 宽度变化后,
+// Auto 高的卡片与 ScrollArea 的滚动范围才会跟着更新)。
+func (c *Cascader) adjustAncestors() {
+	if c == nil || c.host == nil {
+		return
+	}
+	h := c.host.Handle
+	xc.XEle_AdjustLayout(h)
+	for p := xc.XWidget_GetParentEle(h); p != 0; p = xc.XWidget_GetParentEle(p) {
+		if xc.XC_IsHXCGUI(p, xcc.XC_LAYOUT_FRAME) {
+			xc.XEle_AdjustLayout(p)
+			break
+		}
+		if pp := xc.XWidget_GetParentEle(p); pp != 0 && xc.XC_IsHXCGUI(pp, xcc.XC_LAYOUT_FRAME) {
+			xc.XEle_AdjustLayout(pp)
+			break
+		}
+		if xc.XC_IsHXCGUI(p, xcc.XC_ELE) {
+			xc.XEle_AdjustLayout(p)
+			continue
+		}
+		if xc.XC_IsHXCGUI(p, xcc.XC_WINDOW) {
+			xc.XWnd_AdjustLayout(p)
+		}
+		break
+	}
 }
 
 // anchorAbove 记录弹层是否翻到了触发区上方(尺寸变化时保持同侧)。
@@ -1830,7 +2177,11 @@ func (c *Cascader) hoverRow(depth, idx int32) {
 		c.redrawColumn(depth)
 	}
 	if c.expandOnHover {
-		c.setCursor(depth, idx)
+		if c.loadData != nil && !c.nodeIsLeaf(n) && len(n.Children) == 0 {
+			c.requestLoad(n, c.pathTo(depth, n), true, false)
+		} else {
+			c.setCursor(depth, idx)
+		}
 	}
 }
 
@@ -1843,14 +2194,31 @@ func (c *Cascader) clickRow(depth, idx int32, x int32) {
 	if n == nil || n.Disabled {
 		return
 	}
+	if c.embedded {
+		c.focusSelf()
+	}
+	needLoad := c.loadData != nil && !c.nodeIsLeaf(n) && len(n.Children) == 0
 	if c.multiple {
 		if c.readOnly {
+			if needLoad {
+				c.requestLoad(n, c.pathTo(depth, n), true, false)
+				return
+			}
 			if len(n.Children) > 0 {
 				c.setCursor(depth, idx)
 			}
 			return
 		}
-		if x < cascaderLabelLeft || len(n.Children) == 0 {
+		if needLoad {
+			// 复选框热区: 加载完成后切换级联勾选; 文字区: 加载完成后展开子列。
+			if x < cascaderLabelLeft {
+				c.requestLoad(n, c.pathTo(depth, n), false, true)
+			} else {
+				c.requestLoad(n, c.pathTo(depth, n), true, false)
+			}
+			return
+		}
+		if x < cascaderLabelLeft || c.nodeIsLeaf(n) {
 			c.toggleNode(c.pathTo(depth, n))
 			return
 		}
@@ -1859,11 +2227,19 @@ func (c *Cascader) clickRow(depth, idx int32, x int32) {
 	}
 	if c.readOnly {
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
+		return
+	}
+	if needLoad {
+		c.requestLoad(n, c.pathTo(depth, n), true, false)
+		return
+	}
+	if c.nodeIsLeaf(n) {
+		c.commit(c.pathTo(depth, n))
 		return
 	}
 	if len(n.Children) == 0 {
-		c.commit(c.pathTo(depth, n))
+		// 正在加载中: 不展开也不落 changeOnSelect 临时值。
 		return
 	}
 	if !c.changeOnSelect {
@@ -1898,7 +2274,7 @@ func (c *Cascader) pathTo(depth int32, n *cascaderNode) []*cascaderNode {
 func (c *Cascader) setPending(path []*cascaderNode) {
 	c.pending = true
 	c.pendingNodes = append([]*cascaderNode(nil), path...)
-	c.Redraw(false)
+	c.refresh()
 }
 
 // confirmPending 把临时值转成正式值; close=true 时同时收起弹层并聚焦触发区。
@@ -1910,11 +2286,17 @@ func (c *Cascader) confirmPending(close bool) {
 	c.pending, c.pendingNodes = false, nil
 	c.valueNodes = path
 	c.value = cascaderPathValues(path)
+	c.syncActiveToPath(path)
+	if c.built {
+		c.syncColumns()
+		c.redrawColumns()
+		c.updatePopupSize()
+	}
 	if close {
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 	}
-	c.Redraw(false)
+	c.refresh()
 	c.emitChange(c.valueNodes, c.value)
 }
 
@@ -1924,7 +2306,37 @@ func (c *Cascader) cancelPending() {
 		return
 	}
 	c.pending, c.pendingNodes = false, nil
-	c.Redraw(false)
+	c.refresh()
+}
+
+// syncActiveToPath 把 active / chain / curDepth 对齐到一条完整路径: 提交后让当前操作路径
+// (含末节点)继续强高亮; 内嵌面板不关闭弹层, 不像浮层那样可以靠重新打开时 prepareCursor 恢复。
+func (c *Cascader) syncActiveToPath(path []*cascaderNode) {
+	if c == nil || len(path) == 0 {
+		return
+	}
+	n := len(path)
+	if cap(c.active) < n {
+		c.active = make([]int32, n)
+	} else {
+		c.active = c.active[:n]
+	}
+	list := c.nodes
+	chain := c.chain[:0]
+	for d, node := range path {
+		idx := cascaderIndex(list, node)
+		if idx < 0 {
+			c.active[d] = -1
+			continue
+		}
+		c.active[d] = int32(idx)
+		if d < n-1 {
+			chain = append(chain, node)
+			list = node.Children
+		}
+	}
+	c.chain = chain
+	c.curDepth = int32(n - 1)
 }
 
 func (c *Cascader) commit(path []*cascaderNode) {
@@ -1934,9 +2346,15 @@ func (c *Cascader) commit(path []*cascaderNode) {
 	c.pending, c.pendingNodes = false, nil
 	c.valueNodes = append([]*cascaderNode(nil), path...)
 	c.value = cascaderPathValues(path)
+	c.syncActiveToPath(path)
 	c.Close()
-	c.SetFocus()
-	c.Redraw(false)
+	c.focusSelf()
+	if c.built {
+		c.syncColumns()
+		c.redrawColumns()
+		c.updatePopupSize()
+	}
+	c.refresh()
 	c.emitChange(c.valueNodes, c.value)
 }
 
@@ -1987,6 +2405,10 @@ func (c *Cascader) columnsKey(vk uintptr) bool {
 func (c *Cascader) toggleActiveCheck() {
 	n := c.activeNode()
 	if n == nil || n.Disabled || c.readOnly {
+		return
+	}
+	if c.loadData != nil && !c.nodeIsLeaf(n) && len(n.Children) == 0 {
+		c.requestLoad(n, c.pathTo(c.curDepth, n), false, true)
 		return
 	}
 	c.toggleNode(c.pathTo(c.curDepth, n))
@@ -2072,7 +2494,14 @@ func (c *Cascader) navRight() {
 	}
 	if int(c.curDepth) >= len(c.chain) {
 		n := c.activeNode()
-		if n == nil || len(n.Children) == 0 {
+		if n == nil {
+			return
+		}
+		if c.loadData != nil && !c.nodeIsLeaf(n) && len(n.Children) == 0 {
+			c.requestLoad(n, c.pathTo(c.curDepth, n), true, false)
+			return
+		}
+		if len(n.Children) == 0 {
 			return
 		}
 		c.setCursor(c.curDepth, c.activeAt(c.curDepth))
@@ -2101,8 +2530,13 @@ func (c *Cascader) activate() {
 	if n == nil || n.Disabled {
 		return
 	}
+	needLoad := c.loadData != nil && !c.nodeIsLeaf(n) && len(n.Children) == 0
 	if c.multiple {
-		if len(n.Children) > 0 {
+		if needLoad {
+			c.requestLoad(n, c.pathTo(c.curDepth, n), true, false)
+			return
+		}
+		if !c.nodeIsLeaf(n) {
 			c.navRight()
 			return
 		}
@@ -2113,10 +2547,21 @@ func (c *Cascader) activate() {
 	}
 	if c.readOnly {
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 		return
 	}
-	if c.changeOnSelect || len(n.Children) == 0 {
+	if needLoad {
+		c.requestLoad(n, c.pathTo(c.curDepth, n), true, false)
+		return
+	}
+	if c.nodeIsLeaf(n) {
+		c.commit(c.pathTo(c.curDepth, n))
+		return
+	}
+	if len(n.Children) == 0 {
+		return
+	}
+	if c.changeOnSelect {
 		c.commit(c.pathTo(c.curDepth, n))
 		return
 	}
@@ -2191,7 +2636,7 @@ func (c *Cascader) onSearchKeyDown(hEle int, wParam, lParam uintptr, pbHandled *
 	}
 	if wParam == xcc.VK_Esc {
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 		*pbHandled = true
 		return 0
 	}
@@ -2227,7 +2672,7 @@ func (c *Cascader) searchKey(vk uintptr) bool {
 		}
 		c.cancelPending()
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 		return true
 	}
 	return false
@@ -2256,7 +2701,7 @@ func (c *Cascader) applySearch() {
 	was := c.searchMode
 	c.searchMode = q != ""
 	if c.searchMode && !was {
-		w := c.GetWidth()
+		w := c.triggerWidth()
 		if w < 320 {
 			w = 320
 		}
@@ -2424,10 +2869,397 @@ func (c *Cascader) commitSearchRow(row *cascaderSearchRow) {
 	}
 	if c.readOnly {
 		c.Close()
-		c.SetFocus()
+		c.focusSelf()
 		return
 	}
 	c.commit(row.path)
+}
+
+// ===== 内嵌面板 =====
+
+// CascaderPanel 内嵌级联面板(对应 antd Cascader.Panel): 没有浮层, 多列与搜索直接画在
+// 调用方容器里, 适合放表单 / Dialog。值与回调 API 由内嵌的 *Cascader 提供, 与触发区
+// 形态完全一致(Value / SetValue / Values / SetValues / OnChange / OnValuesChange / SetNodes
+// / FieldValue / SetFieldState 等); 排版方法转发到卡片宿主, 可直接用 xui.ItemFill 等。
+type CascaderPanel struct {
+	*Cascader
+}
+
+// NewCascaderPanel 创建内嵌级联面板。cx / cy 传 0 的轴按内容自适应(随可见列 / 搜索态变化
+// 自动调整并通知祖先流式容器重排), 传正数则固定该轴尺寸。
+func NewCascaderPanel(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *CascaderPanel {
+	c := newCascaderBase(opts...)
+	c.embedded = true
+	c.hostAutoW, c.hostAutoH = cx <= 0, cy <= 0
+	if !c.hostAutoW {
+		c.hostFixedW = cx
+	}
+	if !c.hostAutoH {
+		c.hostFixedH = cy
+	}
+	cw, ch := c.popupSize()
+	if !c.hostAutoW {
+		cw = cx
+	}
+	if !c.hostAutoH {
+		ch = cy
+	}
+	if cw <= 0 {
+		cw = cascaderMinColW + cascaderPad*2
+	}
+	if ch <= 0 {
+		ch = cascaderEmptyH + cascaderPad*2
+	}
+	c.hostW, c.hostH = cw, ch
+
+	host := widget.NewElement(x, y, cw, ch, hParent)
+	if host == nil {
+		return nil
+	}
+	c.host = host
+	host.EnableBkTransparent(true)
+	host.EnableFocus(true)
+	host.EnableSwitchFocus(true)
+	host.EnableDrawFocus(false)
+	host.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		t := xui.Current()
+		radius := t.RadiusLg()
+		p.FillRound(&p.Rc, t.Popover, radius)
+		border := t.Foreground.WithAlpha(26)
+		if st := xui.StateOf(hEle); st.Focused && xui.FocusedByKeyboard() {
+			border = t.Ring
+		}
+		p.StrokeRound(&p.Rc, border, radius, 1)
+		return 0
+	})
+	host.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		xui.NotePointerPress()
+		host.SetFocus()
+		return 0
+	})
+	host.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		host.Redraw(false)
+		return 0
+	})
+	host.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		host.Redraw(false)
+		return 0
+	})
+	host.AddEvent_Size(func(hEle int, nFlags xcc.AdjustLayout_, nAdjustNo uint32, pbHandled *bool) int {
+		if c.host == nil {
+			return 0
+		}
+		w, h := c.host.GetWidth(), c.host.GetHeight()
+		if w > 0 && h > 0 && (w != c.hostW || h != c.hostH) {
+			c.hostW, c.hostH = w, h
+			c.layoutPopup()
+			c.refresh()
+		}
+		return 0
+	})
+	host.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+		if c.handleKey(wParam) {
+			*pbHandled = true
+		}
+		return 0
+	})
+	host.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
+		c.stopAllSpins()
+		c.host = nil
+		c.built = false
+		c.columns, c.results, c.searchRow, c.edit = nil, nil, nil, nil
+		c.cols, c.searchRows, c.searchEmpty = nil, nil, nil
+		return 0
+	})
+	xui.AttachWindow(host.Handle, true)
+	c.build()
+	return &CascaderPanel{Cascader: c}
+}
+
+// Handle 返回内嵌面板卡片宿主的元素句柄。
+func (p *CascaderPanel) Handle() int {
+	if p == nil || p.Cascader == nil || p.host == nil {
+		return 0
+	}
+	return p.host.Handle
+}
+
+// LayoutItem_SetWidth 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_SetWidth(nType xcc.Layout_Size_, nWidth int32) *objectbase.Widget {
+	return p.host.LayoutItem_SetWidth(nType, nWidth)
+}
+
+// LayoutItem_SetHeight 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_SetHeight(nType xcc.Layout_Size_, nHeight int32) *objectbase.Widget {
+	return p.host.LayoutItem_SetHeight(nType, nHeight)
+}
+
+// LayoutItem_GetMargin 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_GetMargin(pMargin *xc.RECT) *objectbase.Widget {
+	return p.host.LayoutItem_GetMargin(pMargin)
+}
+
+// LayoutItem_SetMargin 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_SetMargin(left, top, right, bottom int32) *objectbase.Widget {
+	return p.host.LayoutItem_SetMargin(left, top, right, bottom)
+}
+
+// LayoutItem_SetMinSize 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_SetMinSize(width, height int32) *objectbase.Widget {
+	return p.host.LayoutItem_SetMinSize(width, height)
+}
+
+// LayoutItem_SetPosition 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_SetPosition(left, top, right, bottom int32) *objectbase.Widget {
+	return p.host.LayoutItem_SetPosition(left, top, right, bottom)
+}
+
+// LayoutItem_EnableFloat 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_EnableFloat(bFloat ...bool) *objectbase.Widget {
+	return p.host.LayoutItem_EnableFloat(bFloat...)
+}
+
+// LayoutItem_EnableWrap 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_EnableWrap(bWrap ...bool) *objectbase.Widget {
+	return p.host.LayoutItem_EnableWrap(bWrap...)
+}
+
+// LayoutItem_EnableSwap 转发到卡片宿主的布局项。
+func (p *CascaderPanel) LayoutItem_EnableSwap(bEnable ...bool) *objectbase.Widget {
+	return p.host.LayoutItem_EnableSwap(bEnable...)
+}
+
+// Redraw 重绘内嵌面板卡片与内容。
+func (p *CascaderPanel) Redraw(bImmediate ...bool) *CascaderPanel {
+	if p != nil && p.Cascader != nil && p.host != nil {
+		p.host.Redraw(bImmediate...)
+		p.refresh()
+	}
+	return p
+}
+
+// SetWidth 设置卡片宿主宽度。
+func (p *CascaderPanel) SetWidth(w int32) *CascaderPanel {
+	if p != nil && p.Cascader != nil && p.host != nil {
+		p.host.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, w)
+		p.host.SetWidth(w)
+		p.hostW = w
+		p.layoutPopup()
+		p.adjustAncestors()
+	}
+	return p
+}
+
+// SetHeight 设置卡片宿主高度。
+func (p *CascaderPanel) SetHeight(h int32) *CascaderPanel {
+	if p != nil && p.Cascader != nil && p.host != nil {
+		p.host.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, h)
+		p.host.SetHeight(h)
+		p.hostH = h
+		p.layoutPopup()
+		p.adjustAncestors()
+	}
+	return p
+}
+
+// GetWidth 返回卡片宿主当前宽度。
+func (p *CascaderPanel) GetWidth() int32 {
+	if p == nil || p.Cascader == nil || p.host == nil {
+		return 0
+	}
+	return p.host.GetWidth()
+}
+
+// GetHeight 返回卡片宿主当前高度。
+func (p *CascaderPanel) GetHeight() int32 {
+	if p == nil || p.Cascader == nil || p.host == nil {
+		return 0
+	}
+	return p.host.GetHeight()
+}
+
+// ===== 动态加载 =====
+
+// locateNode 在当前可见列里找节点, 返回 (列深度, 行下标, 是否可见)。
+func (c *Cascader) locateNode(n *cascaderNode) (int32, int32, bool) {
+	if c == nil || n == nil {
+		return 0, 0, false
+	}
+	if idx := cascaderIndex(c.nodes, n); idx >= 0 {
+		return 0, int32(idx), true
+	}
+	for i, p := range c.chain {
+		if p == nil {
+			continue
+		}
+		if idx := cascaderIndex(p.Children, n); idx >= 0 {
+			return int32(i + 1), int32(idx), true
+		}
+	}
+	return 0, 0, false
+}
+
+// pathOf 从根 DFS 找节点的完整路径(节点不在树里返回 nil)。
+func (c *Cascader) pathOf(n *cascaderNode) []*cascaderNode {
+	if c == nil || n == nil {
+		return nil
+	}
+	var walk func(list []*cascaderNode, path []*cascaderNode) []*cascaderNode
+	walk = func(list []*cascaderNode, path []*cascaderNode) []*cascaderNode {
+		for _, it := range list {
+			if it == nil {
+				continue
+			}
+			p := append(path, it)
+			if it == n {
+				return append([]*cascaderNode(nil), p...)
+			}
+			if len(it.Children) > 0 {
+				if got := walk(it.Children, p); got != nil {
+					return got
+				}
+			}
+		}
+		return nil
+	}
+	return walk(c.nodes, nil)
+}
+
+// stopSpinForNode 停掉指定节点所在行的旋转图标定时器。
+func (c *Cascader) stopSpinForNode(n *cascaderNode) {
+	depth, idx, ok := c.locateNode(n)
+	if !ok || depth < 0 || int(depth) >= len(c.cols) {
+		return
+	}
+	col := c.cols[depth]
+	if int(idx) < len(col.rows) && col.rows[idx] != nil && col.rows[idx].ele != nil {
+		xui.Spin(col.rows[idx].ele.Handle, false)
+	}
+}
+
+// redrawNodeRow 重绘节点所在行(仅当节点当前可见)。
+func (c *Cascader) redrawNodeRow(n *cascaderNode) {
+	depth, idx, ok := c.locateNode(n)
+	if !ok || depth < 0 || int(depth) >= len(c.cols) {
+		return
+	}
+	col := c.cols[depth]
+	if int(idx) < len(col.rows) && col.rows[idx] != nil && col.rows[idx].ele != nil {
+		col.rows[idx].ele.Redraw(false)
+	}
+}
+
+// stopAllSpins 停掉所有行上的旋转图标定时器(销毁 / 重建列前调用)。
+func (c *Cascader) stopAllSpins() {
+	if c == nil {
+		return
+	}
+	for _, col := range c.cols {
+		if col == nil {
+			continue
+		}
+		for _, r := range col.rows {
+			if r != nil && r.ele != nil {
+				xui.Spin(r.ele.Handle, false)
+			}
+		}
+	}
+}
+
+// requestLoad 对未加载节点发起 LoadData 请求; 加载中 / 已加载 / 叶子 / 禁用节点忽略。
+// expand=true 时加载完成后展开下一列; check=true 时多选加载完成后切换该节点勾选。
+func (c *Cascader) requestLoad(n *cascaderNode, path []*cascaderNode, expand, check bool) bool {
+	if c == nil || c.loadData == nil || n == nil || n.Disabled {
+		return false
+	}
+	if c.nodeIsLeaf(n) || len(n.Children) > 0 {
+		return false
+	}
+	if c.loading[n] || (c.loaded != nil && c.loaded[n]) {
+		return false
+	}
+	if c.loading == nil {
+		c.loading = make(map[*cascaderNode]bool)
+	}
+	if c.loadExpand == nil {
+		c.loadExpand = make(map[*cascaderNode]bool)
+	}
+	if c.loadCheck == nil {
+		c.loadCheck = make(map[*cascaderNode]bool)
+	}
+	c.loading[n] = true
+	if expand {
+		c.loadExpand[n] = true
+	}
+	if check {
+		c.loadCheck[n] = true
+	}
+	p := append([]*CascaderNode(nil), path...)
+	if len(p) == 0 {
+		p = c.pathOf(n)
+	}
+	c.redrawNodeRow(n)
+	fn := c.loadData
+	var once sync.Once
+	fn(p, func(children []*CascaderNode) {
+		once.Do(func() {
+			xc.Auto(func() { c.finishLoad(n, children) })
+		})
+	})
+	return true
+}
+
+// finishLoad 是 LoadData 回调 done 的落点(已在 UI 线程): 写入子节点, 停止旋转图标,
+// 按发起时的意图展开子列或切换多选勾选。
+func (c *Cascader) finishLoad(n *cascaderNode, children []*CascaderNode) {
+	if c == nil || n == nil {
+		return
+	}
+	delete(c.loading, n)
+	if c.loaded == nil {
+		c.loaded = make(map[*cascaderNode]bool)
+	}
+	c.loaded[n] = true
+	n.Children = children
+	expandWanted := c.loadExpand[n]
+	delete(c.loadExpand, n)
+	checkWanted := c.loadCheck[n]
+	delete(c.loadCheck, n)
+	if c.multiple {
+		c.rebuildCheckStates()
+	}
+	alive := false
+	if c.embedded {
+		alive = c.host != nil && xc.XC_IsHXCGUI(c.host.Handle, xcc.XC_ELE)
+	} else {
+		alive = c.Button != nil && xc.XC_IsHXCGUI(c.Handle, xcc.XC_ELE)
+	}
+	if !alive || !c.built {
+		return
+	}
+	depth, idx, visible := c.locateNode(n)
+	if !visible {
+		return
+	}
+	c.stopSpinForNode(n)
+	if checkWanted && c.multiple && !c.readOnly {
+		if path := c.pathOf(n); len(path) > 0 {
+			c.toggleNode(path)
+			c.refresh()
+		}
+	}
+	if expandWanted {
+		// 有子列则展开; 回调返回空时同样把光标落到该节点并收掉右侧旧列(它已变成叶子)。
+		c.setCursor(depth, idx)
+		return
+	}
+	c.redrawNodeRow(n)
+	c.refresh()
 }
 
 // ===== 绘制 =====
@@ -2945,25 +3777,27 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 		Right:  textRight + 16,
 		Bottom: (p.Rc.Top + p.Rc.Bottom + 16) / 2,
 	}
+	loading := c.loading != nil && r.node != nil && c.loading[r.node]
+	chevCol := t.MutedForeground
+	if r.node != nil && r.node.Disabled {
+		chevCol = chevCol.Mix(t.Popover, 0.5)
+	}
 	if c.multiple {
-		if r.node != nil && len(r.node.Children) > 0 {
-			chev := t.MutedForeground
-			if r.node.Disabled {
-				chev = chev.Mix(t.Popover, 0.5)
-			}
-			p.Icon(icons.IconChevronRight, &iconRC, chev, 2)
+		switch {
+		case loading:
+			p.IconRotated(icons.IconLoaderCircle, &iconRC, chevCol, 2, xui.Spin(hEle, true)*2*math.Pi)
+		case r.node != nil && !c.nodeIsLeaf(r.node):
+			p.Icon(icons.IconChevronRight, &iconRC, chevCol, 2)
 		}
 		return
 	}
 	switch {
 	case c.isSelectedNode(r.depth, r.node):
 		p.Icon(icons.IconCheck, &iconRC, fore, 2)
-	case r.node != nil && len(r.node.Children) > 0:
-		chev := t.MutedForeground
-		if r.node.Disabled {
-			chev = chev.Mix(t.Popover, 0.5)
-		}
-		p.Icon(icons.IconChevronRight, &iconRC, chev, 2)
+	case loading:
+		p.IconRotated(icons.IconLoaderCircle, &iconRC, chevCol, 2, xui.Spin(hEle, true)*2*math.Pi)
+	case r.node != nil && !c.nodeIsLeaf(r.node):
+		p.Icon(icons.IconChevronRight, &iconRC, chevCol, 2)
 	}
 }
 

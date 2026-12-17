@@ -14,7 +14,7 @@
 
 | # | Ant Design 组件 | 文档 | 本库对应 | 状态 | 备注 |
 |---:|---|---|---|---|---|
-| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 部分落地 | 见第二节; P0 单选核心 + P1 搜索 + P2 多选已落地, 动态加载 / 内嵌面板待排期 |
+| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 已落地 | 见第二节; P0 单选核心 + P1 搜索 + P2 多选 + 动态加载 / 内嵌面板全部落地 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -22,7 +22,7 @@
 
 ### 2.1 结论
 
-antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径搜索 + 多选级联勾选**; 视觉全部换成 shadcn: 触发区同 Select, 弹层同 Popover / Combobox, 条目同 ComboboxItem, 多选 chips 同 Combobox chip。不做 TreeSelect 式的树形浏览 —— 级联选择保持"列"的形态。
+antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径搜索 + 多选级联勾选 + 动态加载 + 内嵌面板**; 视觉全部换成 shadcn: 触发区同 Select, 弹层同 Popover / Combobox, 条目同 ComboboxItem, 多选 chips 同 Combobox chip; 内嵌面板(无浮层)复用同一套列 / 搜索 / 键盘逻辑, 卡片外观同 Popover。不做 TreeSelect 式的树形浏览 —— 级联选择保持"列"的形态。
 
 ### 2.2 特性汲取表
 
@@ -42,8 +42,8 @@ antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径�
 | CASC12 | 尺寸 / 校验 / 禁用 / 只读 | `size` 三档、`status: error/warning`、整体 `disabled` | 只取 default 32 / sm 28、`aria-invalid`、整体禁用、只读(可浏览不可选); 不做 warning | P1 | 已落地 |
 | CASC13 | 多选 | 每级复选框, 父勾选级联后代、半选态; 值始终是**叶子集合**; `showCheckedStrategy` 只影响触发区回填 | 吸收; `SHOW_PARENT` / `SHOW_CHILD`, 默认 `SHOW_PARENT`; 禁用节点与其子树不参与聚合; 多选忽略 `changeOnSelect`; chips 可单个移除、溢出 "+N" | P2 | 已落地 |
 | CASC14 | 搜索联动多选 | 搜索结果行带复选框, 切换勾选但弹层不关 | 吸收, 随 CASC13 一起落地; 结果只列叶子, 勾选后搜索词 / 焦点 / 弹层保持 | P2 | 已落地 |
-| CASC15 | 动态加载 | `loadData(selectedOptions)` + `isLeaf`; 加载中显示 loading 图标; 与搜索互斥 | 吸收但后置; 未加载节点显示展开箭头, 行尾 Spinner, 回调返回 children | P2 | 待实现 |
-| CASC16 | 内嵌面板 | `Cascader.Panel`, 无浮层, 放表单 / Dialog 里 | 后置; 复用同一套列与键盘逻辑 | P2 | 待实现 |
+| CASC15 | 动态加载 | `loadData(selectedOptions)` + `isLeaf`; 加载中显示 loading 图标; 与搜索互斥 | 吸收: `WithCascaderLoadData` + `CascaderNode.IsLeaf`; 未加载节点显示展开箭头, 点击 / 悬停展开 / 键盘展开时异步加载, 加载中行尾旋转图标, 回调返回 children 写入并展开, 空回调转叶子; 与搜索互斥 | P2 | 已落地 |
+| CASC16 | 内嵌面板 | `Cascader.Panel`, 无浮层, 放表单 / Dialog 里 | 吸收: `NewCascaderPanel` / `CascaderPanel`, 无浮层, 复用同一套列 / 搜索 / 键盘 / 多选逻辑, 尺寸传 0 的轴自适应列与搜索态 | P2 | 已落地 |
 
 ### 2.3 不搬
 
@@ -83,6 +83,7 @@ type CascaderNode struct {
 	Text     string
 	Children []*CascaderNode
 	Disabled bool
+	IsLeaf   bool // 动态加载: true=叶子; 无 Children 且 false 的节点待加载(空回调 done 后转叶子)
 }
 
 func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Cascader
@@ -100,15 +101,13 @@ WithCascaderExpandOnHover()
 WithCascaderClear(on bool) // 默认 true
 WithCascaderSearch()
 WithCascaderSearchLimit(n int)
+WithCascaderLoadData(fn func(path []*CascaderNode, done func([]*CascaderNode))) // 与 Search 互斥(done 可跨 goroutine)
 
 // 多选(批次 C 已实现)
 WithCascaderMultiple()
 WithCascaderCheckedStrategy(s CascaderCheckedStrategy) // 默认 CascaderShowParent / CascaderShowChild
 WithCascaderMaxTagCount(n int)
 WithCascaderValues(paths [][]string)
-
-// 批次 D 预留(尚未实现)
-WithCascaderLoadData(fn func(path []*CascaderNode, done func([]*CascaderNode)))
 
 // 外观 / 状态 / 定位
 WithCascaderSize(SelectSize)
@@ -134,6 +133,10 @@ SetInvalid(bool) / SetDisabled(bool) / SetReadOnly(bool)
 SetPlaceholder(string) / FitWidth()
 SetFieldState(invalid, disabled bool) // Field 集成
 FieldValue() string                   // Field 必填校验: 单选路径拼字符串, 多选叶子路径以 "," 连接
+
+// 内嵌面板(批次 D 已实现): 无浮层, 值 / 回调 API 同 Cascader, 排版方法转发到卡片宿主
+type CascaderPanel struct { *Cascader }
+func NewCascaderPanel(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *CascaderPanel // cx/cy 传 0 的轴自适应
 ```
 
 ### 2.6 交互与键盘
@@ -145,7 +148,9 @@ FieldValue() string                   // Field 必填校验: 单选路径拼字�
 - **changeOnSelect**: 单击父级先生成临时值 —— 触发区用淡色显示该路径并展开下一列, 但不算选中、不触发 `OnChange`; 双击同一父项(500ms 内)或单击弹层外部空白才确认; Esc 取消。叶子仍单击直接提交; 键盘 `Enter` 视为明确确认, 父项也直接提交。`HasPending` / `PendingValue` 可读临时值。
 - **单选**: 叶子右侧 Check; 触发区路径的分隔符用 muted, 段名用 foreground。
 - **多选**: 每行左侧自绘 16px 复选框(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 点复选框或叶子行切换勾选、点父项文字只展开子列; 父勾选级联全部可选后代(禁用子树不参与聚合), 子项变化回算父级三态(全选 / 半选 / 未选, 无可选叶子的节点视为禁用); 值始终是叶子路径集合, `SHOW_PARENT`(默认) / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; `WithCascaderMaxTagCount` 限制显示枚数; 弹层在勾选后不关闭; 多选忽略 `changeOnSelect`, 变化走 `OnValuesChange`(不触发 `OnChange`); 搜索框为空时 `Backspace` 删末尾 chip。
-- **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 禁用节点及其整棵子树不进入结果; 多选时结果行带复选框, 切换后弹层不关、搜索词与焦点保持; 有 `LoadData` 时按 antd 语义与搜索互斥。
+- **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 禁用节点及其整棵子树不进入结果; 多选时结果行带复选框, 切换后弹层不关、搜索词与焦点保持; 有 `LoadData` 时按 antd 语义与搜索互斥(同时配置时搜索关闭)。
+- **动态加载**: 未加载的非叶子节点显示展开箭头; 点击(或悬停展开 / 键盘 `→` / `Enter`)时行尾换成旋转图标并调用 `LoadData(path, done)`; `done(children)` 可在任意 goroutine 调用, 返回后写入 `Children` 并按发起意图展开子列; `done(nil)` / 空切片表示没有下级, 节点转为叶子, `changeOnSelect` 之外的下一次点击可直接提交; 多选里点复选框触发加载并在返回后完成勾选(未加载分支不算"全选", 父级保持半选), 点文字只加载并展开; 已加载的数据跨开合保留。
+- **内嵌面板**: `NewCascaderPanel` 无浮层、没有开合动作, 列 / 搜索 / 键盘 / 多选与触发区模式一致; 点击条目或卡片空白获得键盘焦点(已登记 Tab 站点), `Esc` 在搜索中先清词; `cx / cy` 传 0 的轴随可见列与搜索态自动调整尺寸并通知祖先流式容器重排, 缩小后用整窗重绘避免旧边框 / 分隔线残影。
 - **键盘**: `↑↓` 列内移动(跳过禁用), `→` 进子列, `←` 回父列, `Home/End` 首末, `Enter` 提交 / 展开, `Tab` 关闭。
 - **宽度**: 弹层宽度随列增长; 总宽超出工作区时夹取, 必要时减少同时显示的祖先列(实现时确认交互)。
 
@@ -154,7 +159,7 @@ FieldValue() string                   // Field 必填校验: 单选路径拼字�
 1. **批次 A(P0 单选核心)** — 已落地: 多列 + 展开 + 键盘 + 清除 + 禁用 + invalid + 空态; changeOnSelect 与同批完成。
 2. **批次 B(P1 搜索)** — 已落地: 弹层搜索行 + 平铺路径 + 空态 + 键盘联动; Esc 先清词再关弹层。
 3. **批次 C(P2 多选)** — 已落地: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动 + MaxTagCount / Backspace 移除末尾 chip。
-4. **批次 D(P2 动态加载 / 内嵌面板)** — 待实现: 按实际需求再排。
+4. **批次 D(P2 动态加载 / 内嵌面板)** — 已落地: `WithCascaderLoadData` + `IsLeaf` + 行尾旋转图标 + 空回调转叶子 + 与搜索互斥; `NewCascaderPanel` 内嵌面板复用列 / 搜索 / 键盘 / 多选逻辑, 自动尺寸随列更新并通知祖先重排。
 
 每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
@@ -171,11 +176,15 @@ FieldValue() string                   // Field 必填校验: 单选路径拼字�
 
 **实测(批次 C 多选)**: 已用 demo 表单7 页「多选」卡片与亮 / 暗主题真实操作验证 —— 父级复选框全选级联(浙江下全部可选叶子)、叶子取消后父级与中间层转为半选(减号)、禁用节点复选框与文字置灰且不可点; 弹层勾选后保持打开, 多选搜索(杭州)结果行带复选框且切换后弹层 / 搜索词 / 焦点保持, Esc 清词回到列视图, 搜索框为空时 Backspace 移除末枚 chip; `SHOW_PARENT` 全选父级收敛为父级路径 chip、`SHOW_CHILD` 逐叶子列出、`MaxTagCount(2)` 折叠成 "+N"、chip × 单个移除; 键盘 ↓ 移光标 + 空格切换勾选; 只读多选可展开浏览但勾选与移除 chip 不生效; 禁用多选点击不弹层; 暗色下未选复选框 / 选中 primary 底 / chip 令牌正常; `go test ./...` / `go vet ./...` 全绿, `add cascader` 闭包编译通过。仍待验收: 超长 chips 窄容器溢出、150% DPI 像素对照。
 
+**实测(批次 D 动态加载 / 内嵌面板)**: 已用 demo 表单7 页新卡片真实操作验证 —— 动态加载: 未加载省份显示展开箭头, 点击后行尾出现旋转图标, 约 700ms 后加载出城市并展开下一列; 城市本身可继续加载(杭州 → 西湖 / 上城), 叶子提交后触发区与当前值更新; 广东 `done(nil)` 空结果后箭头消失且不再保留旧子列, 再次点击可提交; 键盘 `↓` + `Enter` 也能触发加载并收列; 内嵌面板: 初始按已选路径展开 3 列 + 搜索行, 点击 / 收起列时卡片宽度与高度自动收缩且无旧边框残影(卡内后续文字自动上移), 点击条目或空白后 `←` 可跨列返回, 搜索"杭州"切平铺结果并自动加宽, 点结果提交后勾更新、再次 `Esc` 清词回到列视图; 暗色主题下面板卡片底色 / 边框 / 搜索行 / 勾选正常; `go test ./...` / `go vet ./...` 全绿, `add cascader` 闭包编译通过。仍待验收: 150% DPI 像素对照、多选 + 动态加载组合的视觉验收。
+
 ### 2.9 验收要点
 
 - 触发区与 Select 同尺寸档像素一致; 条目与 ComboboxItem 同高、同圆角、同悬停底色。
 - 多列展开 / 收起、路径高亮、键盘跨列、搜索平铺、清除、禁用、invalid 全部可用。
 - 多选: 父勾选级联、半选、策略回填、chips 移除 / 溢出。
+- 动态加载: 未加载箭头、加载中旋转图标、回调展开 / 空回调转叶子、与搜索互斥。
+- 内嵌面板: 无浮层、自动尺寸随列 / 搜索态更新、键盘与搜索可用、暗色正常。
 - 窗口缩放与工作区夹取; 暗色主题; 150% DPI。
 - 分隔线 / 空白 / 列容器点击不出现原生焦点框。
 - `Field` 必填与校验联动(`FieldValue` / `SetFieldState`)。

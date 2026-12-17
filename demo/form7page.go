@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xui"
@@ -169,6 +170,77 @@ func buildForm7Page(body *widget.LayoutEle) {
 		ui.WithCascaderValues([][]string{{"ah", "hf", "ss"}, {"ah", "wh", "jh"}}),
 		ui.WithCascaderPlaceholder("禁用"))
 	xui.ItemFill(c11)
+
+	// ---- 第三行: 动态加载 + 内嵌面板 ----
+	r3 := row(body.Handle, 0, gap)
+	colL3 := xui.VStack(r3.Handle, 1, gap)
+	colR3 := xui.VStack(r3.Handle, 1, gap)
+
+	_, v5 := autoCard(colL3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "动态加载(Cascader loadData)", v5.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"未加载节点显示展开箭头, 点击后异步加载子级(加载中旋转图标); 与搜索互斥", v5.Handle))
+	xui.ItemFill(hint(v5.Handle, "点击省份加载城市, 点击城市加载区县(约 700ms); 广东无下级"))
+	cDyn := ui.NewCascader(0, 0, 0, 0, v5.Handle,
+		ui.WithCascaderNodes([]*ui.CascaderNode{
+			{Value: "zj", Text: "浙江"},
+			{Value: "js", Text: "江苏"},
+			{Value: "gd", Text: "广东"},
+		}),
+		ui.WithCascaderLoadData(cascaderDemoLoadData),
+		ui.WithCascaderPlaceholder("动态加载省 / 市 / 区"))
+	xui.ItemFill(cDyn)
+	cDynState := ui.NewLabel(0, 0, 0, 0, "当前值: (空)", v5.Handle).SetMuted()
+	xui.ItemFill(cDynState)
+	cDyn.OnChange(func(path []*ui.CascaderNode, values []string) {
+		cDynState.SetText("当前值: " + strings.Join(values, " / ")).Redraw(false)
+	})
+
+	_, v6 := autoCard(colR3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "内嵌面板(Cascader.Panel)", v6.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"无浮层, 直接嵌在表单 / Dialog 里; 复用同一套列与键盘逻辑(含搜索)", v6.Handle))
+	xui.ItemFill(hint(v6.Handle, "内嵌面板 + 搜索: 点击行或面板空白处获取键盘焦点, ↑↓ / Enter 导航"))
+	cPanel := ui.NewCascaderPanel(0, 0, 0, 0, v6.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderSearch(),
+		ui.WithCascaderValue([]string{"zj", "hz", "xh"}))
+	cPanelState := ui.NewLabel(0, 0, 0, 0, "当前值: zj / hz / xh", v6.Handle).SetMuted()
+	xui.ItemFill(cPanelState)
+	cPanel.OnChange(func(path []*ui.CascaderNode, values []string) {
+		cPanelState.SetText("当前值: " + strings.Join(values, " / ")).Redraw(false)
+	})
+}
+
+// cascaderDemoLoadData 模拟动态加载: 约 700ms 后返回下一级节点
+// (区县是叶子标 IsLeaf; 杭州未标 IsLeaf, 点击时再加载区县; 广东返回空表示没有下级)。
+func cascaderDemoLoadData(path []*ui.CascaderNode, done func([]*ui.CascaderNode)) {
+	last := ""
+	if len(path) > 0 {
+		last = path[len(path)-1].Value
+	}
+	time.AfterFunc(700*time.Millisecond, func() {
+		switch last {
+		case "zj":
+			done([]*ui.CascaderNode{
+				{Value: "hz", Text: "杭州"},
+				{Value: "nb", Text: "宁波", IsLeaf: true},
+				{Value: "wz", Text: "温州", IsLeaf: true},
+			})
+		case "hz":
+			done([]*ui.CascaderNode{
+				{Value: "xh", Text: "西湖", IsLeaf: true},
+				{Value: "sc", Text: "上城", IsLeaf: true},
+			})
+		case "js":
+			done([]*ui.CascaderNode{
+				{Value: "nj", Text: "南京", IsLeaf: true},
+				{Value: "sz", Text: "苏州", IsLeaf: true},
+			})
+		default:
+			done(nil)
+		}
+	})
 }
 
 // cascaderDemoNodes 省市区的演示数据(含一个禁用父项 / 禁用叶子)。
