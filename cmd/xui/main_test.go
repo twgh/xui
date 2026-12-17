@@ -3012,6 +3012,81 @@ func TestUpdateFillsMissingFileOfInstalledComponent(t *testing.T) {
 	}
 }
 
+// 跨版本升级给已装组件新增依赖(如 data-table 新增 rating 等)时, update 必须把缺的
+// 依赖一起补装 —— 只刷新父组件、不装新依赖, 更新完直接 undefined 编译不过。
+// 裸 update 与点名 update 两条路径都要补, 且不再提示"没装过"; 显式点名一个没装过的
+// 独立组件仍只提示(xui add 的活, 见上一条)。
+func TestUpdateInstallsNewDependencyOfInstalledComponent(t *testing.T) {
+	const regV1 = `{"runtime":"v0.8.0","components":{
+		"parent":{"files":["parent.go"],"deps":[]}}}`
+	const regV2 = `{"runtime":"v0.8.0","components":{
+		"parent":{"files":["parent.go"],"deps":["child"]},
+		"child":{"files":["child.go"],"deps":[]}}}`
+	for _, explicit := range []bool{false, true} {
+		name := "bare"
+		if explicit {
+			name = "named"
+		}
+		t.Run(name, func(t *testing.T) {
+			registry := regV1
+			parentSrc := "package ui\n// parent v1\n"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/registry.json":
+					w.Write([]byte(registry))
+				case "/components/parent.go":
+					w.Write([]byte(parentSrc))
+				case "/components/child.go":
+					w.Write([]byte("package ui\n// child v1\n"))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			t.Setenv("XUI_REGISTRY", srv.URL)
+			t.Setenv("XUI_NO_UPDATE_CHECK", "1")
+			dir := t.TempDir()
+			old, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(dir); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chdir(old) })
+
+			add(componentOptions{names: []string{"parent"}, uiDir: "ui", noInstall: true})
+
+			// 上游升级: parent 内容变化并新增依赖 child
+			registry = regV2
+			parentSrc = "package ui\n// parent v2\n\nvar _ = NewChild\n"
+			opts := componentOptions{uiDir: "ui", noInstall: true}
+			if explicit {
+				opts.names = []string{"parent"}
+			}
+			diffOut := captureOutput(t, func() {
+				update(componentOptions{uiDir: "ui", names: opts.names, diff: true, diffFile: "child.go"})
+			})
+			if !strings.Contains(diffOut, "update 会补上") {
+				t.Errorf("--diff 该说明新增依赖 update 会补上:\n%s", diffOut)
+			}
+			out := captureOutput(t, func() { update(opts) })
+			if !fileExists(filepath.Join(dir, "ui", "child.go")) {
+				t.Errorf("update 没补装已装组件新增的依赖 child:\n%s", out)
+			}
+			if data, _ := os.ReadFile(filepath.Join(dir, "ui", "parent.go")); !strings.Contains(string(data), "parent v2") {
+				t.Errorf("parent.go 没升级到新版: %q", data)
+			}
+			if strings.Contains(out, "child 没装过") {
+				t.Errorf("依赖随闭包装上时不该再提示没装过:\n%s", out)
+			}
+			if inst := loadManifest(filepath.Join(dir, "ui")); !containsString(inst.Components, "child") {
+				t.Errorf("清单该记下随依赖补装的 child: %v", inst.Components)
+			}
+		})
+	}
+}
+
 // 裸 update 的回归: 装过 button, 上游后来给 button 新增共享文件 cursor.go。
 // 旧实现因"缺文件"把 button 判成没装过, 裸 update 什么都不刷; 修复后必须补齐,
 // 同时不能把没装过的组件整套带进来。新清单走 components 精确路径, 老清单

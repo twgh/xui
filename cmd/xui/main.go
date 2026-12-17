@@ -1102,6 +1102,7 @@ func usage() {
   xui update [组件...]       升级已装组件(省略组件名 = ui 目录里已装的全部, 外加已在的
                              DESIGN.md / DESIGN-PITFALLS.md / AGENTS.md);
                              安装后没改过的文件直接替换, 改过的跳过(见 -o);
+                             已装组件新版本新增的依赖会一并补装;
                              连没装过的组件一起装是 xui add 的事: 点名没装过的组件只提示,
                              update 不接 --all
   xui add DESIGN.md          只要下发的文档(DESIGN.md / DESIGN-PITFALLS.md / AGENTS.md
@@ -2551,8 +2552,8 @@ func updateWith(src *source, reg *registry, opts componentOptions) {
 		}
 		// 裸 update 已按 installedComponents 筛过, 但显式点名绕过了它 —— 名字叫 update、
 		// 行为是 add(在空目录里 `xui update button` 会把 button 全套创建出来)。这里统一挡掉:
-		// 一个文件都不在本地的组件算"没装过", 只指路不给装。
-		order = dropUninstalled(reg, order, opts.uiDir)
+		// 一个文件都不在本地的根组件算"没装过", 只指路不给装。
+		order = updateOrder(reg, names, opts.uiDir)
 		if len(order) > 0 {
 			skipped += install(src, reg, order, opts.uiDir, opts.overwrite, opts.dryRun)
 			// 组件是从 main 拉的, 运行时按 tag 走 —— 顺手把项目的依赖抬到与它配套的版本。
@@ -2562,21 +2563,33 @@ func updateWith(src *source, reg *registry, opts componentOptions) {
 	}
 }
 
-// dropUninstalled 去掉"组件目录里一个文件都没有"的组件: update 不装新组件(那是 add 的事)。
-// 只挡全空的: 部分文件缺失仍交给 install 补齐 —— 跨版本升级常在组件里新增共享文件,
-// 那些文件本地本来就不存在, 不补会直接编译不过。裸 update 走的 installedComponents
-// 现在同样容忍这类缺失, 点名与裸跑两条路径口径一致。
-func dropUninstalled(reg *registry, order []string, uiDir string) []string {
-	kept := make([]string, 0, len(order))
-	for _, name := range order {
+// updateOrder 决定 update 这次真正要处理的组件闭包:
+//   - 根(names)里一个文件都不在本地的算"没装过", 只指路 xui add, 不安装(那是 add 的事);
+//   - 已装组件的依赖闭包整条带上, 缺的依赖随父组件一起补装 —— 跨版本升级会给组件新增依赖
+//     (如 data-table 新增 rating / switch / checkbox 等), 不补的话更新完直接编译不过;
+//   - 没装过的根若恰好是已装组件的依赖, 会随闭包装上, 不再提示"没装过"。
+func updateOrder(reg *registry, names []string, uiDir string) []string {
+	kept := make([]string, 0, len(names))
+	dropped := map[string]bool{}
+	for _, raw := range names {
+		name := lookupComponent(reg, raw)
 		files := reg.Components[name].Files
 		if len(files) > 0 && !anyFileLocal(uiDir, files) {
-			warn("%s 没装过, update 只更新已装组件 —— 要装它: xui add %s", name, name)
+			dropped[name] = true
 			continue
 		}
 		kept = append(kept, name)
 	}
-	return kept
+	order := resolveNames(reg, kept)
+	warned := map[string]bool{}
+	for _, raw := range names {
+		name := lookupComponent(reg, raw)
+		if dropped[name] && !warned[name] && !containsString(order, name) {
+			warned[name] = true
+			warn("%s 没装过, update 只更新已装组件 —— 要装它: xui add %s", name, name)
+		}
+	}
+	return order
 }
 
 // anyFileLocal 报告这组文件里有没有一个已经在本地 —— "这个组件装过"的最低证据。
@@ -2584,6 +2597,23 @@ func dropUninstalled(reg *registry, order []string, uiDir string) []string {
 func anyFileLocal(uiDir string, files []string) bool {
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(uiDir, f)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// updateCovers 报告 update 会不会把这个组件的文件装上: 它自己已装(本地有它的文件),
+// 或者是某个已装组件的依赖 —— 跨版本新增的依赖随父组件一起补装(见 updateOrder)。
+func updateCovers(reg *registry, order []string, uiDir, name string) bool {
+	if anyFileLocal(uiDir, reg.Components[name].Files) {
+		return true
+	}
+	for _, c := range order {
+		if c == name || !anyFileLocal(uiDir, reg.Components[c].Files) {
+			continue
+		}
+		if containsString(resolveNames(reg, []string{c}), name) {
 			return true
 		}
 	}
@@ -2752,7 +2782,7 @@ func min3(a, b, c int) int {
 //     dialog / table / tree / combobox 全判成"已装", 裸 update 把它们整套拷进 ui/。
 //   - 也不能用旧版的"全部文件都在": 跨版本升级常给组件**新增共享文件**(cursor.go /
 //     filedialog.go / checkboxgroup.go …), 缺它们恰恰说明该升级, 结果反被判成没装过,
-//     最该刷新的组件被整批漏掉。点名路径由 dropUninstalled 补齐, 但裸 update 不经过它。
+//     最该刷新的组件被整批漏掉。点名路径由 updateOrder 补齐, 但裸 update 不经过它。
 //   - 折中: 至少有一个文件在场, 并且满足三选一 —— 文件齐全 / 有一个**专属文件**
 //     (只被这一个组件引用)在场 / 缺的全是高共享助手文件(上游新增的就是这类)。
 //     只被 1~2 个组件引用的文件更像组件主文件或同族组件(toggle.go / radio.go /
@@ -3247,8 +3277,9 @@ func diffFiles(src *source, reg *registry, order []string, uiDir, filter string,
 			note, state := "", ""
 			switch {
 			case os.IsNotExist(err):
-				// 说清"谁来创建": 整个组件没装过时 update 只提示, 不会替你装(见 dropUninstalled)。
-				if anyFileLocal(uiDir, reg.Components[name].Files) {
+				// 说清"谁来创建": 已装组件缺的文件(含跨版本新增的依赖)update 会补上;
+				// 从没装过的独立组件只提示, 要用户自己 xui add(见 updateOrder)。
+				if updateCovers(reg, order, uiDir, name) {
 					note = " (本地没有, update 会补上)"
 				} else {
 					note = " (本地没有, 要装它请用 xui add " + name + ")"

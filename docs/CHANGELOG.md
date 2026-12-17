@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **`xui update` 升级已装组件时不补装新增依赖**(2026-12-17):
+  - **现象**: 已有项目里装过 `data-table`, 升级到含单元格控件的版本后跑 `xui update`, 报 `rating 没装过, update 只更新已装组件 —— 要装它: xui add rating`, 没有装 `rating`; 随后编译报 `ui\datatablecell.go:259:9: undefined: NewRating` / `WithRatingSize` / `RatingSmall`(手工 `xui add rating` 后编译通过)。
+  - **根因**: `update` 先按依赖闭包展开出 `rating` 等新依赖, 再用 `dropUninstalled` 把"本地一个文件都没有"的组件一律当成"没装过"丢弃并提示 —— 没区分"用户没装过的独立组件"与"已装组件跨版本新增的依赖"。`rating` 只有 `rating.go` 一个文件(不像 switch / checkbox 有共享的 `cursor.go` 蹭中 `anyFileLocal`), 于是唯独它被丢掉, 父组件却照常刷新 → 编译不过。
+  - **修法**: `updateOrder` 只对**根组件**(用户点名的 / 裸 update 推出来的已装组件)做"没装过"判定与提示; 已装组件的依赖闭包整条带上, 缺的依赖随父组件一起补装(并记进清单); 没装过的根若恰好是已装组件的依赖, 随闭包装上不再提示。`--diff` 的缺失文件提示同步用 `updateCovers` 判断"update 会补上"。
+  - **验收**: 新增 `TestUpdateInstallsNewDependencyOfInstalledComponent`(裸 update / 点名 update 两条路径 + `--diff` 提示); 用 v0.15.0 CLI 装出只有旧版 data-table 的临时项目, 新 CLI `update` 零"没装过"提示、补装 `rating.go` 等新依赖, 切运行时 v0.16.0 后 `go build ./ui` 通过; `go test ./...` / `go vet ./...` 全绿。
+
 - ✅ **v0.16.0 发布(2026-12-17)**: 自 v0.15.0 以来新增 Cascader 级联选择与 FloatButton 悬浮按钮(含按钮组)、DataTable 单元格真实控件(11 种工厂)与 Button 虚线变体; 虚表滚动崩溃、悬浮 / 虚线按钮与 Cascader 系列修复; 组件 / API 变更走 minor, **无破坏性变更**。本周期 CLI 未改, `cliChange` 保持 v0.14.0, `runtime` 抬到 v0.16.0。
   - **顺序**: README 组件表补 Cascader / TimePicker 空态(`3193769`)→ 版本示例 + `fallbackXuiVersion` 提交(`a083d93`)→ 轻量 tag `v0.16.0`(指向 `a083d93`)→ `runtime` 抬到 v0.16.0(`6464428`, tag 之后)→ registry 给 `time-picker` 补 `button` 依赖(`ba71d0a`)。
   - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)。GitHub 直连当时不稳(本机 hosts 的 302 加速通道时通时断), 最终经加速通道补推成功。

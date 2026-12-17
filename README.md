@@ -277,7 +277,7 @@ xui add card --dry-run  # 只显示将创建/覆盖/跳过的文件, 不写本�
 xui add card --view     # 打印组件源码(可加 =card.go 或 =card 只看某个文件/某个组件), 不写本地
 xui add card --diff     # 与本地文件做逐行 diff(过滤值同上), 不写本地
 xui update              # 升级已装组件(省略组件名 = 组件目录里已装的全部, 外加已在的文档; 不接 --all)
-xui update button       # 只升级指定组件(含依赖; 没装过的只提示, 不会替你装 —— 那是 add)
+xui update button       # 只升级指定组件(含依赖; 已装组件新增的依赖会一并补装, 没装过的组件只提示, 不会替你装 —— 那是 add)
 xui update -o           # 连本地改过的文件一起覆盖(改动会丢, 先备份)
 xui list                # 列出可用组件
 xui search button       # 搜索: 位置参数就是搜索词(等价于 -q button)
@@ -343,7 +343,7 @@ xui self-update --check # 报当前版本 / 最新 tag / CLI 最后改动的 tag
 
 也就是说: 自己没动过的文件会跟着版本正常升级, 只有你手改过的那些才需要 `-o`; `--diff` 的每个文件头也标的是同一个来源判定。清单缺失(老项目 / 手动删了它)时退回保守模式 —— 一律"无法判断来源"并跳过, 加 `-o` 之后清单会重新生成。
 
-**裸 `xui update` 怎么知道该刷哪些组件**: 清单里的 `components` 记着装过的组件(含依赖闭包), `add` / `update` 每次把本次处理过的并进去。老清单没有这个字段时按文件反推: 至少一个文件在场, 且文件齐全、有一个专属文件(只被这一个组件引用)在场、或只缺高共享助手文件, 三者之一算装过。反推同样不会把只靠 `popup.go` / `textopt.go` 蹭中的未装组件(date-picker / toggle 等)整套拷进 `ui/`。
+**裸 `xui update` 怎么知道该刷哪些组件**: 清单里的 `components` 记着装过的组件(含依赖闭包), `add` / `update` 每次把本次处理过的并进去。老清单没有这个字段时按文件反推: 至少一个文件在场, 且文件齐全、有一个专属文件(只被这一个组件引用)在场、或只缺高共享助手文件, 三者之一算装过。反推同样不会把只靠 `popup.go` / `textopt.go` 蹭中的未装组件(date-picker / toggle 等)整套拷进 `ui/`。已装组件跨版本新增的依赖(例如 `data-table` 新增 `rating` 等)会随本次 `update` 一并补装, 不需要手动 `xui add`; 只有显式点名、且没被任何已装组件依赖的未装组件才只提示不安装。
 
 **运行时版本**: 组件源码跟 `main`(永远最新), 而运行时 `github.com/twgh/xui` 是 Go 模块依赖、**只能按 tag 取**; `registry.json` 的 `runtime` 字段声明与这批组件**配套**的运行时版本(每次发布都抬成刚发的 tag)。`add` / `update` / `init` 装完组件会顺手把项目 `go.mod` 的该依赖抬到它(等价 `go get github.com/twgh/xui@<tag>` 再 `go mod tidy` —— `go get` 只往 `go.sum` **追加**新版本, 上个版本的条目要靠 `tidy` 才清得掉), 升级完直接 `go build` 就行, 不用你再 `go get -u`。
 
