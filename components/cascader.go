@@ -200,9 +200,10 @@ const (
 // 多选复选框与 chips 几何(逻辑像素), chips 与 Combobox 同规格。
 const (
 	cascaderCheckSize int32 = 16
-	// cascaderLabelLeft 是行内文字起点: 左侧 6 + 复选框 16 + 间距 8;
+	cascaderRowPad    int32 = 6 // 条目内容左右内距(px-1.5, 与 Select/ComboboxItem 一致)
+	// cascaderLabelLeft 是行内文字起点: 左内距 6 + 复选框 16 + 间距 8;
 	// 也是行点击时"落在复选框热区"的判定边界。
-	cascaderLabelLeft int32 = 30
+	cascaderLabelLeft int32 = cascaderRowPad + cascaderCheckSize + 8
 	cascaderChipH     int32 = 21
 	cascaderChipsPad  int32 = 4
 	cascaderChipPad   int32 = 6
@@ -1164,7 +1165,10 @@ func (c *Cascader) build() {
 		searchH = cascaderSearchH
 	}
 	bodyY := cascaderPad + searchH
-	bodyH := ch - cascaderPad*2 - searchH
+	if searchH > 0 {
+		bodyY += cascaderPad // 搜索行底线与列表之间留 4px 空隙
+	}
+	bodyH := ch - bodyY - cascaderPad
 	if bodyH < 1 {
 		bodyH = 1
 	}
@@ -1288,6 +1292,8 @@ func (c *Cascader) applyEditTheme(t *xui.Theme) {
 	}
 	c.edit.SetDefaultTextColor(uint32(t.MutedForeground))
 	c.edit.SetTextColor(uint32(t.Foreground))
+	// 插入符色不会跟随主题: 暗色下不显式下发会沿用浅色底色的插入符, 在深底上看不见。
+	c.edit.SetCaretColor(uint32(t.Primary))
 }
 
 // buildSearchResults 建搜索结果行池(上限 searchLimit)与空状态。
@@ -1380,7 +1386,8 @@ func (c *Cascader) newColumn(depth int) {
 			sep.EnableMouseThrough(true)
 			sep.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, 1)
 			sep.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 10)
-			xc.XWidget_LayoutItem_SetMargin(sep.Handle, 0, 4, 0, 4)
+			// 分隔线左右各留 4px: 相邻列的高亮行不贴住分隔线, 与弹层外边距保持同宽。
+			xc.XWidget_LayoutItem_SetMargin(sep.Handle, cascaderPad, 4, cascaderPad, 4)
 			sep.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
 				p := xui.BeginPaint(hEle, hDraw)
 				if p == nil {
@@ -1561,28 +1568,32 @@ func (c *Cascader) visibleColumnWidths() []int32 {
 	return widths
 }
 
-// popupSize 弹层卡片尺寸: 列宽累加 + 分隔线 + 四周 p-1; 搜索时用搜索宽度。
+// popupSize 弹层卡片尺寸: 列宽累加 + 分隔线(含两侧空隙) + 四周 p-1; 搜索时用搜索宽度。
 func (c *Cascader) popupSize() (int32, int32) {
 	searchH := int32(0)
 	if c.search {
 		searchH = cascaderSearchH
+	}
+	bodyGap := int32(0)
+	if searchH > 0 {
+		bodyGap = cascaderPad
 	}
 	if c.searchMode {
 		w := c.searchWidth
 		if w <= 0 {
 			w = 320
 		}
-		return w, cascaderPad*2 + searchH + c.searchBodyHeight()
+		return w, cascaderPad*2 + searchH + bodyGap + c.searchBodyHeight()
 	}
 	widths := c.visibleColumnWidths()
 	w := cascaderPad * 2
 	for i, cw := range widths {
 		w += cw
 		if i > 0 {
-			w++ // 1px 分隔线
+			w += 1 + cascaderPad*2 // 1px 分隔线 + 两侧各 4px 空隙
 		}
 	}
-	return w, cascaderPad*2 + searchH + c.visibleBodyHeight()
+	return w, cascaderPad*2 + searchH + bodyGap + c.visibleBodyHeight()
 }
 
 func (c *Cascader) visibleBodyHeight() int32 {
@@ -1624,7 +1635,10 @@ func (c *Cascader) layoutPopup() {
 		searchH = cascaderSearchH
 	}
 	bodyY := cascaderPad + searchH
-	bodyH := ch - cascaderPad*2 - searchH
+	if searchH > 0 {
+		bodyY += cascaderPad // 搜索行底线与列表之间留 4px 空隙
+	}
+	bodyH := ch - bodyY - cascaderPad
 	if bodyH < 1 {
 		bodyH = 1
 	}
@@ -2492,8 +2506,9 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 	bg, border := t.Card, t.Input
 	if st.Disabled {
-		bg = t.Input.WithAlpha(128)
-		border = xui.None
+		// disabled:opacity-50 是整组半透明: 底色保持 Card, 边框乘 50%(同 NativeComboBox/Combobox)。
+		// 不要用 WithAlpha 覆盖透明度 —— 暗色 input 令牌本身是半透明白, 覆盖成 50% 会画出发亮灰饼。
+		border = t.Input.ScaleAlpha(0.5)
 	}
 	radius := t.RadiusLg()
 	if c.size == SelectSizeSm {
@@ -2564,7 +2579,11 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		p.TextF(c.display(), &rc, fore,
 			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	} else {
-		c.paintTriggerPath(p, rc, fore, t.MutedForeground)
+		muted := t.MutedForeground
+		if st.Disabled {
+			muted = muted.Mix(t.Card, 0.5)
+		}
+		c.paintTriggerPath(p, rc, fore, muted)
 	}
 
 	// 右侧图标: 有值且悬停在清除区时显示 ×, 否则 chevron-down。
@@ -2572,13 +2591,17 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if c.clearOn && !c.readOnly && c.triggerHasValue() && c.clearHover {
 		icon = icons.IconX
 	}
+	iconCol := t.MutedForeground
+	if st.Disabled {
+		iconCol = iconCol.Mix(t.Card, 0.5)
+	}
 	iconRC := xc.RECT{
 		Left:   p.Rc.Right - 26,
 		Top:    p.Rc.Top + (p.H()-16)/2,
 		Right:  p.Rc.Right - 10,
 		Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
 	}
-	p.Icon(icon, &iconRC, t.MutedForeground, 2)
+	p.Icon(icon, &iconRC, iconCol, 2)
 	return 0
 }
 
@@ -2887,7 +2910,7 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 	if f := xui.FontHandle(t.FontDefault); f != 0 {
 		p.Draw.SetFont(f)
 	}
-	x := p.Rc.Left + 6 // pl-1.5
+	x := p.Rc.Left + cascaderRowPad
 	if c.multiple {
 		box := xc.RECT{
 			Left:   x,
@@ -2899,21 +2922,22 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 		x = box.Right + 8
 	}
 	label := cascaderLabel(r.node)
+	textRight := p.Rc.Right - (cascaderRowPad + 16)
 	if label != "" {
 		dy := textVDy(label)
 		rc := xc.RECTF{
 			Left:   float32(x),
 			Top:    float32(p.Rc.Top) - dy,
-			Right:  float32(p.Rc.Right - 24),
+			Right:  float32(textRight),
 			Bottom: float32(p.Rc.Bottom) - dy,
 		}
 		p.TextF(label, &rc, fore,
 			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	}
 	iconRC := xc.RECT{
-		Left:   p.Rc.Right - 24,
+		Left:   textRight,
 		Top:    (p.Rc.Top + p.Rc.Bottom - 16) / 2,
-		Right:  p.Rc.Right - 8,
+		Right:  textRight + 16,
 		Bottom: (p.Rc.Top + p.Rc.Bottom + 16) / 2,
 	}
 	if c.multiple {
@@ -2992,8 +3016,8 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 	if f != 0 {
 		p.Draw.SetFont(f)
 	}
-	x := p.Rc.Left + 6
-	right := p.Rc.Right - 24
+	x := p.Rc.Left + cascaderRowPad
+	right := p.Rc.Right - (cascaderRowPad + 16)
 	if c.multiple {
 		last := r.path[len(r.path)-1]
 		box := xc.RECT{
@@ -3004,7 +3028,7 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 		}
 		cascaderPaintCheckbox(p, t, box, c.checkState[last])
 		x = box.Right + 8
-		right = p.Rc.Right - 12
+		right = p.Rc.Right - cascaderRowPad
 	}
 	for i, n := range r.path {
 		if i > 0 {
@@ -3040,9 +3064,9 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 	}
 	if !c.multiple && c.pathSelected(r.path) {
 		iconRC := xc.RECT{
-			Left:   p.Rc.Right - 24,
+			Left:   p.Rc.Right - (cascaderRowPad + 16),
 			Top:    (p.Rc.Top + p.Rc.Bottom - 16) / 2,
-			Right:  p.Rc.Right - 8,
+			Right:  p.Rc.Right - cascaderRowPad,
 			Bottom: (p.Rc.Top + p.Rc.Bottom + 16) / 2,
 		}
 		p.Icon(icons.IconCheck, &iconRC, t.PopoverForeground, 2)
@@ -3161,7 +3185,8 @@ func cascaderPathEnabled(path []*cascaderNode) bool {
 	return len(path) > 0
 }
 
-// cascaderColumnWidth 按该列最长文字量列宽(pl 6 + 右侧 24 + 滚动条 12), 夹在 160~240。
+// cascaderColumnWidth 按该列最长文字量列宽: 左侧内距 6, 右侧内距 6 + 图标 16,
+// 再给滚动条留 12, 夹在 160~240。
 func cascaderColumnWidth(nodes []*CascaderNode) int32 {
 	t := xui.Current()
 	f := xui.FontHandle(t.FontDefault)
@@ -3172,7 +3197,7 @@ func cascaderColumnWidth(nodes []*CascaderNode) int32 {
 			max = w
 		}
 	}
-	w := max + 6 + 24 + 12
+	w := max + cascaderRowPad + (cascaderRowPad + 16) + 12
 	if w < cascaderMinColW {
 		w = cascaderMinColW
 	}
