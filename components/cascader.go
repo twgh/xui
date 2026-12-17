@@ -2789,6 +2789,11 @@ func (c *Cascader) paintTriggerChips(p *xui.Painter, t *xui.Theme, hEle int) {
 	}
 	disabled := !c.IsEnable()
 	chipBg := t.Muted
+	if t.IsDark() {
+		// 暗色触发区自带 input/30 叠加底(约 #202020), 与 Muted(#262626) 几乎同色, 标签底边界
+		// 看不出来; 掺一点前景色把 chip 底抬亮一档, 保持与亮色一致的"淡底标签"观感。
+		chipBg = t.Muted.Mix(t.Foreground, 0.08)
+	}
 	fore := t.Foreground
 	xBase := fore.ScaleAlpha(0.5) // × 的 opacity-50
 	if disabled {
