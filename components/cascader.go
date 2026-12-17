@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/twgh/xcgui/drawx"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
@@ -21,9 +23,14 @@ import (
 //     双击同一父项(500ms 内)或点弹层外部才确认, Esc 取消; 叶子单击直接提交;
 //     键盘 Enter 视为明确的确认动作, 直接提交; 否则只有叶子能完成选择;
 //   - expandTrigger: 默认点击展开, WithCascaderExpandOnHover 改为悬停预览;
-//   - 搜索: 弹层顶部搜索行, 输入后把列视图换成完整路径平铺结果;
+//   - 搜索: 弹层顶部搜索行, 输入后把列视图换成完整路径平铺结果; 多选时结果行带复选框,
+//     切换勾选后弹层 / 搜索词 / 焦点保持;
+//   - 多选: 行首自绘 16px 复选框(全选 / 半选 / 未选 / 禁用), 父级级联全部可选后代,
+//     值始终是叶子路径集合; 触发区按 SHOW_PARENT / SHOW_CHILD 回填 chips(单个移除,
+//     溢出 +N); 勾选后弹层不关闭; 忽略 changeOnSelect, 变化走 OnValuesChange;
 //   - 清除 / 节点禁用 / 整体禁用 / invalid / 只读 / default 与 sm 尺寸;
 //   - 键盘: ↑↓ 列内移动, → 进子列, ← 回父列, Home/End 首末, Enter 提交/展开;
+//     多选空格切当前行勾选、Enter 展开父项或切换叶子、空搜索框 Backspace 移除末枚 chip;
 //   - 定位复用 Popover 的 side / align / sideOffset 与工作区夹取。
 type Cascader struct {
 	*widget.Button
@@ -42,6 +49,15 @@ type Cascader struct {
 	clearOn        bool
 	search         bool
 	searchLimit    int
+
+	// 多选: 值始终是叶子路径集合(Values / SetValues 读写), 触发区按 chips 回填。
+	multiple        bool
+	checkedStrategy CascaderCheckedStrategy
+	maxTagCount     int
+	checked         map[*cascaderNode]bool
+	checkState      map[*cascaderNode]uint8
+	multiValues     [][]string
+	multiChanges    []func(paths [][]*CascaderNode, values [][]string)
 
 	value      []string
 	valueNodes []*CascaderNode
@@ -91,6 +107,13 @@ type Cascader struct {
 
 	clearHover bool
 
+	// 多选 chips 的命中块与悬停态(触发区坐标)
+	chipHits  []cascaderChipHit
+	hitsW     int32
+	hitsH     int32
+	hitsValid bool
+	hoverChip int32
+
 	changes []func(path []*CascaderNode, values []string)
 	opens   []func(open bool)
 }
@@ -105,6 +128,23 @@ type CascaderNode struct {
 
 // cascaderNode 是内部写法别名(弹层内部一律用小写引用, 避免和公开 API 混在一起读)。
 type cascaderNode = CascaderNode
+
+// CascaderCheckedStrategy 是多选时触发区 chips 的回填策略: 值本身始终是叶子路径集合,
+// 只影响"完全选中的父级是否收敛成一个父级路径 chip"。
+type CascaderCheckedStrategy int
+
+const (
+	CascaderShowParent CascaderCheckedStrategy = iota // 完全选中的父级收敛为父级路径(默认)
+	CascaderShowChild                                 // 始终按叶子路径逐个显示
+)
+
+// 多选节点的聚合勾选状态(rebuildCheckStates 算出供绘制查表)。
+const (
+	cascaderCheckUnchecked uint8 = iota
+	cascaderCheckChecked
+	cascaderCheckPartial
+	cascaderCheckDisabled // 节点禁用, 或其下没有可选叶子
+)
 
 // cascaderColumn 弹层里的一列。
 type cascaderColumn struct {
@@ -132,6 +172,19 @@ type cascaderSearchRow struct {
 	ele  *widget.Element
 }
 
+type cascaderChip struct {
+	label string
+	path  []*cascaderNode
+}
+
+type cascaderChipHit struct {
+	label string
+	path  []*cascaderNode // "+N" 溢出标记为 nil
+	hasX  bool
+	rc    xc.RECT
+	x     xc.RECT
+}
+
 // 几何(逻辑像素), 对齐 Combobox / Select:
 // 条目 28(selectItemH), 弹层四周 p-1(4), 搜索行 36, 列宽 160~240, 列高上限 320。
 const (
@@ -142,6 +195,21 @@ const (
 	cascaderMaxColW      int32 = 240
 	cascaderEmptyH       int32 = 40
 	cascaderDefaultLimit       = 50
+)
+
+// 多选复选框与 chips 几何(逻辑像素), chips 与 Combobox 同规格。
+const (
+	cascaderCheckSize int32 = 16
+	// cascaderLabelLeft 是行内文字起点: 左侧 6 + 复选框 16 + 间距 8;
+	// 也是行点击时"落在复选框热区"的判定边界。
+	cascaderLabelLeft int32 = 30
+	cascaderChipH     int32 = 21
+	cascaderChipsPad  int32 = 4
+	cascaderChipPad   int32 = 6
+	cascaderChipGap   int32 = 4
+	cascaderChipXSz   int32 = 12
+	cascaderChipXHit  int32 = 16
+	cascaderChipTrk   int32 = 30 // 右侧箭头 / 清除钮的预留宽
 )
 
 const (
@@ -208,6 +276,31 @@ func WithCascaderSearchLimit(n int) CascaderOption {
 	return func(c *Cascader) { c.searchLimit = n }
 }
 
+// WithCascaderMultiple 开启多选: 每行左侧复选框(全选 / 半选 / 未选), 勾选父级级联其下
+// 全部可选后代; 值始终是叶子路径集合(Values / SetValues 读写), 触发区按 chips 回填、
+// 可单个移除; 勾选后弹层不关闭(搜索结果行带复选框, 切换同样不关)。多选忽略 changeOnSelect;
+// 变化走 OnValuesChange(不触发 OnChange)。
+func WithCascaderMultiple() CascaderOption {
+	return func(c *Cascader) { c.multiple = true }
+}
+
+// WithCascaderCheckedStrategy 设置多选时触发区 chips 的回填策略(默认 CascaderShowParent)。
+func WithCascaderCheckedStrategy(s CascaderCheckedStrategy) CascaderOption {
+	return func(c *Cascader) { c.checkedStrategy = s }
+}
+
+// WithCascaderMaxTagCount 限制触发区同时显示的 chip 数(默认 0 = 按宽度自适应),
+// 超出的折叠成 "+N"。
+func WithCascaderMaxTagCount(n int) CascaderOption {
+	return func(c *Cascader) { c.maxTagCount = n }
+}
+
+// WithCascaderValues 设置多选的初始已选路径集合(每条是根到叶子的 Value 路径;
+// 给父级路径时展开为其下全部可选叶子)。单选模式请用 WithCascaderValue。
+func WithCascaderValues(paths [][]string) CascaderOption {
+	return func(c *Cascader) { c.multiValues = cascaderCopyPaths(paths) }
+}
+
 // WithCascaderSize 设置触发区尺寸(同 Select: default 32 / sm 28)。
 func WithCascaderSize(s SelectSize) CascaderOption {
 	return func(c *Cascader) { c.size = s }
@@ -258,6 +351,7 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 		hoverDepth:   -1,
 		hoverIdx:     -1,
 		searchActive: -1,
+		hoverChip:    -1,
 	}
 	for _, o := range opts {
 		o(c)
@@ -267,6 +361,19 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 	}
 	if c.searchLimit > 100 {
 		c.searchLimit = 100 // 结果行是预先建好的池子, 上限保护
+	}
+	if c.maxTagCount < 0 {
+		c.maxTagCount = 0
+	}
+	if c.multiple {
+		// WithCascaderValue 在多选里也能用: 当作一条初始路径加入集合。
+		if len(c.value) > 0 {
+			c.multiValues = append(c.multiValues, append([]string(nil), c.value...))
+			c.value = nil
+		}
+	} else if len(c.value) == 0 && len(c.multiValues) > 0 {
+		// WithCascaderValues 误用在单选上时取第一条, 不让值静默丢失。
+		c.value = append([]string(nil), c.multiValues[0]...)
 	}
 	c.syncValue()
 	c.prepareCursor()
@@ -294,7 +401,13 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 			return 0
 		}
 		xui.NotePointerPress()
-		if c.clearOn && len(c.displayNodes()) > 0 && !c.readOnly {
+		if c.multiple && c.clearOn && !c.readOnly {
+			if i := c.chipRemoveAt(pPt.X, pPt.Y); i >= 0 && i < len(c.chipHits) {
+				c.uncheckPath(c.chipHits[i].path)
+				return 0
+			}
+		}
+		if c.clearOn && c.triggerHasValue() && !c.readOnly {
 			rc := c.triggerClearRect()
 			if cascaderInRect(rc, pPt.X, pPt.Y) {
 				c.clearValue(true)
@@ -323,17 +436,23 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 		return 0
 	})
 	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-		hover := c.clearOn && !c.readOnly && len(c.displayNodes()) > 0 &&
+		hover := c.clearOn && !c.readOnly && c.triggerHasValue() &&
 			cascaderInRect(c.triggerClearRect(), pPt.X, pPt.Y)
-		if hover != c.clearHover {
-			c.clearHover = hover
+		chip := int32(-1)
+		if c.multiple && !c.readOnly {
+			if i := c.chipRemoveAt(pPt.X, pPt.Y); i >= 0 {
+				chip = int32(i)
+			}
+		}
+		if hover != c.clearHover || chip != c.hoverChip {
+			c.clearHover, c.hoverChip = hover, chip
 			c.Redraw(false)
 		}
 		return 0
 	})
 	btn.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
-		if c.clearHover {
-			c.clearHover = false
+		if c.clearHover || c.hoverChip >= 0 {
+			c.clearHover, c.hoverChip = false, -1
 			c.Redraw(false)
 		}
 		return 0
@@ -386,10 +505,16 @@ func (c *Cascader) Nodes() []*CascaderNode {
 	return c.nodes
 }
 
-// SetValue 按路径选中(不触发 OnChange); 匹配不上时清空。
+// SetValue 按路径选中(不触发 OnChange); 匹配不上时清空。多选时清空其它已选并只选这一条路径。
 func (c *Cascader) SetValue(path []string) *Cascader {
 	if c == nil {
 		return nil
+	}
+	if c.multiple {
+		if len(path) == 0 {
+			return c.SetValues(nil)
+		}
+		return c.SetValues([][]string{path})
 	}
 	c.cancelPending()
 	c.value = append([]string(nil), path...)
@@ -404,7 +529,33 @@ func (c *Cascader) SetValue(path []string) *Cascader {
 	return c
 }
 
-// Value 返回当前选中路径的副本。
+// SetValues 设置多选的已选叶子路径集合(不触发 OnValuesChange); 每条是根到叶子的 Value 路径,
+// 给父级路径会展开成其下全部可选叶子, 匹配不上的忽略。单选时等价于 SetValue(取第一条)。
+func (c *Cascader) SetValues(paths [][]string) *Cascader {
+	if c == nil {
+		return nil
+	}
+	if !c.multiple {
+		if len(paths) > 0 {
+			return c.SetValue(paths[0])
+		}
+		return c.SetValue(nil)
+	}
+	c.cancelPending()
+	c.multiValues = cascaderCopyPaths(paths)
+	c.syncValue()
+	c.prepareCursor()
+	if c.built {
+		c.syncColumns()
+		c.redrawColumns()
+		c.redrawSearchRows()
+		c.updatePopupSize()
+	}
+	c.Redraw(false)
+	return c
+}
+
+// Value 返回当前选中路径的副本(单选值; 多选返回第一条已选叶子路径, 全部值用 Values)。
 func (c *Cascader) Value() []string {
 	if c == nil || len(c.value) == 0 {
 		return nil
@@ -412,7 +563,21 @@ func (c *Cascader) Value() []string {
 	return append([]string(nil), c.value...)
 }
 
-// SelectedPath 返回当前选中路径的节点链(未选中为空)。
+// Values 返回全部已选叶子路径的副本(树序); 单选时至多一条。
+func (c *Cascader) Values() [][]string {
+	if c == nil {
+		return nil
+	}
+	if c.multiple {
+		return cascaderCopyPaths(c.multiValues)
+	}
+	if len(c.value) == 0 {
+		return nil
+	}
+	return [][]string{append([]string(nil), c.value...)}
+}
+
+// SelectedPath 返回当前选中路径的节点链(未选中为空; 多选为首条已选叶子路径)。
 func (c *Cascader) SelectedPath() []*CascaderNode {
 	if c == nil || len(c.valueNodes) == 0 {
 		return nil
@@ -432,21 +597,39 @@ func (c *Cascader) PendingValue() []string {
 }
 
 // FieldValue 实现 FieldValueProvider: 必填校验与 Field 校验器读取选中值。
+// 多选时各叶子路径用 "," 连接(路径内部用 "/" 连接)。
 func (c *Cascader) FieldValue() string {
 	if c == nil {
 		return ""
+	}
+	if c.multiple {
+		parts := make([]string, 0, len(c.multiValues))
+		for _, p := range c.multiValues {
+			parts = append(parts, strings.Join(p, "/"))
+		}
+		return strings.Join(parts, ",")
 	}
 	return strings.Join(c.value, "/")
 }
 
 // OnChange 注册选定回调(叶子提交 / changeOnSelect 父项双击或点外部确认 / 清除时触发; SetValue 不触发)。
 // changeOnSelect 下单击父级只产生临时值(触发区淡色显示), 不算选中, 不触发本回调。
-// 清除时 path 与 values 都是空。
+// 清除时 path 与 values 都是空。多选模式用 OnValuesChange, 不触发本回调。
 func (c *Cascader) OnChange(fn func(path []*CascaderNode, values []string)) *Cascader {
 	if c == nil || fn == nil {
 		return c
 	}
 	c.changes = append(c.changes, fn)
+	return c
+}
+
+// OnValuesChange 注册多选变化回调(勾选 / 取消 / 移除 chip / 清除时触发; SetValues 不触发)。
+// paths 与 values 都是全部已选叶子路径(树序), 清空时为空。
+func (c *Cascader) OnValuesChange(fn func(paths [][]*CascaderNode, values [][]string)) *Cascader {
+	if c == nil || fn == nil {
+		return c
+	}
+	c.multiChanges = append(c.multiChanges, fn)
 	return c
 }
 
@@ -526,11 +709,276 @@ func (c *Cascader) SetFieldState(invalid, disabled bool) {
 // FieldDisabled 实现 FieldControl。
 func (c *Cascader) FieldDisabled() bool { return c == nil || c.Disabled() }
 
-// syncValue 按 value 逐层解析出节点链; 任一层匹配不上就清空值。
+// syncValue 按 value 逐层解析出节点链; 任一层匹配不上就清空值。多选按 multiValues 重建勾选表。
 func (c *Cascader) syncValue() {
+	if c.multiple {
+		c.syncMulti()
+		return
+	}
 	c.valueNodes = cascaderResolve(c.nodes, c.value)
 	if len(c.value) > 0 && c.valueNodes == nil {
 		c.value = nil
+	}
+}
+
+// ===== 多选 =====
+
+// cascaderCopyPaths 深拷贝路径集合。
+func cascaderCopyPaths(paths [][]string) [][]string {
+	if len(paths) == 0 {
+		return nil
+	}
+	out := make([][]string, len(paths))
+	for i, p := range paths {
+		out[i] = append([]string(nil), p...)
+	}
+	return out
+}
+
+// cascaderEnabledLeaves 返回节点下全部可选叶子(跳过禁用子树)。
+func cascaderEnabledLeaves(n *cascaderNode) []*cascaderNode {
+	if n == nil || n.Disabled {
+		return nil
+	}
+	if len(n.Children) == 0 {
+		return []*cascaderNode{n}
+	}
+	var out []*cascaderNode
+	for _, ch := range n.Children {
+		out = append(out, cascaderEnabledLeaves(ch)...)
+	}
+	return out
+}
+
+// syncMulti 按 multiValues(叶子路径集合)重建勾选表与聚合状态: 非法路径丢弃并回写规范化值。
+func (c *Cascader) syncMulti() {
+	checked := make(map[*cascaderNode]bool)
+	for _, p := range c.multiValues {
+		path := cascaderResolve(c.nodes, p)
+		if len(path) == 0 || !cascaderPathEnabled(path) {
+			continue
+		}
+		last := path[len(path)-1]
+		if len(last.Children) == 0 {
+			checked[last] = true
+			continue
+		}
+		for _, leaf := range cascaderEnabledLeaves(last) {
+			checked[leaf] = true
+		}
+	}
+	c.checked = checked
+	vals, _ := c.multiCheckedPaths()
+	c.multiValues = vals
+	c.rebuildCheckStates()
+	c.applyFirstCheckedValue()
+	c.invalidateChipHits()
+}
+
+// applyFirstCheckedValue 把第一条已选叶子路径同步到单选字段 value / valueNodes:
+// Value / SelectedPath 与打开时沿已选路径恢复列继续可用。
+func (c *Cascader) applyFirstCheckedValue() {
+	if len(c.multiValues) > 0 {
+		c.value = append([]string(nil), c.multiValues[0]...)
+		c.valueNodes = cascaderResolve(c.nodes, c.value)
+		return
+	}
+	c.value, c.valueNodes = nil, nil
+}
+
+// multiCheckedPaths 按树序收集已勾选叶子的值路径与节点路径。
+func (c *Cascader) multiCheckedPaths() ([][]string, [][]*cascaderNode) {
+	var vals [][]string
+	var paths [][]*cascaderNode
+	var walk func(list []*cascaderNode, path []*cascaderNode)
+	walk = func(list []*cascaderNode, path []*cascaderNode) {
+		for _, n := range list {
+			if n == nil || n.Disabled {
+				continue
+			}
+			p := append(path, n)
+			if len(n.Children) == 0 {
+				if c.checked[n] {
+					vals = append(vals, cascaderPathValues(p))
+					paths = append(paths, append([]*cascaderNode(nil), p...))
+				}
+				continue
+			}
+			walk(n.Children, p)
+		}
+	}
+	walk(c.nodes, nil)
+	return vals, paths
+}
+
+// rebuildCheckStates 按勾选表算每个节点的聚合状态(全选 / 半选 / 未选 / 禁用)供绘制查表。
+func (c *Cascader) rebuildCheckStates() {
+	c.checkState = make(map[*cascaderNode]uint8)
+	var walk func(n *cascaderNode) (total, hit int)
+	walk = func(n *cascaderNode) (int, int) {
+		if n == nil {
+			return 0, 0
+		}
+		if n.Disabled {
+			c.checkState[n] = cascaderCheckDisabled
+			return 0, 0
+		}
+		if len(n.Children) == 0 {
+			if c.checked[n] {
+				c.checkState[n] = cascaderCheckChecked
+				return 1, 1
+			}
+			c.checkState[n] = cascaderCheckUnchecked
+			return 1, 0
+		}
+		total, hit := 0, 0
+		for _, ch := range n.Children {
+			t, h := walk(ch)
+			total += t
+			hit += h
+		}
+		if total == 0 {
+			c.checkState[n] = cascaderCheckDisabled
+			return 0, 0
+		}
+		switch {
+		case hit == 0:
+			c.checkState[n] = cascaderCheckUnchecked
+		case hit == total:
+			c.checkState[n] = cascaderCheckChecked
+		default:
+			c.checkState[n] = cascaderCheckPartial
+		}
+		return total, hit
+	}
+	for _, n := range c.nodes {
+		walk(n)
+	}
+}
+
+// toggleNode 勾选 / 取消一条路径末节点: 叶子只切自己, 父级级联其下全部可选叶子
+// (已全选则全取消, 否则全勾选); 勾选后不关闭弹层。
+func (c *Cascader) toggleNode(path []*cascaderNode) {
+	if c == nil || c.readOnly || !c.multiple || len(path) == 0 || !cascaderPathEnabled(path) {
+		return
+	}
+	leaves := cascaderEnabledLeaves(path[len(path)-1])
+	if len(leaves) == 0 {
+		return
+	}
+	all := true
+	for _, l := range leaves {
+		if !c.checked[l] {
+			all = false
+			break
+		}
+	}
+	for _, l := range leaves {
+		if all {
+			delete(c.checked, l)
+		} else {
+			c.checked[l] = true
+		}
+	}
+	c.afterMultiChange()
+}
+
+// uncheckPath 取消一条路径末节点下的全部勾选(chip 的 × / Backspace 移除 chip)。
+func (c *Cascader) uncheckPath(path []*cascaderNode) {
+	if c == nil || c.readOnly || !c.multiple || len(path) == 0 || !cascaderPathEnabled(path) {
+		return
+	}
+	leaves := cascaderEnabledLeaves(path[len(path)-1])
+	if len(leaves) == 0 {
+		return
+	}
+	for _, l := range leaves {
+		delete(c.checked, l)
+	}
+	c.afterMultiChange()
+}
+
+// afterMultiChange 勾选变化后: 规范化值、重建状态表、刷新弹层与触发区并通知 OnValuesChange。
+func (c *Cascader) afterMultiChange() {
+	if c == nil {
+		return
+	}
+	vals, paths := c.multiCheckedPaths()
+	c.multiValues = vals
+	c.rebuildCheckStates()
+	c.applyFirstCheckedValue()
+	c.invalidateChipHits()
+	if c.built {
+		c.redrawColumns()
+		c.redrawSearchRows()
+	}
+	c.Redraw(false)
+	c.emitMultiChange(paths)
+}
+
+func (c *Cascader) redrawSearchRows() {
+	for _, r := range c.searchRows {
+		if r != nil && r.ele != nil {
+			r.ele.Redraw(false)
+		}
+	}
+}
+
+// chipEntries 按回填策略列出触发区全部 chip(未截断): SHOW_PARENT 下完全选中的父级收敛为
+// 一个父级路径 chip, 其余 / SHOW_CHILD 按叶子路径逐个给出; 均为树序。
+func (c *Cascader) chipEntries() []cascaderChip {
+	if c == nil || !c.multiple || len(c.checked) == 0 {
+		return nil
+	}
+	var out []cascaderChip
+	var walk func(list []*cascaderNode, path []*cascaderNode)
+	walk = func(list []*cascaderNode, path []*cascaderNode) {
+		for _, n := range list {
+			if n == nil || n.Disabled {
+				continue
+			}
+			p := append(path, n)
+			if len(n.Children) == 0 {
+				if c.checked[n] {
+					out = append(out, cascaderChip{label: c.pathLabel(p), path: append([]*cascaderNode(nil), p...)})
+				}
+				continue
+			}
+			if c.checkedStrategy == CascaderShowParent && c.checkState[n] == cascaderCheckChecked {
+				out = append(out, cascaderChip{label: c.pathLabel(p), path: append([]*cascaderNode(nil), p...)})
+				continue
+			}
+			walk(n.Children, p)
+		}
+	}
+	walk(c.nodes, nil)
+	return out
+}
+
+// pathLabel 按 displayText / separator 格式化一条路径的显示文字。
+func (c *Cascader) pathLabel(path []*cascaderNode) string {
+	if len(path) == 0 {
+		return ""
+	}
+	if c.displayText != nil {
+		return c.displayText(path)
+	}
+	parts := make([]string, 0, len(path))
+	for _, n := range path {
+		parts = append(parts, cascaderLabel(n))
+	}
+	return strings.Join(parts, c.separator)
+}
+
+func (c *Cascader) emitMultiChange(paths [][]*cascaderNode) {
+	for _, fn := range c.multiChanges {
+		ps := make([][]*CascaderNode, len(paths))
+		vs := make([][]string, len(paths))
+		for i, p := range paths {
+			ps[i] = append([]*CascaderNode(nil), p...)
+			vs[i] = cascaderPathValues(p)
+		}
+		fn(ps, vs)
 	}
 }
 
@@ -567,6 +1015,24 @@ func (c *Cascader) prepareCursor() {
 // clearValue 清空选中(notify=false 时不触发 OnChange, 仅内部复位)。
 func (c *Cascader) clearValue(notify bool) {
 	if c == nil {
+		return
+	}
+	if c.multiple {
+		c.multiValues, c.checked = nil, make(map[*cascaderNode]bool)
+		c.rebuildCheckStates()
+		c.value, c.valueNodes = nil, nil
+		c.prepareCursor()
+		c.invalidateChipHits()
+		c.Close()
+		c.SetFocus()
+		if c.built {
+			c.redrawColumns()
+			c.redrawSearchRows()
+		}
+		c.Redraw(false)
+		if notify {
+			c.emitMultiChange(nil)
+		}
 		return
 	}
 	c.pending, c.pendingNodes = false, nil
@@ -1070,7 +1536,11 @@ func (c *Cascader) rebuildColumn(depth int, parent *cascaderNode, nodes []*Casca
 			return 0
 		})
 		ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-			c.clickRow(r.depth, r.idx)
+			var x int32
+			if pPt != nil {
+				x = pPt.X
+			}
+			c.clickRow(r.depth, r.idx, x)
 			return 0
 		})
 		col.rows = append(col.rows, r)
@@ -1352,9 +1822,25 @@ func (c *Cascader) hoverRow(depth, idx int32) {
 
 // clickRow 点一行: 叶子提交; changeOnSelect 的父项单击先落临时值(淡色)+展开,
 // 双击同一父项(500ms 内)才确认; 非 changeOnSelect 的父项只展开。
-func (c *Cascader) clickRow(depth, idx int32) {
+// 多选: 落在复选框热区(行左侧 cascaderLabelLeft)任意节点切换勾选并级联;
+// 点叶子行其它位置同样切换勾选; 点父项文字只展开子列; 勾选后弹层不关闭。
+func (c *Cascader) clickRow(depth, idx int32, x int32) {
 	n := c.nodeAt(depth, idx)
 	if n == nil || n.Disabled {
+		return
+	}
+	if c.multiple {
+		if c.readOnly {
+			if len(n.Children) > 0 {
+				c.setCursor(depth, idx)
+			}
+			return
+		}
+		if x < cascaderLabelLeft || len(n.Children) == 0 {
+			c.toggleNode(c.pathTo(depth, n))
+			return
+		}
+		c.setCursor(depth, idx)
 		return
 	}
 	if c.readOnly {
@@ -1446,12 +1932,16 @@ func (c *Cascader) columnsKey(vk uintptr) bool {
 	switch vk {
 	case xcc.VK_Up, xcc.VK_Down, xcc.VK_Left, xcc.VK_Right,
 		xcc.VK_Home, xcc.VK_End, xcc.VK_Enter, xcc.VK_Space:
-		// 键盘接管: 先清掉"留在最后悬停行"的鼠标高亮, 否则它会压住键盘光标。
-		c.hoverDepth, c.hoverIdx = -1, -1
-		c.redrawColumns()
+	case xcc.VK_Backspace:
+		if !c.multiple {
+			return false
+		}
 	default:
 		return false
 	}
+	// 键盘接管: 先清掉"留在最后悬停行"的鼠标高亮, 否则它会压住键盘光标。
+	c.hoverDepth, c.hoverIdx = -1, -1
+	c.redrawColumns()
 	switch vk {
 	case xcc.VK_Up:
 		c.moveColumn(-1)
@@ -1465,10 +1955,39 @@ func (c *Cascader) columnsKey(vk uintptr) bool {
 		c.jumpColumn(1)
 	case xcc.VK_End:
 		c.jumpColumn(-1)
-	case xcc.VK_Enter, xcc.VK_Space:
+	case xcc.VK_Enter:
 		c.activate()
+	case xcc.VK_Space:
+		if c.multiple {
+			c.toggleActiveCheck()
+		} else {
+			c.activate()
+		}
+	case xcc.VK_Backspace:
+		c.removeLastChip()
 	}
 	return true
+}
+
+// toggleActiveCheck 多选键盘空格: 切换当前高亮行的勾选(父级级联全部可选后代), 弹层不关。
+func (c *Cascader) toggleActiveCheck() {
+	n := c.activeNode()
+	if n == nil || n.Disabled || c.readOnly {
+		return
+	}
+	c.toggleNode(c.pathTo(c.curDepth, n))
+}
+
+// removeLastChip 多选且搜索框为空时按 Backspace: 移除末枚 chip 对应的勾选(弹层不关)。
+func (c *Cascader) removeLastChip() {
+	if c == nil || !c.multiple || c.readOnly {
+		return
+	}
+	entries := c.chipEntries()
+	if len(entries) == 0 {
+		return
+	}
+	c.uncheckPath(entries[len(entries)-1].path)
 }
 
 func (c *Cascader) moveColumn(dir int32) {
@@ -1560,11 +2079,22 @@ func (c *Cascader) navRight() {
 	}
 }
 
-// activate Enter / 空格: 叶子提交; changeOnSelect 下 Enter 视为明确确认, 直接提交
+// activate Enter: 叶子提交; changeOnSelect 下 Enter 视为明确确认, 直接提交
 // (鼠标单击父项只落临时值, 键盘没有第二个键可表达"确认"); 其余父项展开并进入子列。
+// 多选: 父项展开子列(不提交), 叶子切换勾选; 弹层不关。
 func (c *Cascader) activate() {
 	n := c.activeNode()
 	if n == nil || n.Disabled {
+		return
+	}
+	if c.multiple {
+		if len(n.Children) > 0 {
+			c.navRight()
+			return
+		}
+		if !c.readOnly {
+			c.toggleNode(c.pathTo(c.curDepth, n))
+		}
 		return
 	}
 	if c.readOnly {
@@ -1744,7 +2274,8 @@ func (c *Cascader) applySearch() {
 }
 
 func (c *Cascader) fillSearchResults(q string) {
-	matches := cascaderSearch(c.nodes, q, c.searchLimit, c.changeOnSelect)
+	// 多选只有叶子能成为值(没有 changeOnSelect 的父级临时值), 结果只列叶子。
+	matches := cascaderSearch(c.nodes, q, c.searchLimit, c.changeOnSelect && !c.multiple)
 	c.searchCount = int32(len(matches))
 	for i, row := range c.searchRows {
 		if i < len(matches) {
@@ -1866,6 +2397,17 @@ func (c *Cascader) commitSearchRow(row *cascaderSearchRow) {
 	if row == nil || len(row.path) == 0 || !cascaderPathEnabled(row.path) {
 		return
 	}
+	// 多选: 点结果行 = 切换该叶子(或父级)的勾选, 弹层、搜索词与焦点都留在原处。
+	if c.multiple {
+		if c.readOnly {
+			return
+		}
+		c.toggleNode(row.path)
+		if c.edit != nil {
+			c.edit.SetFocus()
+		}
+		return
+	}
 	if c.readOnly {
 		c.Close()
 		c.SetFocus()
@@ -1878,6 +2420,22 @@ func (c *Cascader) commitSearchRow(row *cascaderSearchRow) {
 
 func (c *Cascader) naturalWidth() int32 {
 	t := xui.Current()
+	if c.multiple {
+		if entries := c.chipEntries(); len(entries) > 0 {
+			f := cascaderChipFont(t)
+			w := cascaderChipsPad + cascaderChipTrk
+			for i, e := range entries {
+				if i > 0 {
+					w += cascaderChipGap
+				}
+				w += cascaderChipWidth(e.label, f, true)
+			}
+			if w < 100 {
+				w = 100
+			}
+			return w
+		}
+	}
 	f := xui.FontHandle(t.FontDefault)
 	w := int32(10 + 30) // pl-2.5 + 右侧箭头/清除预留
 	text := c.display()
@@ -1906,20 +2464,20 @@ func (c *Cascader) displayNodes() []*cascaderNode {
 	return c.valueNodes
 }
 
+// triggerHasValue 返回触发区当前是否有值(多选看勾选表, 单选看临时值 / 已选路径)。
+func (c *Cascader) triggerHasValue() bool {
+	if c == nil {
+		return false
+	}
+	if c.multiple {
+		return len(c.checked) > 0
+	}
+	return len(c.displayNodes()) > 0
+}
+
 // display 返回触发区的完整显示文字(自定义格式化优先, 否则按 separator 拼接)。
 func (c *Cascader) display() string {
-	nodes := c.displayNodes()
-	if len(nodes) == 0 {
-		return ""
-	}
-	if c.displayText != nil {
-		return c.displayText(nodes)
-	}
-	parts := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		parts = append(parts, cascaderLabel(n))
-	}
-	return strings.Join(parts, c.separator)
+	return c.pathLabel(c.displayNodes())
 }
 
 // onPaint 触发区: 与 Select 同一套 border-input / focus-visible 环 / invalid / 暗色悬停。
@@ -1991,7 +2549,7 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  float32(p.Rc.Right - 30),
 		Bottom: float32(p.Rc.Bottom),
 	}
-	if len(c.displayNodes()) == 0 {
+	if !c.triggerHasValue() {
 		ph := t.MutedForeground
 		if st.Disabled {
 			ph = ph.Mix(t.Card, 0.5)
@@ -2000,6 +2558,8 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			p.TextF(c.placeholder, &rc, ph,
 				xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 		}
+	} else if c.multiple {
+		c.paintTriggerChips(p, t, hEle)
 	} else if c.displayText != nil {
 		p.TextF(c.display(), &rc, fore,
 			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
@@ -2009,7 +2569,7 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 	// 右侧图标: 有值且悬停在清除区时显示 ×, 否则 chevron-down。
 	icon := icons.IconChevronDown
-	if c.clearOn && !c.readOnly && len(c.displayNodes()) > 0 && c.clearHover {
+	if c.clearOn && !c.readOnly && c.triggerHasValue() && c.clearHover {
 		icon = icons.IconX
 	}
 	iconRC := xc.RECT{
@@ -2063,7 +2623,244 @@ func (c *Cascader) triggerClearRect() xc.RECT {
 	}
 }
 
+// ===== 多选触发区 chips 与复选框 =====
+
+// cascaderChipFont 是 chip 文字字体(text-xs: 12px)。
+func cascaderChipFont(t *xui.Theme) int {
+	if t == nil {
+		return 0
+	}
+	return xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: 12})
+}
+
+// cascaderChipWidth 返回一个 chip 的宽度: 左右 px-1.5 + 文字 + (移除钮: gap 4 + 16 命中块 + 2 右距)。
+func cascaderChipWidth(label string, f int, remove bool) int32 {
+	w := cascaderChipPad*2 + xui.TextWidth(label, f)
+	if remove {
+		w += cascaderChipGap + cascaderChipXHit + 2
+	}
+	return w
+}
+
+// cascaderChipCenter 返回 rc 中心处边长 sz 的正方形。
+func cascaderChipCenter(rc xc.RECT, sz int32) xc.RECT {
+	cx, cy := (rc.Left+rc.Right)/2, (rc.Top+rc.Bottom)/2
+	return xc.RECT{Left: cx - sz/2, Top: cy - sz/2, Right: cx - sz/2 + sz, Bottom: cy - sz/2 + sz}
+}
+
+func (c *Cascader) invalidateChipHits() {
+	if c == nil {
+		return
+	}
+	c.chipHits = nil
+	c.hitsW, c.hitsH = 0, 0
+	c.hitsValid = false
+	c.hoverChip = -1
+}
+
+// layoutChipHits 按触发区矩形排 chip: 数量受 maxTagCount 限制, 宽度放不下的折叠成 "+N"。
+func (c *Cascader) layoutChipHits(t *xui.Theme, rc xc.RECT, entries []cascaderChip) []cascaderChipHit {
+	if len(entries) == 0 {
+		return nil
+	}
+	f := cascaderChipFont(t)
+	h := cascaderChipH
+	y := rc.Top + (rc.Bottom-rc.Top-h)/2
+	right := rc.Right - cascaderChipTrk
+	x := rc.Left + cascaderChipsPad
+	limit := len(entries)
+	if c.maxTagCount > 0 && c.maxTagCount < limit {
+		limit = c.maxTagCount
+	}
+	hits := make([]cascaderChipHit, 0, limit+1)
+	for i, e := range entries {
+		if i >= limit {
+			break
+		}
+		cw := cascaderChipWidth(e.label, f, true)
+		need := cw
+		if rest := len(entries) - i; rest > 1 {
+			need += cascaderChipGap + cascaderChipWidth("+"+strconv.Itoa(rest), f, false)
+		}
+		if x+need > right {
+			break
+		}
+		hit := cascaderChipHit{
+			label: e.label, path: e.path, hasX: true,
+			rc: xc.RECT{Left: x, Top: y, Right: x + cw, Bottom: y + h},
+		}
+		hit.x = xc.RECT{
+			Left:   hit.rc.Right - 2 - cascaderChipXHit,
+			Top:    hit.rc.Top + (h-cascaderChipXHit)/2,
+			Right:  hit.rc.Right - 2,
+			Bottom: hit.rc.Top + (h-cascaderChipXHit)/2 + cascaderChipXHit,
+		}
+		hits = append(hits, hit)
+		x = hit.rc.Right + cascaderChipGap
+	}
+	if hidden := len(entries) - len(hits); hidden > 0 {
+		label := "+" + strconv.Itoa(hidden)
+		cw := cascaderChipWidth(label, f, false)
+		if x+cw > right {
+			cw = right - x
+		}
+		if cw > 0 {
+			hits = append(hits, cascaderChipHit{
+				label: label,
+				rc:    xc.RECT{Left: x, Top: y, Right: x + cw, Bottom: y + h},
+			})
+		}
+	}
+	return hits
+}
+
+// ensureChipHits 在命中块缺失 / 触发区尺寸变化时按当前客户区重算。
+func (c *Cascader) ensureChipHits() {
+	if c == nil || !c.multiple || c.Button == nil {
+		return
+	}
+	var rc xc.RECT
+	xc.XEle_GetClientRect(c.Handle, &rc)
+	w, h := rc.Right-rc.Left, rc.Bottom-rc.Top
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if c.hitsValid && w == c.hitsW && h == c.hitsH {
+		return
+	}
+	c.chipHits = c.layoutChipHits(xui.Current(), rc, c.chipEntries())
+	c.hitsW, c.hitsH, c.hitsValid = w, h, true
+}
+
+// chipRemoveAt 返回命中的 chip × 下标(仅带移除钮的 chip; 溢出 "+N" 无移除钮)。
+func (c *Cascader) chipRemoveAt(x, y int32) int {
+	if c == nil || !c.multiple {
+		return -1
+	}
+	c.ensureChipHits()
+	for i := range c.chipHits {
+		h := &c.chipHits[i]
+		if h.hasX && cascaderInRect(h.x, x, y) {
+			return i
+		}
+	}
+	return -1
+}
+
+// paintTriggerChips 画触发区 chips: bg-muted + rounded-sm + text-xs; × 默认半透明, 悬停到全色。
+func (c *Cascader) paintTriggerChips(p *xui.Painter, t *xui.Theme, hEle int) {
+	entries := c.chipEntries()
+	if len(entries) == 0 {
+		return
+	}
+	var rc xc.RECT
+	xc.XEle_GetClientRect(c.Handle, &rc)
+	if rc.Right <= rc.Left || rc.Bottom <= rc.Top {
+		return
+	}
+	hits := c.layoutChipHits(t, rc, entries)
+	c.chipHits, c.hitsW, c.hitsH, c.hitsValid = hits, rc.Right-rc.Left, rc.Bottom-rc.Top, true
+	f := cascaderChipFont(t)
+	if f != 0 {
+		p.Draw.SetFont(f)
+	}
+	disabled := !c.IsEnable()
+	chipBg := t.Muted
+	fore := t.Foreground
+	xBase := fore.ScaleAlpha(0.5) // × 的 opacity-50
+	if disabled {
+		chipBg = chipBg.Mix(t.Card, 0.5)
+		fore = fore.Mix(t.Card, 0.5)
+		xBase = xBase.Mix(t.Card, 0.5)
+	}
+	for i, hit := range hits {
+		hv := xui.HoverItem(hEle, int32(i), !disabled && c.hoverChip == int32(i))
+		p.FillRound(&hit.rc, chipBg, t.RadiusSm())
+		tr := xc.RECT{
+			Left:   hit.rc.Left + cascaderChipPad,
+			Top:    hit.rc.Top,
+			Right:  hit.rc.Right - cascaderChipPad,
+			Bottom: hit.rc.Bottom,
+		}
+		if hit.hasX {
+			tr.Right = hit.x.Left - 4
+		}
+		if hit.label != "" && tr.Right > tr.Left {
+			dy := textVDy(hit.label)
+			trf := xc.RECTF{
+				Left:   float32(tr.Left),
+				Top:    float32(tr.Top) - dy,
+				Right:  float32(tr.Right),
+				Bottom: float32(tr.Bottom) - dy,
+			}
+			p.TextF(hit.label, &trf, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		}
+		if hit.hasX {
+			glyph := cascaderChipCenter(hit.x, cascaderChipXSz)
+			p.Icon(icons.IconX, &glyph, xui.Fade(xBase, fore, hv), 2)
+		}
+	}
+	// 画笔字体是接着这个 hDraw 用的, 不还原会把原生绘制也带成 12px。
+	if f := xui.FontHandle(t.FontDefault); f != 0 {
+		p.Draw.SetFont(f)
+	}
+}
+
+// cascaderPaintCheckbox 在矩形内画一个 16px 复选框(全选 / 半选 / 未选 / 禁用),
+// 视觉对齐 Checkbox 组件: rounded-[4px] border-input, 选中 / 半选 bg-primary + 白勾 / 白减号,
+// 暗色未选 bg-input/30; 禁用态各层乘 50%。
+//
+// 未选 / 禁用态先用 Popover 面板色打底再描边: 当前操作路径行的强高亮底
+// (accent 混 6% 前景色)与 border-input 几乎同色, 不打底时复选框在那行会"消失"。
+func cascaderPaintCheckbox(p *xui.Painter, t *xui.Theme, box xc.RECT, state uint8) {
+	const radius int32 = 4
+	switch state {
+	case cascaderCheckChecked, cascaderCheckPartial:
+		p.FillRound(&box, t.Primary, radius)
+		if state == cascaderCheckPartial {
+			cascaderDrawMinus(p.Draw, box, t.PrimaryForeground, 2)
+		} else {
+			cascaderDrawCheck(p.Draw, box, t.PrimaryForeground, 2)
+		}
+	case cascaderCheckDisabled:
+		p.FillRound(&box, t.Popover, radius)
+		if t.IsDark() {
+			p.FillRound(&box, t.Input.ScaleAlpha(0.15), radius)
+		}
+		p.StrokeRound(&box, t.Input.Mix(t.Popover, 0.5), radius, 1)
+	default:
+		p.FillRound(&box, t.Popover, radius)
+		if t.IsDark() {
+			p.FillRound(&box, t.Input.ScaleAlpha(0.3), radius)
+		}
+		p.StrokeRound(&box, t.Input, radius, 1)
+	}
+}
+
+// cascaderDrawCheck 在复选框内绘制勾号: 几何取 lucide Check 的 24 网格点
+// (20,6)-(9,17)-(4,12), 映射到内缩 1px 的内容区。
+// 必须走 DrawLineF: 整型 DrawLine 会把 20/24*14 这类点位截断到左/上,
+// 折线各丢 0~1px, 对勾整体偏左(与 Checkbox 组件同一做法)。
+func cascaderDrawCheck(d *drawx.Draw, box xc.RECT, color xui.Color, stroke int32) {
+	w, h := float32(box.Right-box.Left-2), float32(box.Bottom-box.Top-2)
+	x, y := float32(box.Left+1), float32(box.Top+1)
+	d.SetLineWidth(stroke)
+	d.SetBrushColor(uint32(color))
+	d.DrawLineF(x+w*20/24, y+h*6/24, x+w*9/24, y+h*17/24)
+	d.DrawLineF(x+w*9/24, y+h*17/24, x+w*4/24, y+h*12/24)
+}
+
+// cascaderDrawMinus 在复选框内绘制减号(半选态), 两端对称于中心。
+func cascaderDrawMinus(d *drawx.Draw, box xc.RECT, color xui.Color, stroke int32) {
+	w := float32(box.Right - box.Left)
+	y := float32(box.Top+box.Bottom) / 2
+	d.SetLineWidth(stroke)
+	d.SetBrushColor(uint32(color))
+	d.DrawLineF(float32(box.Left)+w*20/100, y, float32(box.Left)+w*80/100, y)
+}
+
 // paintRow 列条目: 路径/悬停/键盘高亮 bg-accent; 父项右侧 chevron, 叶子选中右侧 check。
+// 多选时行左侧画复选框(三态), 父项展开箭头保留, 叶子不再在右侧画勾。
 func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool) {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -2091,6 +2888,16 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 		p.Draw.SetFont(f)
 	}
 	x := p.Rc.Left + 6 // pl-1.5
+	if c.multiple {
+		box := xc.RECT{
+			Left:   x,
+			Top:    (p.Rc.Top + p.Rc.Bottom - cascaderCheckSize) / 2,
+			Right:  x + cascaderCheckSize,
+			Bottom: (p.Rc.Top+p.Rc.Bottom-cascaderCheckSize)/2 + cascaderCheckSize,
+		}
+		cascaderPaintCheckbox(p, t, box, c.checkState[r.node])
+		x = box.Right + 8
+	}
 	label := cascaderLabel(r.node)
 	if label != "" {
 		dy := textVDy(label)
@@ -2108,6 +2915,16 @@ func (c *Cascader) paintRow(r *cascaderRow, hEle int, hDraw int, pbHandled *bool
 		Top:    (p.Rc.Top + p.Rc.Bottom - 16) / 2,
 		Right:  p.Rc.Right - 8,
 		Bottom: (p.Rc.Top + p.Rc.Bottom + 16) / 2,
+	}
+	if c.multiple {
+		if r.node != nil && len(r.node.Children) > 0 {
+			chev := t.MutedForeground
+			if r.node.Disabled {
+				chev = chev.Mix(t.Popover, 0.5)
+			}
+			p.Icon(icons.IconChevronRight, &iconRC, chev, 2)
+		}
+		return
 	}
 	switch {
 	case c.isSelectedNode(r.depth, r.node):
@@ -2152,6 +2969,7 @@ func (c *Cascader) selectedNodes() []*cascaderNode {
 }
 
 // paintSearchRow 搜索结果: 祖先段 muted、末段 foreground, 选中路径右侧 check; 高亮 bg-accent。
+// 多选时行首画复选框(勾选态随勾选表变化), 右侧不再画勾。
 func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbHandled *bool) {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -2176,6 +2994,18 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 	}
 	x := p.Rc.Left + 6
 	right := p.Rc.Right - 24
+	if c.multiple {
+		last := r.path[len(r.path)-1]
+		box := xc.RECT{
+			Left:   x,
+			Top:    (p.Rc.Top + p.Rc.Bottom - cascaderCheckSize) / 2,
+			Right:  x + cascaderCheckSize,
+			Bottom: (p.Rc.Top+p.Rc.Bottom-cascaderCheckSize)/2 + cascaderCheckSize,
+		}
+		cascaderPaintCheckbox(p, t, box, c.checkState[last])
+		x = box.Right + 8
+		right = p.Rc.Right - 12
+	}
 	for i, n := range r.path {
 		if i > 0 {
 			w := xui.TextWidth(c.separator, f)
@@ -2208,7 +3038,7 @@ func (c *Cascader) paintSearchRow(r *cascaderSearchRow, hEle int, hDraw int, pbH
 			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 		x += w
 	}
-	if c.pathSelected(r.path) {
+	if !c.multiple && c.pathSelected(r.path) {
 		iconRC := xc.RECT{
 			Left:   p.Rc.Right - 24,
 			Top:    (p.Rc.Top + p.Rc.Bottom - 16) / 2,

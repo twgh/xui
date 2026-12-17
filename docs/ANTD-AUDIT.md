@@ -14,7 +14,7 @@
 
 | # | Ant Design 组件 | 文档 | 本库对应 | 状态 | 备注 |
 |---:|---|---|---|---|---|
-| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 部分落地 | 见第二节; P0 单选核心 + P1 搜索已落地, P2 多选 / 动态加载 / 内嵌面板待排期 |
+| 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 部分落地 | 见第二节; P0 单选核心 + P1 搜索 + P2 多选已落地, 动态加载 / 内嵌面板待排期 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -40,8 +40,8 @@ antd Cascader 的价值在**单浮层内多列级联 + 路径值 + 平铺路径�
 | CASC10 | changeOnSelect | 单选时可只选父级, 点哪层提交到哪层 | 吸收并改成"临时值"模型: 单击父级触发区显示该路径(淡色)并展开下一列, 双击同一父项或点外部才确认; Esc 取消; 叶子仍单击提交; 确认前不触发 `OnChange`, 不写入 `Value` | P1 | 已落地 |
 | CASC11 | 空态 | `notFoundContent`, 中文"暂无数据" | 吸收 | P1 | 已落地 |
 | CASC12 | 尺寸 / 校验 / 禁用 / 只读 | `size` 三档、`status: error/warning`、整体 `disabled` | 只取 default 32 / sm 28、`aria-invalid`、整体禁用、只读(可浏览不可选); 不做 warning | P1 | 已落地 |
-| CASC13 | 多选 | 每级复选框, 父勾选级联后代、半选态; 值始终是**叶子集合**; `showCheckedStrategy` 只影响触发区回填 | 吸收; `SHOW_PARENT` / `SHOW_CHILD`; chips 可单个移除、溢出 "+N" | P2 | 待实现 |
-| CASC14 | 搜索联动多选 | 搜索结果行带复选框, 切换勾选但弹层不关 | 吸收, 随 CASC13 一起 | P2 | 待实现 |
+| CASC13 | 多选 | 每级复选框, 父勾选级联后代、半选态; 值始终是**叶子集合**; `showCheckedStrategy` 只影响触发区回填 | 吸收; `SHOW_PARENT` / `SHOW_CHILD`, 默认 `SHOW_PARENT`; 禁用节点与其子树不参与聚合; 多选忽略 `changeOnSelect`; chips 可单个移除、溢出 "+N" | P2 | 已落地 |
+| CASC14 | 搜索联动多选 | 搜索结果行带复选框, 切换勾选但弹层不关 | 吸收, 随 CASC13 一起落地; 结果只列叶子, 勾选后搜索词 / 焦点 / 弹层保持 | P2 | 已落地 |
 | CASC15 | 动态加载 | `loadData(selectedOptions)` + `isLeaf`; 加载中显示 loading 图标; 与搜索互斥 | 吸收但后置; 未加载节点显示展开箭头, 行尾 Spinner, 回调返回 children | P2 | 待实现 |
 | CASC16 | 内嵌面板 | `Cascader.Panel`, 无浮层, 放表单 / Dialog 里 | 后置; 复用同一套列与键盘逻辑 | P2 | 待实现 |
 
@@ -101,10 +101,13 @@ WithCascaderClear(on bool) // 默认 true
 WithCascaderSearch()
 WithCascaderSearchLimit(n int)
 
-// P2 预留(尚未实现)
+// 多选(批次 C 已实现)
 WithCascaderMultiple()
-WithCascaderCheckedStrategy(s CascaderCheckedStrategy) // CascaderShowParent / CascaderShowChild
+WithCascaderCheckedStrategy(s CascaderCheckedStrategy) // 默认 CascaderShowParent / CascaderShowChild
 WithCascaderMaxTagCount(n int)
+WithCascaderValues(paths [][]string)
+
+// 批次 D 预留(尚未实现)
 WithCascaderLoadData(fn func(path []*CascaderNode, done func([]*CascaderNode)))
 
 // 外观 / 状态 / 定位
@@ -117,17 +120,20 @@ WithCascaderSideOffset(px int32)
 
 // 方法
 Value() []string
-SelectedPath() []*CascaderNode
+Values() [][]string            // 多选: 全部已选叶子路径(树序)
 SetValue(path []string) *Cascader
+SetValues(paths [][]string) *Cascader
+SelectedPath() []*CascaderNode
 SetNodes(nodes []*CascaderNode) *Cascader
 Nodes() []*CascaderNode
 Open() / Close() / IsOpen()
 OnChange(fn func(path []*CascaderNode, values []string)) *Cascader
+OnValuesChange(fn func(paths [][]*CascaderNode, values [][]string)) *Cascader // 多选变化
 OnOpenChange(fn func(open bool)) *Cascader
 SetInvalid(bool) / SetDisabled(bool) / SetReadOnly(bool)
 SetPlaceholder(string) / FitWidth()
 SetFieldState(invalid, disabled bool) // Field 集成
-FieldValue() string                   // Field 必填校验: 路径拼字符串
+FieldValue() string                   // Field 必填校验: 单选路径拼字符串, 多选叶子路径以 "," 连接
 ```
 
 ### 2.6 交互与键盘
@@ -138,8 +144,8 @@ FieldValue() string                   // Field 必填校验: 路径拼字符串
 - **悬停与选中底色**: 当前操作路径(点击 / 键盘 / 打开时按已选路径恢复)用 `Accent` 混 6% `PopoverForeground` 的实底; 鼠标悬停另一项用标准 `Accent` 浅底, 两种颜色区分。强高亮只跟当前操作路径 —— 点另一个父项或方向键移开后旧行立刻恢复; 勾只属于"选中路径"(通常是已确认值, `changeOnSelect` 有临时值时是临时值), 移开高亮后旧值只留勾, 不会出现"上面那一行还亮着 / 还打着勾"。鼠标移出列表后浅底留在最后停留项(Select 同), 键盘接管时清掉, 禁用行不写入悬停态。
 - **changeOnSelect**: 单击父级先生成临时值 —— 触发区用淡色显示该路径并展开下一列, 但不算选中、不触发 `OnChange`; 双击同一父项(500ms 内)或单击弹层外部空白才确认; Esc 取消。叶子仍单击直接提交; 键盘 `Enter` 视为明确确认, 父项也直接提交。`HasPending` / `PendingValue` 可读临时值。
 - **单选**: 叶子右侧 Check; 触发区路径的分隔符用 muted, 段名用 foreground。
-- **多选(P2, 未实现)**: 复选框自绘 16px(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 父勾选级联后代, 子项变化回算父的半选; 值始终是叶子集合, `SHOW_PARENT` / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; 搜索框为空时 `Backspace` 删末尾 chip。
-- **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 禁用节点及其整棵子树不进入结果; 多选时结果行带复选框, 切换后弹层不关; 有 `LoadData` 时按 antd 语义与搜索互斥。
+- **多选**: 每行左侧自绘 16px 复选框(勾 / 半选 Dash), 不叠真实 Checkbox 控件; 点复选框或叶子行切换勾选、点父项文字只展开子列; 父勾选级联全部可选后代(禁用子树不参与聚合), 子项变化回算父级三态(全选 / 半选 / 未选, 无可选叶子的节点视为禁用); 值始终是叶子路径集合, `SHOW_PARENT`(默认) / `SHOW_CHILD` 只改触发区 chips 的回填; chips 可单个移除, 溢出 "+N"; `WithCascaderMaxTagCount` 限制显示枚数; 弹层在勾选后不关闭; 多选忽略 `changeOnSelect`, 变化走 `OnValuesChange`(不触发 `OnChange`); 搜索框为空时 `Backspace` 删末尾 chip。
+- **搜索**: 默认匹配路径任一层文字(不区分大小写), 上限 50 条; 结果行显示完整路径; 禁用节点及其整棵子树不进入结果; 多选时结果行带复选框, 切换后弹层不关、搜索词与焦点保持; 有 `LoadData` 时按 antd 语义与搜索互斥。
 - **键盘**: `↑↓` 列内移动(跳过禁用), `→` 进子列, `←` 回父列, `Home/End` 首末, `Enter` 提交 / 展开, `Tab` 关闭。
 - **宽度**: 弹层宽度随列增长; 总宽超出工作区时夹取, 必要时减少同时显示的祖先列(实现时确认交互)。
 
@@ -147,7 +153,7 @@ FieldValue() string                   // Field 必填校验: 路径拼字符串
 
 1. **批次 A(P0 单选核心)** — 已落地: 多列 + 展开 + 键盘 + 清除 + 禁用 + invalid + 空态; changeOnSelect 与同批完成。
 2. **批次 B(P1 搜索)** — 已落地: 弹层搜索行 + 平铺路径 + 空态 + 键盘联动; Esc 先清词再关弹层。
-3. **批次 C(P2 多选)** — 待实现: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动。
+3. **批次 C(P2 多选)** — 已落地: 复选框级联 / 半选 + chips + 回填策略 + 搜索联动 + MaxTagCount / Backspace 移除末尾 chip。
 4. **批次 D(P2 动态加载 / 内嵌面板)** — 待实现: 按实际需求再排。
 
 每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
@@ -161,7 +167,9 @@ FieldValue() string                   // Field 必填校验: 路径拼字符串
 - 150% DPI 下触发区、列宽、条目高度与 Select / Combobox 的像素对照。
 - 弹层开着时切主题: 弹层窗口要自己订阅主题重绘(见 DESIGN 58)。
 
-**实测(P0+P1)**: 已用 demo 表单7 页真实点击验证 —— 多列展开 / 叶子提交 / changeOnSelect(单击父级淡色临时值并展开、双击确认关闭、点外部确认、Esc 取消) / 悬停预览 / 清除 / 搜索(含无结果空态与 Esc 清词) / 键盘跨列 / 禁用·invalid·只读·sm; 18 项的列出现滚动条且滚轮按光标所在列滚动; 弹层随列与搜索态缩放并重定位, 无闪烁; 搜索 Edit 的方向键 / Enter / Esc 正常转给列表; 当前操作路径与悬停项用两种深浅的底色区分, 点另一父项后旧路径底色消失、已提交叶子保留勾; 禁用项悬停不高亮; sm 路径单行裁剪。仍待验收: 150% DPI 像素对照、暗色主题与弹层开着切主题、工作区边缘翻转、超长路径裁切。
+**实测(P0+P1)**: 已用 demo 表单7 页真实点击验证 —— 多列展开 / 叶子提交 / changeOnSelect(单击父级淡色临时值并展开、双击确认关闭、点外部确认、Esc 取消) / 悬停预览 / 清除 / 搜索(含无结果空态与 Esc 清词) / 键盘跨列 / 禁用·invalid·只读·sm; 18 项的列出现滚动条且滚轮按光标所在列滚动; 弹层随列与搜索态缩放并重定位, 无闪烁; 搜索 Edit 的方向键 / Enter / Esc 正常转给列表; 当前操作路径与悬停项用两种深浅的底色区分, 点另一父项后旧路径底色消失、已提交叶子保留勾; 禁用项悬停不高亮; sm 路径单行裁剪。仍待验收: 150% DPI 像素对照、工作区边缘翻转、超长路径裁切。
+
+**实测(批次 C 多选)**: 已用 demo 表单7 页「多选」卡片与亮 / 暗主题真实操作验证 —— 父级复选框全选级联(浙江下全部可选叶子)、叶子取消后父级与中间层转为半选(减号)、禁用节点复选框与文字置灰且不可点; 弹层勾选后保持打开, 多选搜索(杭州)结果行带复选框且切换后弹层 / 搜索词 / 焦点保持, Esc 清词回到列视图, 搜索框为空时 Backspace 移除末枚 chip; `SHOW_PARENT` 全选父级收敛为父级路径 chip、`SHOW_CHILD` 逐叶子列出、`MaxTagCount(2)` 折叠成 "+N"、chip × 单个移除; 键盘 ↓ 移光标 + 空格切换勾选; 只读多选可展开浏览但勾选与移除 chip 不生效; 禁用多选点击不弹层; 暗色下未选复选框 / 选中 primary 底 / chip 令牌正常; `go test ./...` / `go vet ./...` 全绿, `add cascader` 闭包编译通过。仍待验收: 超长 chips 窄容器溢出、150% DPI 像素对照。
 
 ### 2.9 验收要点
 

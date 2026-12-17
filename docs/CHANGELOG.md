@@ -5,6 +5,17 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Cascader 多选: 高亮行复选框不可见 / 各列对勾水平位置不齐**(2026-12-17):
+  - **现象**: ① 当前操作路径行(强高亮底)未选中的复选框只剩文字, 框看不见; ② 并排多列的复选框里, 第 1 / 3 列的对勾看起来偏左, 第 2 列正常。
+  - **根因**: ① 强高亮底是 accent 混 6% 前景色, 亮色主题下与 `border-input` 几乎同色, 未选复选框没有底色打底所以描边被吃掉; ② 对勾用 `p.Icon` 整型绘制, 150% DPI 下各路坐标截断到左/上, 且半个像素的列偏移会让相邻列截断结果相反, 看起来时偏左时正常。
+  - **修法**: ① 未选 / 禁用复选框先用 `Popover` 面板色打底再描边(暗色仍叠 `input/30`); ② 对勾 / 减号改为与 Checkbox 组件相同的浮点 `DrawLineF` 几何(`cascaderDrawCheck` / `cascaderDrawMinus`), 不再走整型截断的图标绘制。
+  - **验收**: demo 表单7「多选」页真实点击高亮行 —— 未选复选框白底描边清晰可见; 三列同时勾选(安徽 / 合肥·芜湖 / 蜀山·包河)时对勾居中一致; 暗色主题下高亮行未选与选中态同样清晰; `go test ./...` / `go vet ./...` 全绿, `add cascader` 闭包编译通过。
+
+- ✅ **Cascader 多选(复选框级联 / chips 回填 / 搜索联动多选)**(2026-12-17):
+  - **新增**: `WithCascaderMultiple` / `WithCascaderCheckedStrategy`(`CascaderShowParent` 默认 / `CascaderShowChild`) / `WithCascaderMaxTagCount` / `WithCascaderValues`, `Values` / `SetValues` / `OnValuesChange`; 每行左侧自绘 16px 复选框(全选 / 半选减号 / 未选 / 禁用), 父级勾选级联全部可选后代, 子项变化回算父级三态; 触发区按策略回填 chips(bg-muted / rounded-sm / text-xs, × 单个移除, 超宽或超 `MaxTagCount` 折叠成 "+N"); 搜索结果行带复选框, 切换勾选时弹层 / 搜索词 / 焦点保持; 键盘空格切换当前行、Enter 展开父项或切换叶子、搜索框为空时 Backspace 移除末枚 chip。
+  - **语义**: 值始终是叶子路径集合(禁用子树与禁用节点不参与聚合也不进入值); `SHOW_PARENT` / `SHOW_CHILD` 只影响 chips 回填; 多选忽略 `changeOnSelect`, 变化走 `OnValuesChange`(不触发 `OnChange`); 只读多选可展开浏览但勾选 / 移除 chip 不生效; 弹层在勾选后不关闭。
+  - **验收**: demo 表单7 新增「多选」两列卡片覆盖多选+搜索 / SHOW_CHILD+MaxTagCount / SHOW_PARENT 收敛 / 只读 / 禁用, 真实点击验证级联全选、半选减号、搜索结果勾选不关弹层、Esc 清词、Backspace 删末尾 chip、chip × 移除、"+N" 折叠、键盘切换与暗色主题; `go test ./...` / `go vet ./...` 全绿; `add cascader` 闭包安装编译通过。
+
 - ✅ **Cascader: 方向键移动后上一行仍保留选中底色**(2026-12-16):
   - **现象**: 用方向键在列内上下移动(如叶列从已选的蜀山移到包河), 鼠标不在列表上, 移走后上一行仍亮着。
   - **根因**: 行强高亮的判定是 `当前操作路径 || 已选末节点`, 键盘光标移开时已选叶子仍有实底; 这与"同一时刻只有一个强高亮"冲突, 打开时按已选路径恢复列本来就会把光标放回末节点, 不需要再靠"保留实底"维持观感。

@@ -99,6 +99,76 @@ func buildForm7Page(body *widget.LayoutEle) {
 	ui.NewCascader(0, 0, 150, 0, stateRow2.Handle,
 		ui.WithCascaderNodes(nodes), ui.WithCascaderReadOnly(),
 		ui.WithCascaderValue([]string{"ah", "hf"}))
+
+	// ---- 第二行: 多选(复选框级联 + 搜索联动 + chips 回填策略) ----
+	r2 := row(body.Handle, 0, gap)
+	colL2 := xui.VStack(r2.Handle, 1, gap)
+	colR2 := xui.VStack(r2.Handle, 1, gap)
+
+	_, v3 := autoCard(colL2.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "多选(Cascader multiple)", v3.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"复选框级联 / 半选态 / 值始终是叶子集合 / 搜索联动 / chips 回填", v3.Handle))
+
+	xui.ItemFill(hint(v3.Handle, "多选 + 搜索(勾选后弹层不关; 搜索框为空时 Backspace 删末尾 chip)"))
+	c7 := ui.NewCascader(0, 0, 0, 0, v3.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderMultiple(),
+		ui.WithCascaderSearch(),
+		ui.WithCascaderPlaceholder("多选省市区"))
+	xui.ItemFill(c7)
+	c7State := ui.NewLabel(0, 0, 0, 0, "当前值: (空)", v3.Handle).SetMuted()
+	xui.ItemFill(c7State)
+	c7.OnValuesChange(func(paths [][]*ui.CascaderNode, values [][]string) {
+		items := make([]string, 0, len(values))
+		for _, p := range values {
+			items = append(items, strings.Join(p, "/"))
+		}
+		c7State.SetText("当前值: " + strings.Join(items, " ; ")).Redraw(false)
+	})
+
+	xui.ItemFill(hint(v3.Handle, "SHOW_CHILD + 最多显示 2 个 chip(其余折叠 +N, × 单个移除)"))
+	c8 := ui.NewCascader(0, 0, 0, 0, v3.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderMultiple(),
+		ui.WithCascaderCheckedStrategy(ui.CascaderShowChild),
+		ui.WithCascaderMaxTagCount(2),
+		ui.WithCascaderValues([][]string{
+			{"zj", "hz", "xh"}, {"zj", "nb", "hs"}, {"js", "nj", "gl"},
+		}),
+		ui.WithCascaderPlaceholder("多选"))
+	xui.ItemFill(c8)
+
+	_, v4 := autoCard(colR2.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "多选行为与策略", v4.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"SHOW_PARENT 收敛 / 只读 / 禁用", v4.Handle))
+
+	xui.ItemFill(hint(v4.Handle, "SHOW_PARENT(默认): 全选父级收敛为一个 chip"))
+	c9 := ui.NewCascader(0, 0, 0, 0, v4.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderMultiple(),
+		ui.WithCascaderValues([][]string{{"zj", "hz", "xh"}, {"zj", "nb", "hs"}}),
+		ui.WithCascaderPlaceholder("多选"))
+	xui.ItemFill(c9)
+
+	xui.ItemFill(hint(v4.Handle, "只读多选(可展开浏览, 勾选与移除 chip 不生效)"))
+	c10 := ui.NewCascader(0, 0, 0, 0, v4.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderMultiple(),
+		ui.WithCascaderReadOnly(),
+		ui.WithCascaderValues([][]string{{"js", "sz", "gs"}}),
+		ui.WithCascaderPlaceholder("只读"))
+	xui.ItemFill(c10)
+
+	xui.ItemFill(hint(v4.Handle, "禁用多选"))
+	c11 := ui.NewCascader(0, 0, 0, 0, v4.Handle,
+		ui.WithCascaderNodes(nodes),
+		ui.WithCascaderMultiple(),
+		ui.WithCascaderDisabled(),
+		ui.WithCascaderValues([][]string{{"ah", "hf", "ss"}, {"ah", "wh", "jh"}}),
+		ui.WithCascaderPlaceholder("禁用"))
+	xui.ItemFill(c11)
 }
 
 // cascaderDemoNodes 省市区的演示数据(含一个禁用父项 / 禁用叶子)。
