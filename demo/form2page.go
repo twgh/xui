@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xui"
@@ -326,4 +327,97 @@ func buildForm2Page(body *widget.LayoutEle) {
 	xui.ItemFill(ui.NewCombobox(0, 0, 0, 0, vc.Handle,
 		ui.WithComboboxDisabled(), ui.WithComboboxPlaceholder("禁用"),
 		ui.WithComboboxItems([]ui.SelectItem{{Value: "a", Text: "A"}})))
+
+	// ---- 右列 4: 自动完成(AutoComplete) ----
+	_, vac := autoCard(colR.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "自动完成(AutoComplete)", vac.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"自由文本 + 实时建议 + 选中回填: 输入文字即值, 失焦 / Esc 保留输入; ↑↓ 移动、Enter 选中高亮项、Esc 关弹层", vac.Handle))
+
+	xui.ItemFill(hint(vac.Handle, "基本: 输入过滤 + 默认高亮首项 + 清除钮 + 事件状态"))
+	acVal, searchN, selectN := "", 0, 0
+	ac := ui.NewAutoComplete(0, 0, 0, 0, vac.Handle,
+		ui.WithAutoCompletePlaceholder("输入城市或邮箱前缀..."),
+		ui.WithAutoCompleteClear(),
+		ui.WithAutoCompleteItems([]ui.SelectItem{
+			{Value: "beijing", Text: "Beijing 北京"},
+			{Value: "shanghai", Text: "Shanghai 上海"},
+			{Value: "shenzhen", Text: "Shenzhen 深圳"},
+			{Value: "hangzhou", Text: "Hangzhou 杭州"},
+			{Value: "chengdu", Text: "Chengdu 成都(禁用)", Disabled: true},
+			{Value: "alice@example.com", Text: "alice@example.com"},
+			{Value: "bob@example.com", Text: "bob@example.com"},
+		}))
+	xui.ItemFill(ac)
+	acState := ui.NewLabel(0, 0, 0, 0, "值: \"\" · 搜索: 0 次 · 选中: 0 次", vac.Handle).SetMuted()
+	xui.ItemFill(acState)
+	refreshACState := func() {
+		acState.SetText(fmt.Sprintf("值: %q · 搜索: %d 次 · 选中: %d 次", acVal, searchN, selectN)).Redraw()
+	}
+	ac.OnChange(func(v string) { acVal = v; refreshACState() })
+	ac.OnSearch(func(v string) { searchN++; refreshACState() })
+	ac.OnSelect(func(it ui.SelectItem) { selectN++; refreshACState() })
+
+	xui.ItemFill(hint(vac.Handle, "分组 + 图标 + 禁用项 + 固定弹层宽 280"))
+	acGroup := ui.NewAutoComplete(0, 0, 0, 0, vac.Handle,
+		ui.WithAutoCompletePlaceholder("输入框架名..."),
+		ui.WithAutoCompleteClear(),
+		ui.WithAutoCompletePopupWidth(280),
+		ui.WithAutoCompleteGroups([]ui.SelectGroup{
+			{Label: "前端", Items: []ui.SelectItem{
+				{Value: "Next.js", Text: "Next.js", Icon: icons.IconGlobe},
+				{Value: "SvelteKit", Text: "SvelteKit", Icon: icons.IconGlobe},
+				{Value: "Remix(禁用)", Text: "Remix(禁用)", Icon: icons.IconGlobe, Disabled: true},
+			}},
+			{Label: "后端", Items: []ui.SelectItem{
+				{Value: "Golang", Text: "Golang", Icon: icons.IconServer},
+				{Value: "Rust", Text: "Rust", Icon: icons.IconServer},
+			}},
+		}))
+	xui.ItemFill(acGroup)
+
+	xui.ItemFill(hint(vac.Handle, "backfill: ↑↓ 临时回填输入框, Esc 还原, Enter 落值; 关闭默认首项高亮"))
+	xui.ItemFill(ui.NewAutoComplete(0, 0, 0, 0, vac.Handle,
+		ui.WithAutoCompletePlaceholder("按 ↓ 高亮并临时回填..."),
+		ui.WithAutoCompleteBackfill(),
+		ui.WithAutoCompleteAutoHighlight(false),
+		ui.WithAutoCompleteItems([]ui.SelectItem{
+			{Value: "apple", Text: "Apple"},
+			{Value: "banana", Text: "Banana"},
+			{Value: "cherry", Text: "Cherry"},
+		})))
+
+	xui.ItemFill(hint(vac.Handle, "动态建议(OnSearch + SetItems + 关闭内置过滤; 空输入清空候选即不弹层)"))
+	acDyn := ui.NewAutoComplete(0, 0, 0, 0, vac.Handle,
+		ui.WithAutoCompletePlaceholder("输入任意关键词..."),
+		ui.WithAutoCompleteFilterOff())
+	xui.ItemFill(acDyn)
+	acDyn.OnSearch(func(v string) {
+		if strings.TrimSpace(v) == "" {
+			acDyn.SetItems(nil)
+			return
+		}
+		acDyn.SetItems([]ui.SelectItem{
+			{Value: v + "-docs", Text: "文档: " + v},
+			{Value: v + "-faq", Text: "FAQ: " + v},
+		})
+	})
+
+	xui.ItemFill(hint(vac.Handle, "sm 尺寸 / 校验失败 / 禁用"))
+	acMisc := xui.HStack(vac.Handle, 32, 8)
+	acSm := ui.NewAutoComplete(0, 0, 0, 0, acMisc.Handle,
+		ui.WithAutoCompleteSize(ui.SelectSizeSm),
+		ui.WithAutoCompletePlaceholder("sm 尺寸"),
+		ui.WithAutoCompleteItems([]ui.SelectItem{{Value: "a", Text: "Alpha"}, {Value: "b", Text: "Beta"}}))
+	xui.ItemWidth(acSm, 160)
+	acInv := ui.NewAutoComplete(0, 0, 0, 0, acMisc.Handle,
+		ui.WithAutoCompleteInvalid(),
+		ui.WithAutoCompletePlaceholder("校验失败"),
+		ui.WithAutoCompleteItems([]ui.SelectItem{{Value: "a", Text: "Alpha"}, {Value: "b", Text: "Beta"}}))
+	xui.ItemWidth(acInv, 160)
+	acDis := ui.NewAutoComplete(0, 0, 0, 0, acMisc.Handle,
+		ui.WithAutoCompleteDisabled(),
+		ui.WithAutoCompletePlaceholder("禁用"),
+		ui.WithAutoCompleteItems([]ui.SelectItem{{Value: "a", Text: "Alpha"}}))
+	xui.ItemWidth(acDis, 140)
 }

@@ -116,6 +116,25 @@ type Combobox struct {
 	dying   bool
 	lastTop bool // 弹层当前在触发区上方(过滤 resize 时保持同侧, 见 updateAnchorSide)
 
+	// 自由输入建议形态(仅 AutoComplete 开启, 普通 Combobox 不进入这些分支):
+	// 输入文本即值, 候选只作辅助; 与 WithComboboxInput 的"必须选中条目"相反。
+	suggest              bool
+	suggestValue         string // 当前自由文本值(输入框文字即值)
+	suggestFilter        func(input string, item SelectItem) bool
+	suggestFilterOff     bool
+	suggestBackfill      bool
+	suggestInBackfill    bool
+	suggestBackfillOrig  string
+	suggestPopupW        int32 // >0 固定弹层宽; 0 为 ≥ 触发区宽并随内容加宽
+	suggestSkipFocusOpen bool
+	suggestOnChange      func(string)
+	suggestOnSearch      func(string)
+	suggestOnSelect      func(SelectItem)
+	suggestOnClear       func()
+	suggestOnOpenChange  func(bool)
+	suggestOnFocus       func()
+	suggestOnBlur        func()
+
 	// 触发区 chips / 清除钮: 命中块在每次绘制时按当前尺寸重算, 悬停与点击共用。
 	chipHits    []comboboxChipHit
 	hoverChip   int32
@@ -298,7 +317,11 @@ func NewCombobox(x, y, cx, cy int32, hParent int, opts ...ComboboxOption) *Combo
 		xui.NotePointerPress()
 		// 清除钮 / chip 的 × 优先于"打开弹层": 两者都在触发区内部, 命中后只改值不开层。
 		if c.clearHitAt(pPt.X, pPt.Y) {
-			c.clearPicked()
+			if c.suggest {
+				c.suggestClear()
+			} else {
+				c.clearPicked()
+			}
 			return 0
 		}
 		if v, ok := c.chipRemoveAt(pPt.X, pPt.Y); ok {
@@ -382,6 +405,13 @@ func (c *Combobox) setupInput() {
 	e.AddEvent_KeyDown(c.onInputKeyDown)
 	e.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		xui.NotePointerPress()
+		if c.suggest {
+			// 自由输入建议: 点输入框展开建议, 但保留光标位置(不学 Combobox 全选已选标签)
+			if !c.disabled {
+				c.Open()
+			}
+			return 0
+		}
 		if !c.editable {
 			// 自动补全: 点输入框即开列表, 并全选已选标签(直接打字是替换)
 			c.Open()
@@ -392,11 +422,37 @@ func (c *Combobox) setupInput() {
 	})
 	e.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
 		c.Redraw(false)
+		if c.suggest {
+			if c.suggestSkipFocusOpen {
+				return 0 // 选中 / 清除后的程序化还焦点: 不算一次新的聚焦
+			}
+			if c.suggestOnFocus != nil {
+				c.suggestOnFocus()
+			}
+			// 聚焦即展开建议。
+			if !c.disabled && c.hasSuggestItems() {
+				c.Open()
+			}
+		}
 		return 0
 	})
 	e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
 		// 输入框形态的弹层不激活(activate=false), 没有自己的失焦关闭信号 ——
 		// 关层由触发区输入框失焦驱动: 点窗口内其它控件 / 切到别的应用都走这里。
+		if c.suggest {
+			// 失焦: 还原 backfill 临时文字并收起弹层, 已输入文本保留为值。
+			if c.IsOpen() || c.suggestInBackfill {
+				c.Close()
+			}
+			if c.suggestOnBlur != nil {
+				c.suggestOnBlur()
+			}
+			if c.edit != nil {
+				c.edit.Redraw(false)
+			}
+			c.Redraw(false)
+			return 0
+		}
 		if c.editable {
 			c.commitEditable() // 可编辑组合框: 输入完直接点别处也算提交
 		}
@@ -483,6 +539,13 @@ func (c *Combobox) syncInputText() {
 	if c == nil || c.inputEdit == nil {
 		return
 	}
+	if c.suggest {
+		if c.suggestInBackfill {
+			return
+		}
+		c.suggestSetEditText(c.suggestValue)
+		return
+	}
 	text := ""
 	if !c.multiple {
 		if it, ok := c.Selected(); ok {
@@ -498,6 +561,130 @@ func (c *Combobox) syncInputText() {
 	c.inputEdit.MoveEnd()
 	c.inputEdit.Redraw(false)
 	c.suppressInput = false
+}
+
+// ===== 自由输入建议形态(AutoComplete 专用) =====
+
+// hasSuggestItems 报告数据源里是否有候选条目(禁用项也算候选; 只有分组标签不算)。
+func (c *Combobox) hasSuggestItems() bool {
+	if c == nil {
+		return false
+	}
+	for _, g := range c.groups {
+		if len(g.Items) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// suggestSetEditText 程序化回写输入框文字(屏蔽 Edit_Changed, 不触发回调 / 过滤)。
+func (c *Combobox) suggestSetEditText(text string) {
+	if c == nil || c.inputEdit == nil {
+		return
+	}
+	if c.inputEdit.GetText() == text {
+		return
+	}
+	c.suppressInput = true
+	c.inputEdit.SetText(text)
+	c.inputEdit.MoveEnd()
+	c.inputEdit.Redraw(false)
+	c.suppressInput = false
+}
+
+// suggestApplyValue 程序化设置自由文本值(SetValue): 不触发 OnChange / OnSearch /
+// OnSelect; 弹层开着时按新文本重算候选, 原始候选为空则收起。
+func (c *Combobox) suggestApplyValue(text string) {
+	if c == nil {
+		return
+	}
+	c.suggestInBackfill, c.suggestBackfillOrig = false, ""
+	c.suggestValue = text
+	c.query = text
+	c.suggestSetEditText(text)
+	c.invalidateTriggerHits()
+	c.Redraw(false)
+	if c.built && c.panel != nil && c.IsOpen() {
+		if c.hasSuggestItems() {
+			c.applyFilter()
+		} else {
+			c.Close()
+		}
+	}
+}
+
+// suggestClear 清空输入框文字(清除钮): 收起弹层, 焦点留在输入框;
+// 触发 OnChange("") 与 OnClear, 不触发 OnSearch。
+func (c *Combobox) suggestClear() {
+	if c == nil || !c.suggest {
+		return
+	}
+	c.suggestCancelBackfill()
+	prev := c.suggestValue
+	c.suggestValue = ""
+	c.query = ""
+	c.suggestSetEditText("")
+	c.hoverChip, c.hoverClear = -1, false
+	c.invalidateTriggerHits()
+	c.Redraw(false)
+	if c.IsOpen() {
+		c.Close()
+	}
+	c.suggestFocusWithoutOpen()
+	if prev != "" && c.suggestOnChange != nil {
+		c.suggestOnChange("")
+	}
+	if c.suggestOnClear != nil {
+		c.suggestOnClear()
+	}
+}
+
+// suggestCancelBackfill 还原 backfill 临时回填到输入框的文字, 回到用户原本输入。
+func (c *Combobox) suggestCancelBackfill() {
+	if c == nil || !c.suggestInBackfill {
+		return
+	}
+	orig := c.suggestBackfillOrig
+	c.suggestInBackfill = false
+	c.suggestBackfillOrig = ""
+	c.suggestSetEditText(orig)
+	c.invalidateTriggerHits()
+	c.Redraw(false)
+}
+
+// suggestMaybeBackfill 键盘高亮变化后按 backfill 选项临时回填输入框显示:
+// 只改显示, 不触发 OnChange / OnSearch, 不改 query 也不重过滤。
+func (c *Combobox) suggestMaybeBackfill() {
+	if c == nil || !c.suggest || !c.suggestBackfill || c.active < 0 || int(c.active) >= len(c.rows) {
+		return
+	}
+	r := c.rows[c.active]
+	if r == nil || r.kind != comboboxRowItem || r.item.Disabled {
+		return
+	}
+	if !c.suggestInBackfill {
+		c.suggestBackfillOrig = c.suggestValue
+		c.suggestInBackfill = true
+	}
+	c.suggestSetEditText(r.item.Value)
+	c.invalidateTriggerHits()
+	c.Redraw(false)
+}
+
+// suggestFocusWithoutOpen 把焦点还给输入框且不让 SetFocus 处理器再展开弹层
+// (选中 / 清除之后调用).
+func (c *Combobox) suggestFocusWithoutOpen() {
+	if c == nil || c.inputEdit == nil {
+		return
+	}
+	c.suggestSkipFocusOpen = true
+	c.inputEdit.SetFocus()
+	app.AfterFunc(0, func() {
+		if c != nil {
+			c.suggestSkipFocusOpen = false
+		}
+	})
 }
 
 // selectAllInput 全选输入框文字: 点开列表后直接打字是替换已选标签, 不会拼在标签后面。
@@ -527,6 +714,14 @@ func (c *Combobox) closeOnOutsidePress(hWindow int, pt *xc.POINT) {
 	if pt.X >= rc.Left && pt.X < rc.Right && pt.Y >= rc.Top && pt.Y < rc.Bottom {
 		return
 	}
+	if c.suggest {
+		// 点到宿主窗口非聚焦区域时 Edit 不一定失焦: 这里主动还原 backfill 并收起,
+		// 已经输入的文字照常保留为值。
+		if c.IsOpen() || c.suggestInBackfill {
+			c.Close()
+		}
+		return
+	}
 	if c.editable {
 		c.commitEditable() // 点触发区外视同"输入完了"
 	}
@@ -543,6 +738,36 @@ func (c *Combobox) onInputChanged() {
 		return
 	}
 	if c.editable {
+		return
+	}
+	if c.suggest {
+		// 自由输入建议: 输入文字即值。用户编辑即退出 backfill 临时态;
+		// 先通知值变化 / 搜索词, 再按回调可能替换后的数据源重算 / 展开弹层。
+		c.suggestInBackfill = false
+		c.suggestBackfillOrig = ""
+		text := c.inputEdit.GetText()
+		c.query = text
+		prev := c.suggestValue
+		c.suggestValue = text
+		c.invalidateTriggerHits()
+		c.Redraw(false)
+		if prev != text && c.suggestOnChange != nil {
+			c.suggestOnChange(text)
+		}
+		if c.suggestOnSearch != nil {
+			c.suggestOnSearch(text)
+		}
+		if !c.hasSuggestItems() {
+			if c.IsOpen() {
+				c.Close()
+			}
+			return
+		}
+		if !c.IsOpen() {
+			c.showInputPopup()
+		} else {
+			c.applyFilter()
+		}
 		return
 	}
 	c.query = c.inputEdit.GetText()
@@ -586,6 +811,42 @@ func (c *Combobox) clearIfInputEmpty() {
 // Home/End 与退格都不抢 —— 上游输入框里它们是光标/删除操作; 自动补全的"删空文字 =
 // 清值"由 onInputChanged 处理, 在这里拦退格反而会吃掉原生删除、让 Changed 不触发。
 func (c *Combobox) onInputKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	if c.suggest {
+		switch int(wParam) {
+		case xcc.VK_Down:
+			if c.IsOpen() {
+				c.moveActive(1)
+			} else {
+				c.Open()
+				if c.IsOpen() && c.active < 0 {
+					c.moveActive(1)
+				}
+			}
+			c.suggestMaybeBackfill()
+			*pbHandled = true
+		case xcc.VK_Up:
+			if c.IsOpen() {
+				c.moveActive(-1)
+				c.suggestMaybeBackfill()
+				*pbHandled = true
+			}
+		case xcc.VK_Enter:
+			if c.IsOpen() {
+				if c.active >= 0 && int(c.active) < len(c.rows) {
+					c.chooseRow(c.rows[c.active])
+				} else {
+					c.Close() // 无高亮: 保留已输入文本, 只收起弹层
+				}
+				*pbHandled = true
+			}
+		case xcc.VK_Esc:
+			if c.IsOpen() {
+				c.Close() // 还原 backfill 临时文字并收起, 不回退已输入文本
+				*pbHandled = true
+			}
+		}
+		return 0
+	}
 	switch int(wParam) {
 	case xcc.VK_Down:
 		if c.IsOpen() {
@@ -639,6 +900,31 @@ func (c *Combobox) SetItems(items []SelectItem) *Combobox {
 // SetGroups 替换分组条目。
 func (c *Combobox) SetGroups(groups []SelectGroup) *Combobox {
 	if c == nil {
+		return c
+	}
+	if c.suggest {
+		// 自由输入建议: 弹层开着时原地重建行, 不关弹层 / 不动输入框文字;
+		// 典型场景是 OnSearch 回调里按关键词同步替换候选。
+		c.groups = groups
+		c.syncPicked()
+		c.invalidateTriggerHits()
+		c.Redraw(false)
+		if c.built && c.panel != nil && c.scroll != nil {
+			wasOpen := c.IsOpen()
+			c.createRows()
+			if !c.hasSuggestItems() {
+				if wasOpen {
+					c.Close()
+				}
+				return c
+			}
+			if wasOpen {
+				c.applyFilter()
+			} else {
+				c.applyFilter()
+				c.layoutContent()
+			}
+		}
 		return c
 	}
 	c.groups = groups
@@ -902,7 +1188,11 @@ func (c *Combobox) SetDisabled(v bool) *Combobox {
 		c.applyInputTheme(xui.Current())
 	}
 	if v && c.panel != nil {
-		c.panel.Hide()
+		if c.suggest {
+			c.Close()
+		} else {
+			c.panel.Hide()
+		}
 	}
 	c.Redraw(false)
 	return c
@@ -934,12 +1224,19 @@ func (c *Combobox) FitWidth() *Combobox {
 
 // Open 打开弹层(内容按需构建/重建)。按钮触发形态: 焦点落到弹层搜索框, 每次从空搜索词
 // 开始; 输入框形态: 搜索词清空、已选标签保留在输入框里, 列表显示全量(上游点开即全量,
-// 打字才开始过滤), 焦点留在触发区输入框。
+// 打字才开始过滤), 焦点留在触发区输入框; 自由输入建议形态: 保留当前输入文本(它就是
+// 搜索词), 无候选时不弹。
 func (c *Combobox) Open() *Combobox {
 	if c == nil || c.disabled || (c.panel != nil && c.panel.IsOpen()) {
 		return c
 	}
 	if c.input {
+		if c.suggest {
+			// 点击 / 聚焦 / ↓ 展开全部建议(输入文字保留为值, 不拿来过滤);
+			// 用户继续打字走 onInputChanged, 那时才按新输入过滤。
+			c.query = ""
+			return c.showInputPopup()
+		}
 		c.query = ""
 		return c.showInputPopup()
 	}
@@ -972,6 +1269,9 @@ func (c *Combobox) showInputPopup() *Combobox {
 	if c == nil || c.disabled || c.IsOpen() {
 		return c
 	}
+	if c.suggest && !c.hasSuggestItems() {
+		return c // 原始候选为空时即使 Open() 也不弹(同 antd AutoComplete FAQ)
+	}
 	if !c.built {
 		c.build()
 	}
@@ -983,6 +1283,9 @@ func (c *Combobox) showInputPopup() *Combobox {
 	c.panel.ShowAt(c.Handle, x, y)
 	c.updateAnchorSide(y, c.panel.ch)
 	c.applyFilter()
+	if c.suggest && c.suggestOnOpenChange != nil {
+		c.suggestOnOpenChange(true)
+	}
 	return c
 }
 
@@ -1017,13 +1320,35 @@ func (c *Combobox) Query() string {
 
 // Close 关闭弹层。
 func (c *Combobox) Close() *Combobox {
-	if c != nil && c.panel != nil {
+	if c == nil {
+		return c
+	}
+	if c.suggest {
+		// 自由输入建议: 关闭只收弹层 —— 不回退输入文本, 也不清 query;
+		// backfill 临时回填的文字在这里还原成用户输入。
+		c.suggestCancelBackfill()
+		wasOpen := c.IsOpen()
+		if c.panel != nil {
+			c.clearActive()
+			c.panel.Hide()
+		}
+		if c.edit != nil {
+			c.edit.Redraw(false)
+		}
+		c.invalidateTriggerHits()
+		c.Redraw(false)
+		if wasOpen && c.suggestOnOpenChange != nil {
+			c.suggestOnOpenChange(false)
+		}
+		return c
+	}
+	if c.panel != nil {
 		// 关闭时就把高亮清掉: 弹层只是 Hide, 行元素留着, 下次 ShowAt 到
 		// applyFilter 之间若有重绘, 不会闪一帧上一次的高亮行。
 		c.clearActive()
 		c.panel.Hide()
 	}
-	if c != nil && c.input {
+	if c.input {
 		c.syncInputText()
 		c.query = "" // 关闭后输入框显示的是标签, 未提交的过滤词不再算"当前搜索词"
 	}
@@ -1043,7 +1368,9 @@ func (c *Combobox) build() {
 	c.syncPicked()
 
 	cw := c.GetWidth()
-	if cw < comboboxMinW {
+	if c.suggest {
+		cw = c.suggestDialogWidth(cw)
+	} else if cw < comboboxMinW {
 		cw = comboboxMinW
 	}
 	// 行还没建, 这里先给一个占位高度; 行建好后 layoutContent 会按实际内容重算。
@@ -1156,13 +1483,31 @@ func (c *Combobox) build() {
 		c.empty.Show(false)
 	}
 
-	// ---- 行(条目 / 分组标签) ----
+	c.createRows()
+	c.applyFilter()
+	// 行齐了才知道真实内容高: 重算列表与弹层高度(此时 panel 未打开, 只 resize 不重定位)。
+	c.layoutContent()
+}
+
+// createRows 按当前 groups 重建弹层行(条目 / 分组标签)。会先销毁旧行元素,
+// 供自动补全形态在弹层打开时原地替换候选(不关弹层、不动输入框)。
+func (c *Combobox) createRows() {
+	if c == nil || c.scroll == nil {
+		return
+	}
+	c.active = -1
+	for _, r := range c.rows {
+		if r.ele != nil {
+			r.ele.Destroy()
+		}
+	}
 	c.rows = c.rows[:0]
+	host := c.scroll.Content().Handle
 	for gi, g := range c.groups {
 		gi := gi // go.mod 是 1.18: 循环变量旧语义, 闭包必须拷贝
 		if g.Label != "" {
 			r := &comboboxRow{kind: comboboxRowLabel, item: SelectItem{Text: g.Label}, group: int32(gi), shown: true}
-			ele := widget.NewElement(0, 0, 0, 0, stack.Handle)
+			ele := widget.NewElement(0, 0, 0, 0, host)
 			if ele != nil {
 				r.ele = ele
 				ele.EnableBkTransparent(true)
@@ -1195,7 +1540,7 @@ func (c *Combobox) build() {
 		for _, it := range g.Items {
 			it := it
 			r := &comboboxRow{kind: comboboxRowItem, item: it, group: int32(gi), shown: true}
-			ele := widget.NewElement(0, 0, 0, 0, stack.Handle)
+			ele := widget.NewElement(0, 0, 0, 0, host)
 			if ele != nil {
 				r.ele = ele
 				ele.EnableBkTransparent(true)
@@ -1224,9 +1569,37 @@ func (c *Combobox) build() {
 			}
 		}
 	}
-	c.applyFilter()
-	// 行齐了才知道真实内容高: 重算列表与弹层高度(此时 panel 未打开, 只 resize 不重定位)。
-	c.layoutContent()
+}
+
+// suggestDialogWidth 计算自动补全弹层宽度: 固定宽 > 触发区宽下限(200)与内容最大宽。
+func (c *Combobox) suggestDialogWidth(triggerW int32) int32 {
+	if c.suggestPopupW > 0 {
+		return c.suggestPopupW
+	}
+	if triggerW < comboboxMinW {
+		triggerW = comboboxMinW
+	}
+	t := xui.Current()
+	font := xui.FontHandle(t.FontDefault)
+	maxW := triggerW
+	for _, g := range c.groups {
+		if g.Label != "" {
+			if w := xui.TextWidth(g.Label, font) + 16; w > maxW {
+				maxW = w
+			}
+		}
+		for _, it := range g.Items {
+			w := int32(16) // 左右 px-2
+			if it.Icon != "" {
+				w += 16 + 8
+			}
+			w += xui.TextWidth(selectItemLabel(it), font) + 24 // 右侧勾 / 留白
+			if w > maxW {
+				maxW = w
+			}
+		}
+	}
+	return maxW
 }
 
 // layoutContent 按当前可见行重算列表高度与弹层高度(不要求弹层已打开)。
@@ -1319,6 +1692,14 @@ func (c *Combobox) rowOfPicked() int32 {
 //   - 可编辑组合框没有搜索词、文字也可能与已选值不同: 打开时不预亮任何条目,
 //     把 Enter 留给"提交输入的文字"; 要选条目按 ↓ 或悬停。
 func (c *Combobox) initialActive() int32 {
+	if c.suggest {
+		// 自由输入建议: defaultActiveFirstOption 默认开(打开 / 过滤后高亮首项),
+		// 关掉后不预亮, 由 ↓ / 悬停点亮。
+		if !c.autoHighlight {
+			return -1
+		}
+		return c.firstEnabled(0, 1)
+	}
 	if strings.TrimSpace(c.query) == "" {
 		if c.editable {
 			return -1
@@ -1447,6 +1828,32 @@ func (c *Combobox) chooseRow(r *comboboxRow) {
 	if c == nil || r == nil || r.kind != comboboxRowItem || !r.shown || r.item.Disabled {
 		return
 	}
+	if c.suggest {
+		// 自由输入建议: 选中建议 = 把 item.Value 回填输入框并落值, 关层留焦点;
+		// OnSelect 每次选中触发, OnChange 只在文本实际变化时触发; 不触发 OnSearch。
+		prev := c.suggestValue
+		c.suggestInBackfill, c.suggestBackfillOrig = false, ""
+		c.suggestValue = r.item.Value
+		c.query = r.item.Value
+		c.suggestSetEditText(r.item.Value)
+		c.hoverChip, c.hoverClear = -1, false
+		c.invalidateTriggerHits()
+		c.Redraw(false)
+		if c.edit != nil {
+			c.edit.Redraw(false)
+		}
+		if c.IsOpen() {
+			c.Close()
+		}
+		c.suggestFocusWithoutOpen()
+		if c.suggestOnSelect != nil {
+			c.suggestOnSelect(r.item)
+		}
+		if prev != r.item.Value && c.suggestOnChange != nil {
+			c.suggestOnChange(r.item.Value)
+		}
+		return
+	}
 	if c.multiple {
 		if c.picked[r.item.Value] {
 			delete(c.picked, r.item.Value)
@@ -1559,6 +1966,15 @@ func (c *Combobox) applyFilter() {
 	if c == nil || !c.built || c.dying {
 		return
 	}
+	if c.suggest && !c.hasSuggestItems() {
+		if c.IsOpen() {
+			c.Close()
+		}
+		return
+	}
+	if c.suggest && c.suggestInBackfill {
+		c.suggestCancelBackfill() // 候选重算时回到用户原始输入, 避免停在临时回填文字上
+	}
 	q := strings.ToLower(strings.TrimSpace(c.query))
 	groupHas := make([]bool, len(c.groups))
 	for _, r := range c.rows {
@@ -1566,8 +1982,23 @@ func (c *Combobox) applyFilter() {
 			continue
 		}
 		label := strings.ToLower(selectItemLabel(r.item))
-		match := q == "" || strings.Contains(label, q) ||
-			strings.Contains(strings.ToLower(r.item.Value), q)
+		var match bool
+		if c.suggest {
+			switch {
+			case strings.TrimSpace(c.query) == "":
+				match = true
+			case c.suggestFilterOff:
+				match = true
+			case c.suggestFilter != nil:
+				match = c.suggestFilter(c.query, r.item)
+			default:
+				match = strings.Contains(label, q) ||
+					strings.Contains(strings.ToLower(r.item.Value), q)
+			}
+		} else {
+			match = q == "" || strings.Contains(label, q) ||
+				strings.Contains(strings.ToLower(r.item.Value), q)
+		}
 		r.shown = match
 		if match {
 			groupHas[r.group] = true
@@ -1804,7 +2235,16 @@ func (c *Combobox) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	// 右侧: 有选中值且开了 WithComboboxClear 时画清除钮(上游 base combobox 的
 	// ComboboxClear, 只在该有值时渲染), 并让位隐藏下拉箭头; 否则画 chevrons-up-down。
-	if c.clear && len(picked) > 0 {
+	// 自由输入建议: 有文字且悬停 / 聚焦才显示清除钮, 且不画下拉箭头。
+	showClear := false
+	if c.clear {
+		if c.suggest {
+			showClear = c.suggestValue != "" && (st.Focused || st.Hover || c.hoverClear) && !st.Disabled
+		} else {
+			showClear = len(picked) > 0
+		}
+	}
+	if showClear {
 		rc := comboboxClearRect(p.Rc)
 		c.clearHit, c.hasClearHit = rc, true
 		hv := xui.HoverItem(hEle, comboboxClearHoverKey, !st.Disabled && c.hoverClear)
@@ -1824,13 +2264,15 @@ func (c *Combobox) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		p.Icon(icons.IconX, &glyph, col, 2)
 	} else {
 		c.clearHit, c.hasClearHit = xc.RECT{}, false
-		icon := xc.RECT{
-			Left:   p.Rc.Right - 26,
-			Top:    p.Rc.Top + (p.H()-16)/2,
-			Right:  p.Rc.Right - 10,
-			Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+		if !c.suggest {
+			icon := xc.RECT{
+				Left:   p.Rc.Right - 26,
+				Top:    p.Rc.Top + (p.H()-16)/2,
+				Right:  p.Rc.Right - 10,
+				Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+			}
+			p.Icon(icons.IconChevronsUpDown, &icon, t.MutedForeground, 2)
 		}
-		p.Icon(icons.IconChevronsUpDown, &icon, t.MutedForeground, 2)
 	}
 	return 0
 }
@@ -1996,7 +2438,7 @@ func (c *Combobox) ensureTriggerHits() {
 	} else {
 		c.chipHits = nil
 	}
-	if c.clear && len(c.picked) > 0 {
+	if c.clearAvailable() {
 		c.clearHit, c.hasClearHit = comboboxClearRect(rc), true
 	} else {
 		c.clearHit, c.hasClearHit = xc.RECT{}, false
@@ -2017,9 +2459,21 @@ func (c *Combobox) chipRemoveAt(x, y int32) (string, bool) {
 	return "", false
 }
 
+// clearAvailable 报告清除钮当前是否有可清的内容: 普通形态看选中项,
+// 自由输入建议形态看输入框文字。
+func (c *Combobox) clearAvailable() bool {
+	if c == nil || !c.clear {
+		return false
+	}
+	if c.suggest {
+		return c.suggestValue != ""
+	}
+	return len(c.picked) > 0
+}
+
 // clearHitAt 返回是否命中清除钮。
 func (c *Combobox) clearHitAt(x, y int32) bool {
-	if c == nil || !c.clear || len(c.picked) == 0 {
+	if !c.clearAvailable() {
 		return false
 	}
 	c.ensureTriggerHits()
@@ -2100,7 +2554,11 @@ func (c *Combobox) paintRow(r *comboboxRow, hEle int, hDraw int) {
 		}
 		p.TextF(label, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
 	}
-	if !c.multiple && c.picked[r.item.Value] && !r.item.Disabled {
+	selected := c.picked[r.item.Value]
+	if c.suggest {
+		selected = c.suggestValue != "" && r.item.Value == c.suggestValue
+	}
+	if !c.multiple && selected && !r.item.Disabled {
 		rc := xc.RECT{
 			Left:   p.Rc.Right - 24,
 			Top:    (p.Rc.Top + p.Rc.Bottom - 16) / 2,

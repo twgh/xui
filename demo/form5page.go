@@ -168,6 +168,56 @@ func buildForm5Page(body *widget.LayoutEle) {
 	xui.ItemFill(hint(vCB.Handle, "带说明的字段(整卡可点)"))
 	buildCheckboxChoiceCard(vCB.Handle)
 
+	xui.ItemFill(hint(vCB.Handle, "批量 options(WithCheckboxGroupItems, 含禁用项; 父项只按可切换子项统计三态)"))
+	cbAll2 := ui.NewCheckbox(0, 0, 0, 0, "全选(跳过禁用项)", vCB.Handle)
+	xui.ItemFill(cbAll2)
+	cbGrp2 := ui.NewCheckboxGroup(vCB.Handle,
+		ui.WithCheckboxGroupItems(
+			ui.CheckboxItem{Value: "a", Text: "选项 A"},
+			ui.CheckboxItem{Value: "b"}, // Text 空回落 Value
+			ui.CheckboxItem{Value: "c", Text: "选项 C(禁用)", Disabled: true},
+		),
+		ui.WithCheckboxGroupValues("a", "b"),
+	)
+	xui.ItemFill(cbGrp2)
+	cbGrp2.SetParent(cbAll2)
+	cbGrp2State := ui.NewLabel(0, 0, 0, 0, "选中: a, b · 父项应为选中", vCB.Handle).SetMuted()
+	xui.ItemFill(cbGrp2State)
+	cbGrp2.OnChange(func(values []string) {
+		if len(values) == 0 {
+			cbGrp2State.SetText("选中: (空)").Redraw()
+			return
+		}
+		cbGrp2State.SetText("选中: " + strings.Join(values, ", ")).Redraw()
+	})
+
+	xui.ItemFill(hint(vCB.Handle, "横向排列(WithCheckboxGroupHorizontal, 条目按文字自然宽)"))
+	cbGrpH := ui.NewCheckboxGroup(vCB.Handle,
+		ui.WithCheckboxGroupHorizontal(), ui.WithCheckboxGroupValues("m"))
+	xui.ItemFill(cbGrpH)
+	cbGrpH.AddItems(
+		ui.CheckboxItem{Value: "s", Text: "小"},
+		ui.CheckboxItem{Value: "m", Text: "中"},
+		ui.CheckboxItem{Value: "l", Text: "大"},
+		ui.CheckboxItem{Value: "xl", Text: "特大"},
+	)
+
+	xui.ItemFill(hint(vCB.Handle, "焦点回调(OnFocus / OnBlur) + Blur()"))
+	cbFocus := ui.NewCheckbox(0, 0, 0, 0, "焦点回调复选框", vCB.Handle)
+	xui.ItemFill(cbFocus)
+	cbFocusState := ui.NewLabel(0, 0, 0, 0, "焦点: 未聚焦", vCB.Handle).SetMuted()
+	xui.ItemFill(cbFocusState)
+	cbFocus.OnFocus(func() { cbFocusState.SetText("焦点: 已聚焦").Redraw() })
+	cbFocus.OnBlur(func() { cbFocusState.SetText("焦点: 已失焦").Redraw() })
+	cbFocusRow := xui.HStack(vCB.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	focusBtn2 := ui.NewButton(0, 0, 0, 0, "聚焦并失焦", cbFocusRow.Handle,
+		ui.WithSize(ui.ButtonSizeSm), ui.WithVariant(ui.ButtonOutline))
+	focusBtn2.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		cbFocus.SetFocus()
+		cbFocus.Blur()
+		return 0
+	})
+
 	// ---- 右列: 颜色选择器 ----
 	_, vCP := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "颜色选择器(ColorPicker)", vCP.Handle))

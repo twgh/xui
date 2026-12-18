@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **AutoComplete 自动完成 + Checkbox 台账缺口(2026-12-18)**:
+  - **新增组件 AutoComplete(桌面扩展, 借鉴 Ant Design)**: `components/autocomplete.go`, `registry.json` 登记 `autocomplete`(deps: combobox); 复用 Combobox 的输入框形态 / 弹层 / 条目 / 滚动 / 过滤(在 `combobox_search.go` 加 `suggest` 分支, 普通 Combobox 路径不变), 语义为"带建议列表的自由文本输入框": 输入文字即值, 点击 / 聚焦 / ↓ 展开全部候选, 输入才按文本过滤(默认大小写不敏感包含 Value/Text, `WithAutoCompleteFilter` 自定义 / `WithAutoCompleteFilterOff` 关闭), 选中建议回填 `Value`; 原始候选为空不弹层, 过滤到 0 条显示空态; `allowClear` 有文字且悬停 / 聚焦显示清除钮; `backfill` 键盘 ↑↓ 临时回填且不触发回调 / 不重过滤, Enter 落值, Esc / 失焦还原; `SetItems` / `SetGroups` 在弹层打开时原地重建行不关层(支持 `OnSearch` 动态候选); `WithAutoCompletePopupWidth` 固定宽, 默认 ≥ 触发区宽并随内容加宽; 事件 `OnChange` / `OnSearch`(仅键入) / `OnSelect` / `OnClear` / `OnOpenChange` / `OnFocus` / `OnBlur`, `SetValue` 静默; Field 集成(`SetFieldState` / `FieldValue`).
+  - **Checkbox 台账缺口补齐**: `CheckboxItem{Value, Text, Disabled}` + `WithCheckboxGroupItems` / `AddItems` 批量条目(Text 空回落 Value); `CheckboxGroup` 父项三态 `syncParent` 只统计可切换条目(禁用子项不再让父项卡在半选, 点父项仍跳过禁用子项); `WithCheckboxGroupHorizontal` / `SetHorizontal` / `Horizontal` 横向排列(条目按文字自然宽、主题切换重量宽, 对齐 RadioGroup); `Checkbox.OnFocus` / `OnBlur` 焦点回调与 `Blur()`(宿主窗口 `SetFocusEle(0)` 归还焦点).
+  - **验收**: demo 表单2 新增 AutoComplete 卡片(基本过滤 / 分组图标禁用 + 固定宽 / backfill / 动态 OnSearch + SetItems / sm·invalid·disabled) —— 真实点击输入 `sh` 过滤出 2 条并默认高亮首项, Enter 回填 `shanghai` 弹层关闭且状态 `值: "shanghai" · 搜索: 2 次 · 选中: 1 次`, 清除后不弹层、焦点保留可继续输入, Esc 保留文本、再点开显示全部候选, 动态候选输入 `api` 出现 2 条、删空自动收起; demo 表单5 新增批量 options 含禁用项 + 横向排列 + 焦点回调卡 —— 初始 `a,b` 选中且父项选中(禁用 C 未勾不影响三态), 取消 A 后父项变半选减号, 点父项恢复选中, 「聚焦并失焦」后状态从"未聚焦"变"已失焦"; `go test ./...` / `go vet ./...` 全绿; 逐组件单独安装 `add autocomplete` / `add checkbox` / `add --all` + `go build ./ui`(本地 replace)全部通过.
+
+
 - ✅ **v0.16.1 发布(2026-12-17)**: 修复 v0.16.0 升级问题 —— `xui update` 刷新已装组件时不补装它跨版本新增的依赖(data-table → rating), 更新完编译不过。只改 CLI, 组件源码与 v0.16.0 相同; `cliChange` 与 `runtime` 同步抬到 v0.16.1。
   - **顺序**: 修复 + 测试 + 文档(`d1e4bee`)→ 版本示例 + `fallbackXuiVersion` 提交(`296349b`)→ 轻量 tag `v0.16.1`(指向 `296349b`)→ `runtime` / `cliChange` 同批抬到 v0.16.1(`087e602`)。
   - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)全部成功。

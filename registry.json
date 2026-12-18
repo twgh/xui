@@ -223,6 +223,10 @@
       "files": ["combobox_search.go", "select_model.go", "popup.go", "scrollarea.go", "scrollbar.go", "label.go", "group.go", "textopt.go"],
       "deps": []
     },
+    "autocomplete": {
+      "files": ["autocomplete.go"],
+      "deps": ["combobox"]
+    },
     "cascader": {
       "files": ["cascader.go", "select_model.go", "popup.go", "scrollarea.go", "scrollbar.go", "textopt.go"],
       "deps": []

@@ -12,15 +12,18 @@ import (
 // checkboxGroupGap 是 CheckboxGroup 的默认条目间距(gap-2 = 8)。
 const checkboxGroupGap int32 = 8
 
-// CheckboxGroup 复选组: 竖向流容器 + 一组 Checkbox, 对应 Base UI 的 Checkbox Group
+// CheckboxGroup 复选组: 竖向/横向流容器 + 一组 Checkbox, 对应 Base UI 的 Checkbox Group
 // 与 shadcn checkbox 文档的 Group / Table 示例。
 //
 // 与散装 Checkbox 的区别:
 //   - 组值语义: Values / SetValues / OnChange 用字符串值(对应 Base UI 的 group value);
 //   - 父项联动: SetParent 绑定一个 Checkbox, 子项全选 → 父项选中、部分选中 → 父项
-//     不确定(减号)、全不选 → 未选; 点父项全选/全不选(跳过单独禁用的子项);
+//     不确定(减号)、全不选 → 未选; 点父项全选/全不选(跳过单独禁用的子项),
+//     三态统计也只算可切换条目(禁用条目不参与);
 //   - 跨层成员: 条目可以放在 Field 等子容器里(Attach), 不只依赖同父容器;
-//   - 组级禁用/校验态: SetDisabled / SetInvalid 作用于所有条目与父项。
+//   - 组级禁用/校验态: SetDisabled / SetInvalid 作用于所有条目与父项;
+//   - 批量条目(WithCheckboxGroupItems / AddItems)与逐条 Add 等价;
+//   - 横向排列(WithCheckboxGroupHorizontal / SetHorizontal)对齐 RadioGroup。
 //
 // 用法:
 //
@@ -37,6 +40,7 @@ type CheckboxGroup struct {
 	values         map[*Checkbox]string
 	initial        map[string]bool
 	spacing        int32
+	horizontal     bool
 	disabled       bool
 	invalid        bool
 	focusRingProxy bool
@@ -44,6 +48,14 @@ type CheckboxGroup struct {
 	parent         *Checkbox
 	applying       bool
 	cb             func(values []string)
+	pendingItems   []CheckboxItem // 构造期 WithCheckboxGroupItems 暂存, 控件建好后再落位
+}
+
+// CheckboxItem 是 CheckboxGroup 批量条目的数据模型(对应 antd options 的 { label, value, disabled })。
+type CheckboxItem struct {
+	Value    string
+	Text     string // 空回落 Value
+	Disabled bool
 }
 
 // CheckboxGroupOption 复选组配置项。
@@ -56,6 +68,14 @@ func WithCheckboxGroupValues(values ...string) CheckboxGroupOption {
 		for _, v := range values {
 			g.initial[v] = true
 		}
+	}
+}
+
+// WithCheckboxGroupItems 用一组条目初始化复选组(对应 antd Checkbox.Group 的 options)。
+// 与逐个 Add 等价; 构造时先暂存, 组容器建好后再落位。
+func WithCheckboxGroupItems(items ...CheckboxItem) CheckboxGroupOption {
+	return func(g *CheckboxGroup) {
+		g.pendingItems = append(g.pendingItems, items...)
 	}
 }
 
@@ -79,6 +99,12 @@ func WithCheckboxGroupSpacing(px int32) CheckboxGroupOption {
 	}
 }
 
+// WithCheckboxGroupHorizontal 横向排列条目(本库扩展, 对齐 RadioGroup 的横向选项)。
+// 条目按文字自然宽排列、组高自撑; 运行时切换用 SetHorizontal。
+func WithCheckboxGroupHorizontal() CheckboxGroupOption {
+	return func(g *CheckboxGroup) { g.horizontal = true }
+}
+
 // NewCheckboxGroup 创建复选组。组宽铺满、高自撑, 放进卡片内容区即可。
 func NewCheckboxGroup(hParent int, opts ...CheckboxGroupOption) *CheckboxGroup {
 	g := &CheckboxGroup{
@@ -94,7 +120,7 @@ func NewCheckboxGroup(hParent int, opts ...CheckboxGroupOption) *CheckboxGroup {
 		return nil
 	}
 	g.LayoutEle = ele
-	ele.EnableHorizon(false)
+	ele.EnableHorizon(g.horizontal)
 	ele.EnableLayout(true)
 	ele.EnableBkTransparent(true)
 	ele.EnableAutoWrap(false)
@@ -102,7 +128,14 @@ func NewCheckboxGroup(hParent int, opts ...CheckboxGroupOption) *CheckboxGroup {
 	ele.SetAlignH(xcc.Layout_Align_Left)
 	ele.LayoutItem_SetWidth(xcc.Layout_Size_Fill, 0)
 	ele.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	// 横向时条目宽是"按文字量出来的固定值", 换主题(字体/字号变了)要重新量。
+	xui.OnThemeChangeFor(ele.Handle, func(*xui.Theme) { g.applyItemWidths() })
 	xui.AttachWindow(ele.Handle)
+	if len(g.pendingItems) > 0 {
+		items := g.pendingItems
+		g.pendingItems = nil
+		g.AddItems(items...)
+	}
 	return g
 }
 
@@ -121,8 +154,63 @@ func (g *CheckboxGroup) Add(value, text string, opts ...CheckboxOption) *Checkbo
 	if c == nil {
 		return nil
 	}
-	xui.ItemFill(c)
 	return g.Attach(c, value)
+}
+
+// AddItems 批量追加入条目(对应 antd options 数组)。Text 为空时显示 Value;
+// Disabled 等价 WithCheckboxDisabled(); 组级禁用/校验/初始值照常级联。
+func (g *CheckboxGroup) AddItems(items ...CheckboxItem) *CheckboxGroup {
+	if g == nil {
+		return g
+	}
+	for _, it := range items {
+		var opts []CheckboxOption
+		if it.Disabled {
+			opts = append(opts, WithCheckboxDisabled())
+		}
+		text := it.Text
+		if text == "" {
+			text = it.Value
+		}
+		g.Add(it.Value, text, opts...)
+	}
+	return g
+}
+
+// SetHorizontal 运行时切换横向/竖向排列(条目宽度与组高一起跟着变)。
+func (g *CheckboxGroup) SetHorizontal(v bool) *CheckboxGroup {
+	if g == nil || g.horizontal == v {
+		return g
+	}
+	g.horizontal = v
+	g.EnableHorizon(v)
+	g.applyItemWidths()
+	g.relayout()
+	return g
+}
+
+// Horizontal 报告是否横向排列。
+func (g *CheckboxGroup) Horizontal() bool { return g != nil && g.horizontal }
+
+// applyItemWidths 按当前取向重排条目宽度: 竖向铺满(同 RadioGroup), 横向按文字自然宽。
+// 只调整组容器直下条目; Attach 到 Field / 选择卡片里的条目宽度交给宿主。
+func (g *CheckboxGroup) applyItemWidths() {
+	if g == nil {
+		return
+	}
+	for _, it := range g.items {
+		if it.GetParentEle() != g.Handle {
+			continue
+		}
+		if g.horizontal {
+			xui.ItemWidth(it, checkboxNaturalWidth(xui.Current(), it.GetText(), it.BoxSize))
+		} else {
+			xui.ItemFill(it)
+		}
+	}
+	if g.horizontal {
+		g.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	}
 }
 
 // Attach 把一个已创建的 Checkbox 纳入组语义。用于条目需要放在 Field 等子容器里的场景。
@@ -151,6 +239,7 @@ func (g *CheckboxGroup) Attach(c *Checkbox, value string) *Checkbox {
 	}
 	c.OnChange(func(checked bool) { g.onItemChange() })
 	g.syncParent()
+	g.applyItemWidths()
 	g.relayout()
 	return c
 }
@@ -349,13 +438,18 @@ func (g *CheckboxGroup) onParentChange(checked bool) {
 }
 
 // syncParent 按子项状态更新父项: 全选 = 选中, 部分 = 不确定, 全不选 = 未选。
+// 只统计可切换条目 —— 单独禁用的子项不参与(否则其余子项全选时父项会卡在半选)。
 // 程序化写入不触发父项的 OnChange; 分组被整体禁用时也照样记录, 重新启用后可见。
 func (g *CheckboxGroup) syncParent() {
 	if g == nil || g.parent == nil {
 		return
 	}
-	total, on := len(g.items), 0
+	total, on := 0, 0
 	for _, it := range g.items {
+		if !it.IsEnable() {
+			continue
+		}
+		total++
 		if it.Checked() {
 			on++
 		}

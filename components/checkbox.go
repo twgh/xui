@@ -29,6 +29,8 @@ type Checkbox struct {
 	backdrop       func(t *xui.Theme) xui.Color
 	changes        []func(checked bool)
 	vetoes         []func(checked bool) bool
+	focusCb        func()
+	blurCb         func()
 }
 
 // CheckboxOption 复选框配置项。
@@ -140,6 +142,22 @@ func NewCheckbox(x, y, cx, cy int32, text string, hParent int, opts ...CheckboxO
 				c.toggleNotify()
 			}
 			*pbHandled = true
+		}
+		return 0
+	})
+	// 焦点进出重绘(焦点环由 onPaint 按 StateOf 读)并转发 OnFocus / OnBlur。
+	// 原生按钮的焦点事件不会自动让自绘区域失效, 不主动 Redraw 环会晚一帧出现 / 消失。
+	c.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
+		if c.focusCb != nil {
+			c.focusCb()
+		}
+		return 0
+	})
+	c.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
+		if c.blurCb != nil {
+			c.blurCb()
 		}
 		return 0
 	})
@@ -286,6 +304,35 @@ func (c *Checkbox) Invalid() bool { return c.invalid }
 // OnChange 注册选中状态变化回调(鼠标点击/空格切换时触发)。
 func (c *Checkbox) OnChange(fn func(checked bool)) *Checkbox {
 	c.changes = append(c.changes, fn)
+	return c
+}
+
+// OnFocus 注册获得焦点时的回调(对应 antd onFocus)。
+func (c *Checkbox) OnFocus(fn func()) *Checkbox {
+	if c != nil {
+		c.focusCb = fn
+	}
+	return c
+}
+
+// OnBlur 注册失去焦点时的回调(对应 antd onBlur)。
+func (c *Checkbox) OnBlur(fn func()) *Checkbox {
+	if c != nil {
+		c.blurCb = fn
+	}
+	return c
+}
+
+// Blur 移除焦点(对应 antd blur())。只在焦点确实在本控件上时动手, 避免误清别的控件。
+// xcgui 没有元素级 KillFocus API, 用宿主窗口的 SetFocusEle(0) 把焦点交还窗口。
+func (c *Checkbox) Blur() *Checkbox {
+	if c == nil || c.Button == nil {
+		return c
+	}
+	if hWindow := xui.HostWindowOf(c.Handle); hWindow != 0 &&
+		xc.XWnd_GetFocusEle(hWindow) == c.Handle {
+		xc.XWnd_SetFocusEle(hWindow, 0)
+	}
 	return c
 }
 

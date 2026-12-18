@@ -8,12 +8,12 @@
 
 `github.com/twgh/xui`:为 xcgui(炫彩界面库)提供 **shadcn-ui 风格**的自绘组件——主题令牌、变体系统、源码拷贝分发(copy-not-install)。交互语义以本地 shadcn 参考实现(`D:\GOProject\src\ui\shadcn`)的源码为唯一权威; 该项目已切到 **base-nova** 风格(`components.json`), 新组件/新交互对照 base, 旧组件的 `radix-nova` 出处只作历史记录。
 
-## 当前状态(截至 2026-12-17)
+## 当前状态(截至 2026-12-18)
 
 - **阶段**: P0 运行时 + P1/P2/P3 组件已完成并视觉验收; P4(文档站、主题画廊)骨架已起并**拆到独立仓库 `D:\GOProject\src\ui\xui-site`**, 后续扩量不在本仓库(见「待办」)。
 - **发布**: 最新 tag **v0.16.1**(2026-12-17)。`registry.json` 现为 `runtime` = v0.16.1、`cliChange` = v0.16.1(CLI 自 v0.16.1 有改动: `update` 补装已装组件新增的依赖)。下次发版: 组件变更走 minor、只有 CLI 变更走 patch, 先打 tag 再同批抬 `runtime`, 改了 CLI 同批抬 `cliChange`。
 - **组件特性核查**: 已收官 —— 63 个可核查组件全部核查完, 无待核查项; 结论、已拍板项与明确不做项见 [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md)。
-- **组件覆盖**: 79 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 16 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar / float-button / cascader); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
+- **组件覆盖**: 80 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 17 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar / float-button / cascader / autocomplete); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
 - **参照项目**: `D:\GOProject\src\ui\shadcn` 已是 **base-nova**(39 个已装组件按 base 重装, `@base-ui/react`, 另补装 combobox / questionnaire / message-scroller), `pnpm build` 通过; 既有 xui 组件不重审。
 - **历史记录**: 按时间记录的完成 / 修复条目(含现象、根因、验收)全部在 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -25,7 +25,7 @@
 
 ## 待办
 
-- 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 79 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README。
+- 🟡 **P4 已拆到独立仓库 `D:\GOProject\src\ui\xui-site`, 待扩量**: 静态文档站骨架可跑(3 组件 + 3 主题 + 换肤), 转译脚本可用。剩余: 把组件文档数据从 3 个扩到全部 80 个、批量接入更多社区主题、可选静态托管发布(纯静态文件, 无需服务器)。这些工作都在 `xui-site` 仓库进行, 不在本仓库。详见该仓库 README。
 - ⬜ **可选(不阻塞)**: 补齐本地 shadcn 参考实现中旧批次组件的 tsx 与 App.tsx 对照卡(alert / alert-dialog / aspect-ratio / breadcrumb / button-group / calendar / chart / context-menu / empty / field / item / sonner / toggle / toggle-group); 对应 Go 组件均已实现并验收, 仅用于逐像素视觉对照。calendar / chart / sonner 需要额外 npm 依赖。Data Table 是组合模式, 无独立 tsx; Combobox 在 base 变体里已有独立 tsx(已装)。
 
 ## 仓库结构
