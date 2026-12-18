@@ -172,7 +172,7 @@ func buildForm4Page(body *widget.LayoutEle) {
 	_, v12 := autoCard(colL3.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "粒度与格式", v12.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"picker: 月 / 年 / 季度 / 周(整行选周一); 自定义显示格式与范围分隔符", v12.Handle))
+		"picker: 月 / 年 / 季度 / 周(整行选周一); 网格默认不高亮当前月; 自定义格式与范围分隔符", v12.Handle))
 	xui.ItemFill(hint(v12.Handle, "月份选择(picker=month, 默认显示 2026年10月)"))
 	dpMonth := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
 		ui.WithDatePickerType(ui.DatePickerMonth), ui.WithDatePickerValue(now),
@@ -239,7 +239,7 @@ func buildForm4Page(body *widget.LayoutEle) {
 	dpFmt.OnChange(func(time.Time) { refreshFmtVal() })
 	dpFmt.OnClear(func() { refreshFmtVal() })
 
-	xui.ItemFill(hint(v12.Handle, "月份范围(单网格两次点击) + OnPanelChange 翻年回调"))
+	xui.ItemFill(hint(v12.Handle, "月份范围(单网格两次点击, 默认不高亮当前月) + OnPanelChange 翻年回调; WithDatePickerTodayHighlight(true/false) 可开关高亮"))
 	mrFrom := time.Date(now.Year(), time.March, 1, 0, 0, 0, 0, time.Local)
 	mrTo := time.Date(now.Year(), time.September, 1, 0, 0, 0, 0, time.Local)
 	dpMR := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,

@@ -417,3 +417,53 @@ func TestCalGranLayoutAndUnits(t *testing.T) {
 		t.Error("year edge years wrong")
 	}
 }
+
+func TestDatePickerButtonGeometry(t *testing.T) {
+	// 按钮悬停底/命中块必须落在 3px 环带之内: 上下至少留 4px, 高 28 的 sm 也要缩到 20。
+	cases := []struct{ h, want int32 }{
+		{24, 16}, {28, 20}, {32, 24}, {36, 24}, {40, 24},
+	}
+	for _, c := range cases {
+		got := datePickerButtonSize(c.h)
+		if got != c.want {
+			t.Errorf("datePickerButtonSize(%d) = %d, want %d", c.h, got, c.want)
+		}
+		if top := (c.h - got) / 2; top < 4 {
+			t.Errorf("height %d button top inset = %d, want >= 4 (ring 3 + 1 gap)", c.h, top)
+		}
+	}
+}
+
+func TestTodayHighlightOptions(t *testing.T) {
+	c := &Calendar{}
+	WithCalendarTodayHighlight(false)(c)
+	if !c.hideToday || !c.todaySet {
+		t.Errorf("Calendar false = hide:%v set:%v", c.hideToday, c.todaySet)
+	}
+	c = &Calendar{}
+	WithCalendarTodayHighlight(true)(c)
+	if c.hideToday || !c.todaySet {
+		t.Errorf("Calendar true = hide:%v set:%v", c.hideToday, c.todaySet)
+	}
+	d := &DatePicker{}
+	WithDatePickerTodayHighlight(false)(d)
+	if !d.hideToday || !d.todaySet {
+		t.Errorf("DatePicker false = hide:%v set:%v", d.hideToday, d.todaySet)
+	}
+	d = &DatePicker{}
+	WithDatePickerTodayHighlight(true)(d)
+	if d.hideToday || !d.todaySet {
+		t.Errorf("DatePicker true = hide:%v set:%v", d.hideToday, d.todaySet)
+	}
+	for _, tc := range []struct {
+		kind DatePickerType
+		grid bool
+	}{
+		{DatePickerDate, false}, {DatePickerWeek, false},
+		{DatePickerMonth, true}, {DatePickerQuarter, true}, {DatePickerYear, true},
+	} {
+		if calIsGridKind(tc.kind) != tc.grid {
+			t.Errorf("calIsGridKind(%v) = %v, want %v", tc.kind, !tc.grid, tc.grid)
+		}
+	}
+}

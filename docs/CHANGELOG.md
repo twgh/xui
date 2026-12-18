@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **DatePicker: 清除钮选完不消失 / 可输入形态按钮压焦点环 / 当前月高亮可关(2026-12-18)**:
+  - **现象**: ① 选择日期关闭弹层后 `×` 仍显示, 鼠标早已离开触发区, 直到点击其它元素才消失; ② 可输入形态(sm 28 高)聚焦后悬停右侧 × / 日历按钮, 悬停底色压到焦点环; ③ 月份 / 季度 / 年份网格还高亮当前 12 月等当前单元, 与选中 / 范围色带混在一起.
+  - **根因**: ① 普通触发区鼠标点选后仍保留系统焦点, 原清除钮只看 `st.Focused`, 而焦点环只在键盘焦点画 —— 两者口径不一致; 另外普通 Element 不维护可用 Stay 状态且状态变化不自动重绘, 悬停本来也不会刷新 ×; ② 按钮固定 24px 居中, sm 28 高时上下只留 2px, `FocusFrame` 的 3px 环带画在元素内侧, 悬停底色覆盖环带(与 DESIGN 第八节 85 同源); ③ 月 / 季 / 年网格复用日期格的"今天"判定, 把当前粒度单元画成 accent 底.
+  - **修法**: ① 清除钮改用与焦点环一致的可见焦点口径(普通触发区仅键盘聚焦算, 可输入形态聚焦即算), 并自己跟踪悬停 / 在 MouseStay·MouseLeave 重绘; ② 按钮边长按 `min(24, h-8)` 随高度缩(32→24 / 28→20), 水平距边 6、间距 4、圆角 5, 清除 / 图标钮共用几何, 普通形态清除钮同步; ③ 新增 `WithCalendarTodayHighlight(on bool)` 与 `WithDatePickerTodayHighlight(on bool)`: 月 / 季 / 年网格默认不高亮当前单元, 日 / 周默认高亮今天; `false` 关日 / 周今天高亮, 网格传 `true` 可恢复高亮.
+  - **验收**: `go test ./...` / `go vet ./...` 全绿(新增按钮几何与高亮选项单测); demo 表单4 实机验证 —— 选日期后鼠标离开触发区 `×` 立即消失, 悬停触发区时 `×` 与悬停底色出现、移开消失; 可输入 sm 聚焦后悬停 × / 日历钮焦点环连续不被覆盖; 月份范围面板 12 月不再高亮; 文档 README / DESIGN / DESIGN-PITFALLS 85 同步; `registry.json` 未改.
+
 - ✅ **DatePicker 粒度 / 格式 / 清除 / 边界 / 面板控制 / 焦点键盘(2026-12-18)**:
   - **粒度**: 新增 `DatePickerType`(`DatePickerDate / Week / Month / Quarter / Year`)与 `WithDatePickerType`; 周粒度整行选中 ISO 周一并自动带周数列(触发区 "2026年第43周"), 月 3×4 / 季 2×2 / 年 3×4(当前十年段 + 前后各 1 年)单网格面板; 回填统一归一到粒度规范值(周=周一 / 月=月首 / 季=季首 / 年=1 月 1 日); 范围模式日 / 周并排两月, 月 / 季 / 年共用单网格两次点击; Calendar 同步新增 `WithCalendarType` / `WithCalendarMinDate` / `WithCalendarMaxDate` / `OnViewChange` / `SetViewDate` / `ViewDate`, 键盘按粒度网格或整周移动.
   - **格式 / 清除**: `WithDatePickerFormat(layouts ...string)`(第一个显示, 其余供可输入解析) / `WithDatePickerFormatFunc` / `WithDatePickerSeparator`; `WithDatePickerClear(on bool)`(默认开) + `OnClear`, 有值且悬停 / 聚焦 / 弹层打开显示 ×(同 Input 清除钮, 可输入形态在日历图标钮左侧), 点击清空不弹层、焦点留在触发区, `OnChange(零值)` + `OnClear` 各一次(范围另回调 `OnRangeChange(零值, 零值)`); 程序化 `Clear()` 只回调 `OnClear`; `SetValue(零值)` 静默.

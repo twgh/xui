@@ -30,7 +30,8 @@ import (
 //     ghost 翻页按钮(size-8 rounded-md, 悬停 bg-accent, chevron 图标);
 //   - 星期行 text-[0.8rem] text-muted-foreground, 列宽 = 格宽;
 //   - 日期格 32×32, 圆角 rounded-md(= 本主题 RadiusSm, 6), text-sm: 选中 bg-primary +
-//     text-primary-foreground, 今天 bg-accent, 悬停 bg-accent(带 150ms 过渡),
+//     text-primary-foreground, 今天 bg-accent(WithCalendarTodayHighlight(false) 可关,
+//     月 / 季 / 年网格默认关), 悬停 bg-accent(带 150ms 过渡),
 //     非本月 text-muted-foreground;
 //   - 固定 6 行: 月份切换时卡片高度不跳(弹层尺寸恒定), 越界日期按 outside 显示。
 //   - **范围选择**(mode="range"): 两次点击落 from/to(第二次早于第一次时自动交换),
@@ -67,6 +68,8 @@ type Calendar struct {
 	onViewChange func(time.Time)      // 用户翻页 / 下拉开合切换面板后的回调
 
 	hideOutside  bool  // showOutsideDays=false: 不画/不响应本月之外的日期格
+	hideToday    bool  // 不画"今天"或当前粒度单元高亮(网格默认关, 日/周默认开)
+	todaySet     bool  // WithCalendarTodayHighlight 显式设置过
 	captionLabel bool  // captionLayout="label": 标题只显示年月文字, 无下拉热区
 	cellPx       int32 // 显式指定的格子像素(--cell-size), 0 = 按元素宽度等比缩放
 
@@ -592,6 +595,14 @@ func WithCalendarHideOutsideDays() CalendarOption {
 	return func(c *Calendar) { c.hideOutside = true }
 }
 
+// WithCalendarTodayHighlight 设置是否高亮"今天"(日 / 周)或当前粒度单元
+// (月 / 季 / 年). 默认日 / 周高亮今天, 月 / 季 / 年网格不高亮当前单元(网格里
+// 选中与范围已用主色 / 色带, 再标浅灰当前月容易混淆); 传 false 可关闭日 / 周的
+// 今天高亮, 网格模式传 true 可重新打开.
+func WithCalendarTodayHighlight(on bool) CalendarOption {
+	return func(c *Calendar) { c.hideToday = !on; c.todaySet = true }
+}
+
 // WithCalendarCaptionLabel 标题行只显示年月文字(captionLayout="label", 上游默认):
 // 不拆日期热区、没有下拉 chevron, 换月仍用左右箭头。
 func WithCalendarCaptionLabel() CalendarOption {
@@ -824,6 +835,9 @@ func NewCalendar(x, y, cx, cy int32, hParent int, opts ...CalendarOption) *Calen
 		o(c)
 	}
 	c.kind = calNormKind(c.kind)
+	if !c.todaySet && calIsGridKind(c.kind) {
+		c.hideToday = true // 月 / 季 / 年网格默认不标当前单元
+	}
 	if c.kind == DatePickerWeek {
 		c.weekNums = true // 周粒度天然带 ISO 周数列
 	}
@@ -2737,7 +2751,7 @@ func (c *Calendar) paintDay(p *xui.Painter, t *xui.Theme, g calGeom, month time.
 	}
 	dis := c.dateDisabled(d)
 	struck := c.strike != nil && c.strike(d)
-	isToday := calSameDay(d, now)
+	isToday := !c.hideToday && calSameDay(d, now)
 	// 键盘焦点格: 记下矩形, 由所在月份块画完网格后统一画环(见 paintMonth)。
 	if inMonth && c.hasFocus && !c.focusDay.IsZero() && calSameDay(d, c.focusDay) {
 		c.ringRect, c.ringOn = rc, true
@@ -2833,7 +2847,7 @@ func (c *Calendar) paintWeekDay(p *xui.Painter, t *xui.Theme, g calGeom, month t
 	}
 	wk := calCanonical(d, DatePickerWeek)
 	dis := c.unitDisabled(wk)
-	isToday := calSameDay(d, calDay(now))
+	isToday := !c.hideToday && calSameDay(d, calDay(now))
 	if c.hasFocus && !c.focusDay.IsZero() && calSameUnit(c.focusDay, wk, DatePickerWeek) {
 		if !c.ringOn {
 			c.ringRect, c.ringOn = rc, true
@@ -2971,7 +2985,7 @@ func (c *Calendar) paintGrid(p *xui.Painter, t *xui.Theme, g calGeom) {
 // paintGranCell 画月 / 季 / 年网格里的一个单元。
 func (c *Calendar) paintGranCell(p *xui.Painter, t *xui.Theme, d time.Time, rc xc.RECT, key int32, idx int) {
 	dis := c.unitDisabled(d)
-	isToday := calSameUnit(d, time.Now(), c.kind)
+	isToday := !c.hideToday && calSameUnit(d, time.Now(), c.kind)
 	isSel, isStart, isEnd, inRange := false, false, false, false
 	if c.mode == calModeRange {
 		from := calCanonical(c.rangeFrom, c.kind)

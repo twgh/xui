@@ -38,8 +38,11 @@ import (
 //     Edit(可键入日期文字, 格式跟 WithDatePickerFormat 与粒度走, 也支持今天/明天/N天后…),
 //     右侧日历图标按钮打开弹层; ↑↓ 等编辑行为保持原生, 输入过程中一旦构成合法日期就
 //     立即回写(OnChange 随之触发), Enter/失焦时再按解析结果收尾;
-//   - **清除**(WithDatePickerClear, 默认开): 有值且悬停 / 聚焦时右侧显示 ×, 点击清空
-//     不展开面板, 依次回调 OnChange(零值) 与 OnClear;
+//   - **清除**(WithDatePickerClear, 默认开): 有值且悬停 / 可见焦点 / 弹层打开时右侧
+//     显示 ×(普通触发区仅键盘焦点算可见焦点, 与焦点环同口径; 可输入形态聚焦即算),
+//     点击清空不展开面板, 依次回调 OnChange(零值) 与 OnClear;
+//   - **今天高亮**(WithDatePickerTodayHighlight): 日 / 周默认高亮今天, 月 / 季 / 年
+//     网格默认不高亮当前单元(避免与选中 / 范围色带混淆);
 //   - **边界**: WithDatePickerDisabledDate 禁用单格, WithDatePickerMinDate / MaxDate
 //     同时限制选日与面板切换范围(翻页 / 年月下拉 / 键盘翻页都夹取);
 //   - **面板控制**: WithDatePickerDefaultMonth 每次打开重置面板日期, SetPickerValue
@@ -85,7 +88,10 @@ type DatePicker struct {
 	cellPx       int32 // 弹层月历的格子边长(--cell-size), 0 = 默认 28
 
 	clear        bool
+	hover        bool // 鼠标停留在触发区上(普通 Element 不维护 Stay 状态标志, 自己跟踪)
 	hoverClear   bool
+	hideToday    bool // 不画"今天"/当前粒度单元高亮(网格默认关, 日/周默认开)
+	todaySet     bool // WithDatePickerTodayHighlight 显式设置过
 	formats      []string
 	formatFn     func(time.Time) string
 	separator    string
@@ -124,6 +130,31 @@ const datePickerIconArea int32 = 32
 
 // datePickerClearArea 是清除钮占用的横向宽度(24 按钮 + 4 间距)。
 const datePickerClearArea int32 = 28
+
+// datePickerBtnEdge / datePickerBtnGap / datePickerBtnRadius 对齐 Input 的内嵌
+// ghost 按钮口径: 焦点环/校验环是画在元素内部 inset 3 的环带, 按钮悬停底色必须
+// 再留出余量(见 DESIGN 第八节 85). 触发区高度不足 32 时按钮边长跟着缩小, 否则
+// 24px 按钮在 sm(28 高) 下的上下边缘会直接压住焦点环.
+const (
+	datePickerBtnEdge   int32 = 6
+	datePickerBtnGap    int32 = 4
+	datePickerBtnMax    int32 = 24
+	datePickerBtnMin    int32 = 16
+	datePickerBtnRadius int32 = 5
+)
+
+// datePickerButtonSize 返回触发区内嵌按钮的边长: 32 高用 24, sm 28 高缩到 20,
+// 上下各留 4px(环带 3px + 1px 余量).
+func datePickerButtonSize(h int32) int32 {
+	sz := h - 8
+	if sz > datePickerBtnMax {
+		sz = datePickerBtnMax
+	}
+	if sz < datePickerBtnMin {
+		sz = datePickerBtnMin
+	}
+	return sz
+}
 
 // datePickerHoverIcon / datePickerHoverClear 是触发区内嵌钮的 hover 过渡键。
 const (
@@ -206,6 +237,13 @@ func WithDatePickerMinDate(t time.Time) DatePickerOption {
 // WithDatePickerMaxDate 设置最大可选日期(规则同 WithDatePickerMinDate).
 func WithDatePickerMaxDate(t time.Time) DatePickerOption {
 	return func(d *DatePicker) { d.maxDate = t }
+}
+
+// WithDatePickerTodayHighlight 设置是否高亮"今天"/当前粒度单元. 默认日 / 周高亮
+// 今天, 月 / 季 / 年网格不高亮当前单元(网格里再用浅灰标当前月, 容易和选中/范围
+// 混淆); 传 false 可关闭日 / 周的今天高亮, 网格模式传 true 可重新打开.
+func WithDatePickerTodayHighlight(on bool) DatePickerOption {
+	return func(d *DatePicker) { d.hideToday = !on; d.todaySet = true }
 }
 
 // WithDatePickerPresets 在弹层底部放一组预设日期按钮。预设支持相对今天的天数、
@@ -365,6 +403,15 @@ func NewDatePicker(x, y, cx, cy int32, hParent int, opts ...DatePickerOption) *D
 		return 0
 	})
 	e.AddEvent_LButtonUp(d.onLButtonUp)
+	e.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
+		// 普通 Element 的悬停/离开不会自动重绘, 也不维护可用的 Stay 状态标记:
+		// 悬停底色与清除钮显隐自己跟踪并重绘
+		if !d.hover {
+			d.hover = true
+			d.Redraw(false)
+		}
+		return 0
+	})
 	e.AddEvent_MouseMove(d.onMouseMove)
 	e.AddEvent_MouseLeave(d.onMouseLeave)
 	e.AddEvent_Size(func(hEle int, nFlags xcc.AdjustLayout_, nAdjustNo uint32, pbHandled *bool) int {
@@ -542,16 +589,27 @@ func (d *DatePicker) iconHit(x int32) bool {
 	return x >= d.GetWidth()-datePickerIconArea
 }
 
-// clearButtonRect 返回清除钮的命中矩形(普通形态在右侧, 可输入形态在日历图标钮左侧)。
-func (d *DatePicker) clearButtonRect() xc.RECT {
-	const sz = int32(24)
+// iconButtonRect 返回可输入形态右侧日历图标钮的矩形(视觉与命中共用).
+func (d *DatePicker) iconButtonRect() xc.RECT {
 	w, h := d.GetWidth(), d.GetHeight()
+	sz := datePickerButtonSize(h)
+	right := w - datePickerBtnEdge
 	top := (h - sz) / 2
+	return xc.RECT{Left: right - sz, Top: top, Right: right, Bottom: top + sz}
+}
+
+// clearButtonRect 返回清除钮的矩形(普通形态在右侧, 可输入形态在日历图标钮左侧).
+func (d *DatePicker) clearButtonRect() xc.RECT {
 	if d.editable {
-		right := w - datePickerIconArea
-		return xc.RECT{Left: right - sz, Top: top, Right: right, Bottom: top + sz}
+		ib := d.iconButtonRect()
+		sz := ib.Right - ib.Left
+		right := ib.Left - datePickerBtnGap
+		return xc.RECT{Left: right - sz, Top: ib.Top, Right: right, Bottom: ib.Bottom}
 	}
-	right := w - 4
+	w, h := d.GetWidth(), d.GetHeight()
+	sz := datePickerButtonSize(h)
+	right := w - datePickerBtnEdge
+	top := (h - sz) / 2
 	return xc.RECT{Left: right - sz, Top: top, Right: right, Bottom: top + sz}
 }
 
@@ -613,6 +671,10 @@ func (d *DatePicker) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 // onMouseMove 跟踪可输入形态的图标钮与清除钮悬停态。
 func (d *DatePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 	changed := false
+	if !d.hover {
+		d.hover = true
+		changed = true
+	}
 	if d.editable {
 		hit := d.iconHit(pPt.X)
 		if hit != d.hoverIcon {
@@ -632,10 +694,9 @@ func (d *DatePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 }
 
 func (d *DatePicker) onMouseLeave(hEle int, hEleStay int, pbHandled *bool) int {
-	if d.hoverIcon || d.hoverClear {
-		d.hoverIcon, d.hoverClear = false, false
-		d.Redraw(false)
-	}
+	d.hover = false
+	d.hoverIcon, d.hoverClear = false, false
+	d.Redraw(false) // 离开后撤掉悬停底色 / 清除钮
 	return 0
 }
 
@@ -1302,6 +1363,9 @@ func (d *DatePicker) ensurePopup() bool {
 		d.focusTrigger()
 	}
 	opts := []CalendarOption{WithCalendarFlat(), WithCalendarMonths(months), WithCalendarType(d.kind)}
+	if d.todaySet {
+		opts = append(opts, WithCalendarTodayHighlight(!d.hideToday))
+	}
 	if weekNums {
 		opts = append(opts, WithCalendarWeekNumbers())
 	}
@@ -1376,7 +1440,7 @@ func (d *DatePicker) paintClearButton(p *xui.Painter, t *xui.Theme, hEle int, rc
 		if t.IsDark() {
 			hover = t.Muted.ScaleAlpha(0.5) // dark:hover:bg-muted/50(ghost 按钮)
 		}
-		p.FillRound(&rc, hover.ScaleAlpha(hv), t.RadiusSm())
+		p.FillRound(&rc, hover.ScaleAlpha(hv), datePickerBtnRadius)
 	}
 	col := xui.Fade(t.MutedForeground, t.Foreground, hv)
 	const gs = int32(14)
@@ -1397,6 +1461,7 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	*pbHandled = true
 	t := xui.Current()
 	st := xui.StateOf(hEle)
+	st.Hover = st.Hover || d.hover
 	if d.edit != nil {
 		// 可输入形态的悬停 / 焦点发生在原生 Edit 上, 合并过来驱动壳体的环与清除钮显隐
 		es := xui.StateOf(d.edit.Handle)
@@ -1460,32 +1525,30 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	iconSize := int32(16)
-	showClear := d.clear && d.hasValue() && !st.Disabled && (st.Hover || st.Focused || d.IsOpen() || d.hoverClear)
+	// 清除钮跟焦点环共用同一套"可见焦点"口径: 可输入形态的 Edit 聚焦即画环;
+	// 普通触发区只有键盘聚焦才画. 鼠标点选日期关闭弹层后触发区仍保留系统焦点,
+	// 若只看 st.Focused, × 会一直挂到点击其它元素 —— 鼠标来源的焦点不算可见焦点.
+	focused := st.Focused && (d.editable || xui.FocusedByKeyboard())
+	showClear := d.clear && d.hasValue() && !st.Disabled && (st.Hover || focused || d.IsOpen() || d.hoverClear)
 	if d.editable {
 		if showClear {
 			d.paintClearButton(p, t, hEle, d.clearButtonRect(), st.Disabled)
 		}
-		// InputGroup 形态: 右侧幽灵图标钮(24×24), 文字区由原生 Edit 画
-		btnH := int32(24)
-		btn := xc.RECT{
-			Left:   p.Rc.Right - 4 - btnH,
-			Top:    p.Rc.Top + (p.H()-btnH)/2,
-			Right:  p.Rc.Right - 4,
-			Bottom: p.Rc.Top + (p.H()+btnH)/2,
-		}
+		// InputGroup 形态: 右侧幽灵图标钮; 几何按环宽内缩并随高度缩(见 datePickerButtonSize)
+		btn := d.iconButtonRect()
 		ihv := xui.HoverItem(hEle, datePickerHoverIcon, (d.hoverIcon || d.IsOpen()) && !st.Disabled)
 		if ihv > 0 {
-			p.FillRound(&btn, t.Accent.ScaleAlpha(ihv), t.RadiusSm())
+			p.FillRound(&btn, t.Accent.ScaleAlpha(ihv), datePickerBtnRadius)
 		}
 		iconColor := xui.Fade(t.MutedForeground, t.AccentForeground, ihv)
 		if st.Disabled {
 			iconColor = t.MutedForeground.ScaleAlpha(0.5)
 		}
 		icon := xc.RECT{
-			Left:   btn.Left + (btnH-iconSize)/2,
-			Top:    btn.Top + (btnH-iconSize)/2,
-			Right:  btn.Left + (btnH+iconSize)/2,
-			Bottom: btn.Top + (btnH+iconSize)/2,
+			Left:   btn.Left + (btn.Right-btn.Left-iconSize)/2,
+			Top:    btn.Top + (btn.Bottom-btn.Top-iconSize)/2,
+			Right:  btn.Left + (btn.Right-btn.Left+iconSize)/2,
+			Bottom: btn.Top + (btn.Bottom-btn.Top+iconSize)/2,
 		}
 		p.Icon(icons.IconCalendar, &icon, iconColor, 2)
 		return 0
