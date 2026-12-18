@@ -182,6 +182,7 @@ func NewAutoComplete(x, y, cx, cy int32, hParent int, opts ...AutoCompleteOption
 		return nil
 	}
 	cb.suggest = true
+	cb.watchSuggestHost()
 	cb.suggestFilter = cfg.filter
 	cb.suggestFilterOff = cfg.filterOff
 	cb.suggestBackfill = cfg.backfill

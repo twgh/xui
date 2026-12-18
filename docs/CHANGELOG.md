@@ -5,6 +5,18 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **AutoComplete: 切回窗口时自动重开建议弹层(2026-12-18)**:
+  - **现象**: 光标停在输入框中、弹层已收起(如 Esc 关闭 / 选中建议后), 切到其他软件再切回来, 弹层自己弹出。
+  - **根因**: 自由输入建议形态在 `SetFocus` 里"聚焦即展开建议"; 窗口重新激活时 xcgui 会把焦点还给原 Edit 并再派发一次 `SetFocus`, 被当成了新的键盘聚焦。
+  - **修法**: 参考 HoverCard 的 `skipRestoreFocus` 口径 —— 旁听宿主窗口 `AddEvent_KillFocus` 置 `suggestSkipRestoreOpen`, 窗口恢复焦点时的那次 `SetFocus` 只回调 `OnFocus` 不展开弹层; 用户点击输入框(`LButtonDown`)、按 Tab(窗口 `KeyDown` 清标记)或继续打字时才正常展开; 程序化 `Open` 也会清标记。
+  - **验收**: demo 表单2 sm 尺寸 AutoComplete 输入 `b` 后 Esc 收起, 切到其它软件再切回 —— 输入仍为 `b`、弹层保持收起; 再点输入框正常展开(Alpha / Beta, 仅 Beta 带勾); `go test ./components -run "AutoComplete|Combobox"` 与 `go vet ./components` 通过。
+
+- ✅ **AutoComplete: 替换输入后旧候选仍带勾(2026-12-18)**:
+  - **现象**: sm 尺寸 AutoComplete 值为 `b`(Beta 带勾)时, 选中字符 `b` 改输 `a` —— 弹层同时列出 Alpha / Beta(两者都含 a), 但 Alpha 与 Beta 右侧**都画着勾**。
+  - **根因**: 自由输入建议形态的行勾跟着当前文本 `suggestValue` 走; 过滤后仍然可见的旧行(此例 Beta 仍匹配 `a`)元素状态没变, `Show(true)` 不会触发重画, `applyFilter` 又没有主动 `Redraw`, 于是 Beta 保留了上一次的勾。
+  - **修法**: `Combobox.applyFilter` 在 `suggest` 形态下对每行 `Show` 后补 `r.ele.Redraw(false)`, 让右侧勾随当前文本刷新(过滤行显隐 / 高亮逻辑不变)。
+  - **验收**: demo 表单2 sm 尺寸 AutoComplete 输入 `b` 后替换为 `a` —— 弹层列出 Alpha / Beta, 只有 Alpha 带勾、Beta 无勾; `go test ./components -run "AutoComplete|Combobox"` 与 `go vet ./components` 通过。
+
 - ✅ **AutoComplete 自动完成 + Checkbox 台账缺口(2026-12-18)**:
   - **新增组件 AutoComplete(桌面扩展, 借鉴 Ant Design)**: `components/autocomplete.go`, `registry.json` 登记 `autocomplete`(deps: combobox); 复用 Combobox 的输入框形态 / 弹层 / 条目 / 滚动 / 过滤(在 `combobox_search.go` 加 `suggest` 分支, 普通 Combobox 路径不变), 语义为"带建议列表的自由文本输入框": 输入文字即值, 点击 / 聚焦 / ↓ 展开全部候选, 输入才按文本过滤(默认大小写不敏感包含 Value/Text, `WithAutoCompleteFilter` 自定义 / `WithAutoCompleteFilterOff` 关闭), 选中建议回填 `Value`; 原始候选为空不弹层, 过滤到 0 条显示空态; `allowClear` 有文字且悬停 / 聚焦显示清除钮; `backfill` 键盘 ↑↓ 临时回填且不触发回调 / 不重过滤, Enter 落值, Esc / 失焦还原; `SetItems` / `SetGroups` 在弹层打开时原地重建行不关层(支持 `OnSearch` 动态候选); `WithAutoCompletePopupWidth` 固定宽, 默认 ≥ 触发区宽并随内容加宽; 事件 `OnChange` / `OnSearch`(仅键入) / `OnSelect` / `OnClear` / `OnOpenChange` / `OnFocus` / `OnBlur`, `SetValue` 静默; Field 集成(`SetFieldState` / `FieldValue`).
   - **Checkbox 台账缺口补齐**: `CheckboxItem{Value, Text, Disabled}` + `WithCheckboxGroupItems` / `AddItems` 批量条目(Text 空回落 Value); `CheckboxGroup` 父项三态 `syncParent` 只统计可切换条目(禁用子项不再让父项卡在半选, 点父项仍跳过禁用子项); `WithCheckboxGroupHorizontal` / `SetHorizontal` / `Horizontal` 横向排列(条目按文字自然宽、主题切换重量宽, 对齐 RadioGroup); `Checkbox.OnFocus` / `OnBlur` 焦点回调与 `Blur()`(宿主窗口 `SetFocusEle(0)` 归还焦点).

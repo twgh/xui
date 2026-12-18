@@ -127,13 +127,18 @@ type Combobox struct {
 	suggestBackfillOrig  string
 	suggestPopupW        int32 // >0 固定弹层宽; 0 为 ≥ 触发区宽并随内容加宽
 	suggestSkipFocusOpen bool
-	suggestOnChange      func(string)
-	suggestOnSearch      func(string)
-	suggestOnSelect      func(SelectItem)
-	suggestOnClear       func()
-	suggestOnOpenChange  func(bool)
-	suggestOnFocus       func()
-	suggestOnBlur        func()
+	// suggestSkipRestoreOpen 标记"窗口重新激活时恢复的焦点": 切到其他软件再切回来,
+	// xcgui 会把焦点还给原 Edit 并再派发一次 SetFocus —— 那不是新的键盘聚焦,
+	// 不能重开建议弹层(同理窗口激活时恢复的焦点不重开 HoverCard)。
+	suggestSkipRestoreOpen bool
+	suggestHostWatched     bool
+	suggestOnChange        func(string)
+	suggestOnSearch        func(string)
+	suggestOnSelect        func(SelectItem)
+	suggestOnClear         func()
+	suggestOnOpenChange    func(bool)
+	suggestOnFocus         func()
+	suggestOnBlur          func()
 
 	// 触发区 chips / 清除钮: 命中块在每次绘制时按当前尺寸重算, 悬停与点击共用。
 	chipHits    []comboboxChipHit
@@ -407,6 +412,7 @@ func (c *Combobox) setupInput() {
 		xui.NotePointerPress()
 		if c.suggest {
 			// 自由输入建议: 点输入框展开建议, 但保留光标位置(不学 Combobox 全选已选标签)
+			c.suggestSkipRestoreOpen = false
 			if !c.disabled {
 				c.Open()
 			}
@@ -428,6 +434,12 @@ func (c *Combobox) setupInput() {
 			}
 			if c.suggestOnFocus != nil {
 				c.suggestOnFocus()
+			}
+			if c.suggestSkipRestoreOpen {
+				// 切回本窗口时恢复的焦点不算新的聚焦: 不自动重开弹层,
+				// 之后点输入框(LButtonDown) / 按 Tab 重新聚焦 / 打字才会打开。
+				c.suggestSkipRestoreOpen = false
+				return 0
 			}
 			// 聚焦即展开建议。
 			if !c.disabled && c.hasSuggestItems() {
@@ -564,6 +576,37 @@ func (c *Combobox) syncInputText() {
 }
 
 // ===== 自由输入建议形态(AutoComplete 专用) =====
+
+// watchSuggestHost 旁听宿主窗口的失活 / 按键: 窗口失去激活后把焦点还给输入框
+// 再派发的 SetFocus 不算新的聚焦, 不能重开建议弹层; 用户按 Tab 重新遍历焦点时
+// 清掉标记, 让随后的 SetFocus 正常打开(同 HoverCard 的 skipRestoreFocus 口径)。
+func (c *Combobox) watchSuggestHost() {
+	if c == nil || c.suggestHostWatched || c.Handle == 0 {
+		return
+	}
+	hWnd := xc.XWidget_GetHWINDOW(c.Handle)
+	if hWnd <= 0 {
+		return
+	}
+	w := window.NewByHandle(hWnd)
+	if w == nil {
+		return
+	}
+	c.suggestHostWatched = true
+	w.AddEvent_KillFocus(func(hWindow int, pbHandled *bool) int {
+		if c != nil && c.suggest {
+			c.suggestSkipRestoreOpen = true
+		}
+		return 0
+	})
+	w.AddEvent_KeyDown(func(hWindow int, wParam, lParam uintptr, pbHandled *bool) int {
+		const vkTab = 0x09
+		if c != nil && wParam == vkTab {
+			c.suggestSkipRestoreOpen = false
+		}
+		return 0
+	})
+}
 
 // hasSuggestItems 报告数据源里是否有候选条目(禁用项也算候选; 只有分组标签不算)。
 func (c *Combobox) hasSuggestItems() bool {
@@ -743,6 +786,7 @@ func (c *Combobox) onInputChanged() {
 	if c.suggest {
 		// 自由输入建议: 输入文字即值。用户编辑即退出 backfill 临时态;
 		// 先通知值变化 / 搜索词, 再按回调可能替换后的数据源重算 / 展开弹层。
+		c.suggestSkipRestoreOpen = false
 		c.suggestInBackfill = false
 		c.suggestBackfillOrig = ""
 		text := c.inputEdit.GetText()
@@ -1234,6 +1278,7 @@ func (c *Combobox) Open() *Combobox {
 		if c.suggest {
 			// 点击 / 聚焦 / ↓ 展开全部建议(输入文字保留为值, 不拿来过滤);
 			// 用户继续打字走 onInputChanged, 那时才按新输入过滤。
+			c.suggestSkipRestoreOpen = false
 			c.query = ""
 			return c.showInputPopup()
 		}
@@ -2005,6 +2050,12 @@ func (c *Combobox) applyFilter() {
 		}
 		if r.ele != nil {
 			r.ele.Show(match)
+			if c.suggest {
+				// 自由输入建议: 行右侧的勾跟着当前文本(suggestValue)走。过滤后仍然可见的
+				// 旧行不会因为 Show(true) 自动重画, 不主动 Redraw 会留着上一次的勾
+				// (例如 b 选中时输入 a, Beta 仍匹配就同时显示 Alpha / Beta 两个勾)。
+				r.ele.Redraw(false)
+			}
 		}
 	}
 	for _, r := range c.rows {
