@@ -180,3 +180,240 @@ func TestDatePickerText(t *testing.T) {
 		t.Errorf("empty text = %q", got)
 	}
 }
+
+func TestCalCanonicalAndSpan(t *testing.T) {
+	d := testDate("2026-10-22") // 周四
+	cases := []struct {
+		kind DatePickerType
+		want string
+	}{
+		{DatePickerDate, "2026-10-22"},
+		{DatePickerWeek, "2026-10-19"},
+		{DatePickerMonth, "2026-10-01"},
+		{DatePickerQuarter, "2026-10-01"},
+		{DatePickerYear, "2026-01-01"},
+	}
+	for _, c := range cases {
+		if got := calCanonical(d, c.kind); !got.Equal(testDate(c.want)) {
+			t.Errorf("calCanonical(%v) = %s, want %s", c.kind, got.Format("2006-01-02"), c.want)
+		}
+	}
+	spans := []struct {
+		kind       DatePickerType
+		start, end string
+	}{
+		{DatePickerWeek, "2026-10-19", "2026-10-25"},
+		{DatePickerMonth, "2026-10-01", "2026-10-31"},
+		{DatePickerQuarter, "2026-10-01", "2026-12-31"},
+		{DatePickerYear, "2026-01-01", "2026-12-31"},
+	}
+	for _, c := range spans {
+		from, to := calUnitSpan(d, c.kind)
+		if !from.Equal(testDate(c.start)) || !to.Equal(testDate(c.end)) {
+			t.Errorf("calUnitSpan(%v) = %s..%s, want %s..%s", c.kind, from.Format("2006-01-02"), to.Format("2006-01-02"), c.start, c.end)
+		}
+	}
+	if got := calPageAnchor(d, DatePickerYear); !got.Equal(testDate("2020-01-01")) {
+		t.Errorf("year page anchor = %s", got.Format("2006-01-02"))
+	}
+	if got := calPageAnchor(d, DatePickerMonth); !got.Equal(testDate("2026-01-01")) {
+		t.Errorf("month page anchor = %s", got.Format("2006-01-02"))
+	}
+	if got := calPageAnchor(d, DatePickerWeek); !got.Equal(testDate("2026-10-01")) {
+		t.Errorf("week page anchor = %s", got.Format("2006-01-02"))
+	}
+}
+
+func TestCalISOWeekStart(t *testing.T) {
+	got, ok := calISOWeekStart(2026, 43)
+	if !ok || !got.Equal(testDate("2026-10-19")) {
+		t.Fatalf("calISOWeekStart(2026,43) = %v, %v", got, ok)
+	}
+	got, ok = calISOWeekStart(2026, 1)
+	if !ok || !got.Equal(testDate("2025-12-29")) {
+		t.Fatalf("calISOWeekStart(2026,1) = %v, %v", got, ok)
+	}
+	if _, ok := calISOWeekStart(2026, 54); ok {
+		t.Error("calISOWeekStart(2026,54) should fail")
+	}
+}
+
+func TestDatePickerTextKindsAndFormat(t *testing.T) {
+	base := testDate("2026-10-22")
+	cases := []struct {
+		kind DatePickerType
+		want string
+	}{
+		{DatePickerWeek, "2026年第43周"},
+		{DatePickerMonth, "2026年10月"},
+		{DatePickerQuarter, "2026年第4季度"},
+		{DatePickerYear, "2026年"},
+	}
+	for _, c := range cases {
+		d := &DatePicker{kind: c.kind, value: calCanonical(base, c.kind)}
+		if got := d.Text(); got != c.want {
+			t.Errorf("kind %d text = %q, want %q", c.kind, got, c.want)
+		}
+	}
+	if got := (&DatePicker{kind: DatePickerWeek, value: testDate("2025-12-29")}).Text(); got != "2026年第1周" {
+		t.Errorf("ISO week year text = %q", got)
+	}
+	df := &DatePicker{
+		rangeMode:    true,
+		rangeFrom:    testDate("2026-01-20"),
+		rangeTo:      testDate("2026-02-09"),
+		formats:      []string{"2006/01/02"},
+		separator:    " ~ ",
+		separatorSet: true,
+	}
+	if got := df.Text(); got != "2026/01/20 ~ 2026/02/09" {
+		t.Errorf("formatted range text = %q", got)
+	}
+	dfn := &DatePicker{value: base, formatFn: func(t time.Time) string { return "custom:" + t.Format("01-02") }}
+	if got := dfn.Text(); got != "custom:10-22" {
+		t.Errorf("format func text = %q", got)
+	}
+}
+
+func TestDatePickerParseKindText(t *testing.T) {
+	cases := []struct {
+		kind DatePickerType
+		in   string
+		want string
+	}{
+		{DatePickerWeek, "2026年第43周", "2026-10-19"},
+		{DatePickerWeek, "2026-W43", "2026-10-19"},
+		{DatePickerMonth, "2026年10月", "2026-10-01"},
+		{DatePickerMonth, "2026-10", "2026-10-01"},
+		{DatePickerQuarter, "2026年第4季度", "2026-10-01"},
+		{DatePickerQuarter, "2026-Q4", "2026-10-01"},
+		{DatePickerYear, "2026年", "2026-01-01"},
+		{DatePickerYear, "2026", "2026-01-01"},
+		{DatePickerWeek, "2026-10-22", "2026-10-19"},
+		{DatePickerMonth, "2026-10-22", "2026-10-01"},
+	}
+	for _, c := range cases {
+		d := &DatePicker{kind: c.kind}
+		got, ok := d.parseText(c.in)
+		if !ok || !got.Equal(testDate(c.want)) {
+			t.Errorf("parseText(kind %d, %q) = %s, %v; want %s, true", c.kind, c.in, got.Format("2006-01-02"), ok, c.want)
+		}
+	}
+	d := &DatePicker{kind: DatePickerMonth, formats: []string{"01/2006", "2006年01月"}}
+	if got, ok := d.parseText("10/2026"); !ok || !got.Equal(testDate("2026-10-01")) {
+		t.Errorf("custom layout parse = %v, %v", got, ok)
+	}
+	if got, ok := d.parseText("2026年10月"); !ok || !got.Equal(testDate("2026-10-01")) {
+		t.Errorf("second layout parse = %v, %v", got, ok)
+	}
+}
+
+func TestCalendarPresetResolve(t *testing.T) {
+	now := testDate("2026-10-22")
+	from, to, ok := (CalendarPreset{Label: "x", Days: 3, To: 10}).resolve(false, now)
+	if !ok || !from.Equal(testDate("2026-10-25")) {
+		t.Errorf("single relative preset = %v..%v, %v", from, to, ok)
+	}
+	from, to, ok = (CalendarPreset{Label: "x", Days: 3, To: 10}).resolve(true, now)
+	if !ok || !from.Equal(testDate("2026-10-25")) || !to.Equal(testDate("2026-11-01")) {
+		t.Errorf("range relative preset = %v..%v, %v", from, to, ok)
+	}
+	from, to, ok = (CalendarPreset{Label: "x", At: testDate("2026-05-01"), AtTo: testDate("2026-05-09")}).resolve(true, now)
+	if !ok || !from.Equal(testDate("2026-05-01")) || !to.Equal(testDate("2026-05-09")) {
+		t.Errorf("range absolute preset = %v..%v, %v", from, to, ok)
+	}
+	called := 0
+	from, to, ok = (CalendarPreset{Label: "x", Fn: func() (time.Time, time.Time) {
+		called++
+		return testDate("2026-08-01"), testDate("2026-08-07")
+	}}).resolve(true, now)
+	if !ok || called != 1 || !from.Equal(testDate("2026-08-01")) || !to.Equal(testDate("2026-08-07")) {
+		t.Errorf("fn preset = %v..%v, ok=%v called=%d", from, to, ok, called)
+	}
+}
+
+func TestCalendarBoundsAndUnits(t *testing.T) {
+	c := &Calendar{kind: DatePickerDate, view: time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local),
+		minDate: testDate("2026-02-10"), maxDate: testDate("2026-11-20")}
+	if !c.dateDisabled(testDate("2026-02-09")) || c.dateDisabled(testDate("2026-02-10")) {
+		t.Error("date bounds lower edge wrong")
+	}
+	if !c.dateDisabled(testDate("2026-11-21")) || c.dateDisabled(testDate("2026-11-20")) {
+		t.Error("date bounds upper edge wrong")
+	}
+	if !c.canPrev() || !c.canNext() {
+		t.Error("june should have prev and next")
+	}
+	c.view = time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local)
+	if c.canPrev() || !c.canNext() {
+		t.Error("february should be first page")
+	}
+	c.view = time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local)
+	if !c.canPrev() || c.canNext() {
+		t.Error("november should be last page")
+	}
+	c.view = time.Date(2020, 1, 1, 0, 0, 0, 0, time.Local)
+	c.clampView()
+	if c.view.Month() != time.February || c.view.Year() != 2026 {
+		t.Errorf("clamped view = %s", c.view.Format("2006-01"))
+	}
+	// 多月并排: 可见的最后一个月到达 max 页时不能再往后翻
+	c.months = 2
+	c.view = time.Date(2026, 10, 1, 0, 0, 0, 0, time.Local)
+	if c.canNext() {
+		t.Error("oct-nov page should not navigate next past max")
+	}
+	c.view = time.Date(2026, 9, 1, 0, 0, 0, 0, time.Local)
+	if !c.canNext() {
+		t.Error("sep-oct page should navigate next to oct-nov")
+	}
+
+	mc := &Calendar{kind: DatePickerMonth, view: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
+		minDate: testDate("2026-03-15"), maxDate: testDate("2026-10-10")}
+	if !mc.unitDisabled(testDate("2026-02-01")) || mc.unitDisabled(testDate("2026-03-01")) {
+		t.Error("month bounds overlap rule wrong")
+	}
+	if mc.unitDisabled(testDate("2026-10-01")) || !mc.unitDisabled(testDate("2026-11-01")) {
+		t.Error("month bounds upper rule wrong")
+	}
+	yc := &Calendar{kind: DatePickerYear, disabled: CalendarDisableBefore(testDate("2026-06-01"))}
+	if yc.unitDisabled(testDate("2026-01-01")) {
+		t.Error("current year should stay enabled when only past is disabled")
+	}
+	if !yc.unitDisabled(testDate("2025-01-01")) {
+		t.Error("past year should be disabled")
+	}
+}
+
+func TestCalGranLayoutAndUnits(t *testing.T) {
+	loc := time.Local
+	mc := &Calendar{kind: DatePickerMonth, view: time.Date(2026, 1, 1, 0, 0, 0, 0, loc), months: 1}
+	g := mc.geom()
+	if u := mc.granUnitAt(0); !u.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, loc)) {
+		t.Errorf("month unit 0 = %v", u)
+	}
+	rc := mc.granRect(5, g)
+	if mc.granCellAt((rc.Left+rc.Right)/2, (rc.Top+rc.Bottom)/2, g) != 5 {
+		t.Error("granCellAt center of unit 5 should return 5")
+	}
+	if got := mc.granLabel(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)); got != "10月" {
+		t.Errorf("month label = %q", got)
+	}
+	qc := &Calendar{kind: DatePickerQuarter, view: time.Date(2026, 1, 1, 0, 0, 0, 0, loc), months: 1}
+	if u := qc.granUnitAt(3); !u.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)) {
+		t.Errorf("quarter unit 3 = %v", u)
+	}
+	if got := qc.granLabel(time.Date(2026, 10, 1, 0, 0, 0, 0, loc)); got != "第4季度" {
+		t.Errorf("quarter label = %q", got)
+	}
+	yc := &Calendar{kind: DatePickerYear, view: time.Date(2026, 1, 1, 0, 0, 0, 0, loc), months: 1}
+	if u := yc.granUnitAt(0); u.Year() != 2019 {
+		t.Errorf("year unit 0 = %v, want 2019", u)
+	}
+	if u := yc.granUnitAt(11); u.Year() != 2030 {
+		t.Errorf("year unit 11 = %v, want 2030", u)
+	}
+	if !yc.granEdge(0) || !yc.granEdge(11) || yc.granEdge(1) {
+		t.Error("year edge years wrong")
+	}
+}

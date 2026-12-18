@@ -636,6 +636,16 @@ func (p *popoverPanel) ShowAligned(hAnchor int, gap int32, align PopoverAlign, a
 	p.ShowAt(hAnchor, x, y)
 }
 
+// ShowSide 按 side / align 组合定位弹层(四方位, 放不下自动翻转并夹进工作区),
+// 用于显式 placement(如 DatePicker 的 side / align 选项)。
+func (p *popoverPanel) ShowSide(hAnchor int, side PopoverSide, align PopoverAlign, gap int32) {
+	if p == nil || p.open || !p.alive() {
+		return
+	}
+	x, y := popupPosition(hAnchor, p.cw, p.ch, side, align, gap)
+	p.ShowAt(hAnchor, x, y)
+}
+
 // ShowAt 在调用方算好的位置弹出弹层(x/y 为**屏幕逻辑像素**, 与 Show 内部
 // wr.Left+rc.Left 同口径), 同样夹在显示器工作区内。Select 的 item-aligned 定位用:
 // 弹层盖住触发区、选中项正对触发区, 位置不是"贴着触发区下方"能表达的。

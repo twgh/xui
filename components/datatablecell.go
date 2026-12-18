@@ -222,7 +222,8 @@ func ComboboxCell(items []SelectItem, get func(row int) string, onChange func(ro
 // get 返回零值表示这一格没有日期(显示占位符)。
 func DatePickerCell(get func(row int) time.Time, onChange func(row int, t time.Time)) func(host int) DataCellControl {
 	return func(host int) DataCellControl {
-		dp := NewDatePicker(0, 0, 0, cellSelectH, host)
+		dp := NewDatePicker(0, 0, 0, cellSelectH, host,
+			WithDatePickerSize(SelectSizeSm), WithDatePickerClear(false))
 		if dp == nil {
 			return DataCellControl{}
 		}

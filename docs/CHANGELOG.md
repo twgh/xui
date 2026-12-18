@@ -5,6 +5,15 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **DatePicker 粒度 / 格式 / 清除 / 边界 / 面板控制 / 焦点键盘(2026-12-18)**:
+  - **粒度**: 新增 `DatePickerType`(`DatePickerDate / Week / Month / Quarter / Year`)与 `WithDatePickerType`; 周粒度整行选中 ISO 周一并自动带周数列(触发区 "2026年第43周"), 月 3×4 / 季 2×2 / 年 3×4(当前十年段 + 前后各 1 年)单网格面板; 回填统一归一到粒度规范值(周=周一 / 月=月首 / 季=季首 / 年=1 月 1 日); 范围模式日 / 周并排两月, 月 / 季 / 年共用单网格两次点击; Calendar 同步新增 `WithCalendarType` / `WithCalendarMinDate` / `WithCalendarMaxDate` / `OnViewChange` / `SetViewDate` / `ViewDate`, 键盘按粒度网格或整周移动.
+  - **格式 / 清除**: `WithDatePickerFormat(layouts ...string)`(第一个显示, 其余供可输入解析) / `WithDatePickerFormatFunc` / `WithDatePickerSeparator`; `WithDatePickerClear(on bool)`(默认开) + `OnClear`, 有值且悬停 / 聚焦 / 弹层打开显示 ×(同 Input 清除钮, 可输入形态在日历图标钮左侧), 点击清空不弹层、焦点留在触发区, `OnChange(零值)` + `OnClear` 各一次(范围另回调 `OnRangeChange(零值, 零值)`); 程序化 `Clear()` 只回调 `OnClear`; `SetValue(零值)` 静默.
+  - **边界 / 尺寸 / 禁用**: `WithDatePickerMinDate` / `MaxDate` 越界禁选(与 disabledDate 取并集)并夹取翻页按钮 / 年月下拉 / 键盘翻页; `WithDatePickerSize(SelectSize)`(default 32 / sm 28, 可输入形态 Edit 内边距同步, 不做 large); `WithDatePickerDisabled()`(整控件禁用) + `SetDisabled` / `Disabled`; **破坏性改名**: 原禁选日期选项 `WithDatePickerDisabled(fn)` 更名为 `WithDatePickerDisabledDate(fn)`, 空参 `WithDatePickerDisabled()` 改作整控件禁用(内部调用点同步).
+  - **面板 / 事件 / 预设页脚**: `WithDatePickerDefaultMonth`(每次打开重置面板日期) / `SetPickerValue` / `PickerValue`(受控面板日期) / `OnPanelChange(month, 类型)`(用户翻页 / 下拉 / 跨页触发, 程序化切换不触发); `CalendarPreset` 扩展 `At` / `AtTo` 具体日期与 `Fn func() (from, to time.Time)` 函数式取值; `WithDatePickerFooter(items ...CalendarFooterItem)` 透传文本 / 按钮 / 禁用项并与预设共用自动换行页脚, 弹层高度计入页脚; `WithDatePickerDefaultOpen`; `WithDatePickerSide` / `WithDatePickerAlign`(四方位 + 交叉轴对齐 + 自动翻转夹取); `OnFocus` / `OnBlur` / `Focus()` / `Blur()`(普通形态落在触发区, 可输入形态落在 Edit, 禁用不触发).
+  - **键盘**: 普通触发区登记 Tab 站点并画 focus-visible 环, Enter / Space / ↓ 开层; 弹层打开后焦点交给内嵌月历(方向键 / PageUp·Down / Home·End / Enter / Space 直接可用), Esc 关闭并把焦点还给触发区 / Edit; 可输入形态仍保持原生光标 / IME 与 Enter / ↓ / 失焦行为.
+  - **附带**: `DatePickerCell` 改用 `WithDatePickerSize(SelectSizeSm)` 并关闭清除钮, 保留表格单元格原来的日期文字宽度; demo 表单4 新增「粒度与格式」「边界 / 尺寸 / 页脚 / 定位」两张卡片(月 / 年 / 季 / 周、月份范围 + `OnPanelChange`、自定义格式与分隔符、具体 / 函数式预设、min/max 与页脚透传、sm / 禁用 / 可输入布局、上翻居中、defaultMonth).
+  - **验收**: `go test ./...` / `go vet ./...` 全绿(新增粒度规范化 / 周起始 / 格式解析 / 预设解析 / 边界 / 网格几何单测); 实机验证月份 / 年份 / 季度 / 周面板与选中、月份范围与 OnPanelChange、自定义格式与分隔符、清除钮(普通 / 可输入)、min/max 置灰与翻页到界禁用、sm / 禁用、defaultMonth、上翻居中、Tab 焦点环与 Enter 开层, 暗色主题下年 / 月网格、范围面板与页头正常; 临时探针验证 defaultOpen、OnOpenChange、OnFocus / OnBlur、禁用不聚焦、`Clear()` 回调口径、`SetPickerValue` 跨重开、`OnPanelChange` 程序化静默与 minDate 夹取; `add date-picker` 闭包(`registry.json` 补登 `select_model.go`, 提供 `SelectSize` 枚举)与 `add calendar` / `add --all` 单独安装编译通过; 未新增组件或依赖.
+
 - ✅ **AutoComplete: 切回窗口时自动重开建议弹层(2026-12-18)**:
   - **现象**: 光标停在输入框中、弹层已收起(如 Esc 关闭 / 选中建议后), 切到其他软件再切回来, 弹层自己弹出。
   - **根因**: 自由输入建议形态在 `SetFocus` 里"聚焦即展开建议"; 窗口重新激活时 xcgui 会把焦点还给原 Edit 并再派发一次 `SetFocus`, 被当成了新的键盘聚焦。

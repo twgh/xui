@@ -124,7 +124,7 @@
       "deps": []
     },
     "date-picker": {
-      "files": ["datepicker.go", "popup.go", "calendar.go"],
+      "files": ["datepicker.go", "select_model.go", "popup.go", "calendar.go"],
       "deps": []
     },
     "time-picker": {

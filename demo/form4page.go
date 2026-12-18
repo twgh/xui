@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/twgh/xcgui/widget"
@@ -161,6 +162,173 @@ func buildForm4Page(body *widget.LayoutEle) {
 		ui.WithCalendarHideOutsideDays(),
 		ui.WithCalendarSelected(now))
 	xui.ItemWidth(calPlain, calPlain.NaturalWidth())
+
+	// ---- 第三行: 粒度 / 格式 / 边界 / 尺寸 / 页脚 / 定位 ----
+	r3 := row(body.Handle, 0, gap)
+	colL3 := xui.VStack(r3.Handle, 1, gap)
+	colR3 := xui.VStack(r3.Handle, 1, gap)
+
+	// ---- 左列: 粒度与格式 ----
+	_, v12 := autoCard(colL3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "粒度与格式", v12.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"picker: 月 / 年 / 季度 / 周(整行选周一); 自定义显示格式与范围分隔符", v12.Handle))
+	xui.ItemFill(hint(v12.Handle, "月份选择(picker=month, 默认显示 2026年10月)"))
+	dpMonth := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerType(ui.DatePickerMonth), ui.WithDatePickerValue(now),
+		ui.WithDatePickerPlaceholder("选择月份"))
+	xui.ItemFill(dpMonth)
+	dpMonthVal := ui.NewLabel(0, 0, 0, 0, "月份: "+dpMonth.Text(), v12.Handle).SetMuted()
+	xui.ItemFill(dpMonthVal)
+	dpMonth.OnChange(func(t time.Time) {
+		if t.IsZero() {
+			dpMonthVal.SetText("月份: (空)").Redraw()
+			return
+		}
+		dpMonthVal.SetText("月份: " + t.Format("2006年1月")).Redraw()
+	})
+
+	xui.ItemFill(hint(v12.Handle, "年份选择(picker=year) 与季度选择(picker=quarter)"))
+	dpYear := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerType(ui.DatePickerYear), ui.WithDatePickerValue(now),
+		ui.WithDatePickerPlaceholder("选择年份"))
+	xui.ItemFill(dpYear)
+	dpQuarter := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerType(ui.DatePickerQuarter), ui.WithDatePickerValue(now),
+		ui.WithDatePickerPlaceholder("选择季度"))
+	xui.ItemFill(dpQuarter)
+
+	xui.ItemFill(hint(v12.Handle, "周选择(picker=week, 整周可选, 带 ISO 周数列)"))
+	dpWeek := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerType(ui.DatePickerWeek), ui.WithDatePickerValue(now),
+		ui.WithDatePickerPlaceholder("选择周"))
+	xui.ItemFill(dpWeek)
+	dpWeekVal := ui.NewLabel(0, 0, 0, 0, "周: "+dpWeek.Text(), v12.Handle).SetMuted()
+	xui.ItemFill(dpWeekVal)
+	dpWeek.OnChange(func(t time.Time) {
+		if t.IsZero() {
+			dpWeekVal.SetText("周: (空)").Redraw()
+			return
+		}
+		y, w := t.ISOWeek()
+		dpWeekVal.SetText(fmt.Sprintf("周: %d年第%d周(%s)", y, w, t.Format("2006-01-02"))).Redraw()
+	})
+
+	xui.ItemFill(hint(v12.Handle, "自定义格式与分隔符: 2006/01/02 ~ 2006/02/01; 预设支持具体日期 / 函数值"))
+	dpFmt := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerRangeValue(rf, rt),
+		ui.WithDatePickerFormat("2006/01/02"),
+		ui.WithDatePickerSeparator(" ~ "),
+		ui.WithDatePickerPresets(
+			ui.CalendarPreset{Label: "具体区间", At: rf, AtTo: rt},
+			ui.CalendarPreset{Label: "动态一周", Fn: func() (time.Time, time.Time) {
+				d := time.Now()
+				return d, d.AddDate(0, 0, 6)
+			}}))
+	xui.ItemFill(dpFmt)
+	dpFmtVal := ui.NewLabel(0, 0, 0, 0, "当前: "+dpFmt.Text(), v12.Handle).SetMuted()
+	xui.ItemFill(dpFmtVal)
+	refreshFmtVal := func() {
+		txt := dpFmt.Text()
+		if txt == "" {
+			txt = "(空)"
+		}
+		dpFmtVal.SetText("当前: " + txt).Redraw()
+	}
+	dpFmt.OnRangeChange(func(from, to time.Time) { refreshFmtVal() })
+	dpFmt.OnChange(func(time.Time) { refreshFmtVal() })
+	dpFmt.OnClear(func() { refreshFmtVal() })
+
+	xui.ItemFill(hint(v12.Handle, "月份范围(单网格两次点击) + OnPanelChange 翻年回调"))
+	mrFrom := time.Date(now.Year(), time.March, 1, 0, 0, 0, 0, time.Local)
+	mrTo := time.Date(now.Year(), time.September, 1, 0, 0, 0, 0, time.Local)
+	dpMR := ui.NewDatePicker(0, 0, 0, 0, v12.Handle,
+		ui.WithDatePickerType(ui.DatePickerMonth),
+		ui.WithDatePickerRangeValue(mrFrom, mrTo),
+		ui.WithDatePickerPlaceholder("选择月份区间"))
+	xui.ItemFill(dpMR)
+	dpMRVal := ui.NewLabel(0, 0, 0, 0, "区间: "+dpMR.Text(), v12.Handle).SetMuted()
+	xui.ItemFill(dpMRVal)
+	refreshMR := func(panel string) {
+		txt := dpMR.Text()
+		if txt == "" {
+			txt = "(空)"
+		}
+		line := "区间: " + txt
+		if panel != "" {
+			line += " · 面板: " + panel
+		}
+		dpMRVal.SetText(line).Redraw()
+	}
+	dpMR.OnRangeChange(func(from, to time.Time) { refreshMR("") })
+	dpMR.OnChange(func(time.Time) { refreshMR("") })
+	dpMR.OnClear(func() { refreshMR("") })
+	dpMR.OnPanelChange(func(month time.Time, t ui.DatePickerType) {
+		refreshMR(month.Format("2006年"))
+	})
+
+	// ---- 右列: 边界 / 尺寸 / 页脚 / 定位 ----
+	_, v13 := autoCard(colR3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "边界 / 尺寸 / 页脚 / 定位", v13.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"minDate/maxDate 夹取选日与翻页; sm 28 高; 整控件禁用; 页脚透传; 弹层上翻居中", v13.Handle))
+	minD := time.Date(now.Year(), now.Month(), 10, 0, 0, 0, 0, time.Local)
+	maxD := minD.AddDate(0, 1, 5)
+	xui.ItemFill(hint(v13.Handle, "限定范围(min 10 号 / max 下月 15 号) + 预设 + 页脚项"))
+	var dpBound *ui.DatePicker
+	var dpBoundVal *ui.Label
+	dpBound = ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerMinDate(minD),
+		ui.WithDatePickerMaxDate(maxD),
+		ui.WithDatePickerPresets(
+			ui.CalPreset("今天", 0, 0),
+			ui.CalendarPreset{Label: "限定起点", At: minD}),
+		ui.WithDatePickerFooter(
+			ui.CalendarFooterItem{Text: "范围: 本月 10 号 - 下月 15 号"},
+			ui.CalendarFooterItem{Text: "点我设为本月 10 号", OnClick: func() {
+				dpBound.SetValue(minD)
+				dpBoundVal.SetText("当前: " + dpBound.Text()).Redraw()
+			}}))
+	xui.ItemFill(dpBound)
+	dpBoundVal = ui.NewLabel(0, 0, 0, 0, "当前: "+dpBound.Text(), v13.Handle).SetMuted()
+	xui.ItemFill(dpBoundVal)
+	dpBound.OnChange(func(t time.Time) {
+		if t.IsZero() {
+			dpBoundVal.SetText("当前: (空)").Redraw()
+			return
+		}
+		dpBoundVal.SetText("当前: " + t.Format("2006年1月2日")).Redraw()
+	})
+
+	xui.ItemFill(hint(v13.Handle, "sm 尺寸(28 高) 与整控件禁用"))
+	dpSm := ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerSize(ui.SelectSizeSm), ui.WithDatePickerValue(now),
+		ui.WithDatePickerPlaceholder("小尺寸日期框"))
+	xui.ItemFill(dpSm)
+	dpDis := ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerDisabled(), ui.WithDatePickerValue(now))
+	xui.ItemFill(dpDis)
+
+	xui.ItemFill(hint(v13.Handle, "可输入形态 + 自定义解析布局(02/01/2006) + sm"))
+	dpEdit := ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerEditable(), ui.WithDatePickerSize(ui.SelectSizeSm),
+		ui.WithDatePickerFormat("02/01/2006"),
+		ui.WithDatePickerPlaceholder("22/10/2026"),
+		ui.WithDatePickerValue(now))
+	xui.ItemFill(dpEdit)
+
+	xui.ItemFill(hint(v13.Handle, "弹层向上居中(side=top / align=center)"))
+	dpTop := ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerSide(ui.PopoverSideTop),
+		ui.WithDatePickerAlign(ui.PopoverAlignCenter),
+		ui.WithDatePickerPlaceholder("向上弹出"))
+	xui.ItemFill(dpTop)
+
+	xui.ItemFill(hint(v13.Handle, "默认面板日期(defaultMonth): 每次打开回到 2025 年 6 月"))
+	dpDefaultMonth := ui.NewDatePicker(0, 0, 0, 0, v13.Handle,
+		ui.WithDatePickerDefaultMonth(time.Date(2025, time.June, 1, 0, 0, 0, 0, time.Local)),
+		ui.WithDatePickerPlaceholder("打开看 2025年6月"))
+	xui.ItemFill(dpDefaultMonth)
 }
 
 // dateRangeText 是 demo 里展示范围用的短文本。

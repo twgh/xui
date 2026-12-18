@@ -21,6 +21,9 @@ import (
 // BkM 的 SetRectRoundAngle 对项背景无效, 选中格只能是直角大色块), 做不到
 // rounded-md + 32×32 方格的视觉, 所以这里把日期计算、命中、hover 都自己做。
 //
+// 除日粒度外还支持 DatePickerType 指定的四种粒度(周 / 月 / 季 / 年), 由
+// WithCalendarType 配置; 下方注释默认按日粒度描述, 粒度面板见各 paint* 函数。
+//
 // 与 shadcn calendar.tsx(react-day-picker v9 的 classNames)对齐:
 //   - 卡片: bg-popover rounded-lg + ring-1 ring-foreground/10(popover 弹层同款皮肤);
 //   - 标题行高 = 格高(32), 月份文字居中 font-medium text-sm, 左右各一个
@@ -52,12 +55,16 @@ import (
 type Calendar struct {
 	*widget.Element
 
-	view      time.Time    // 第一个可见月份(取 1 号)
-	sel       time.Time    // 单选选中日期, 零值 = 未选择
-	weekStart time.Weekday // 一周起始日, 默认周一(中文习惯)
-	onSelect  func(time.Time)
-	flat      bool                 // 不画卡片底/边框(由所在弹层负责), 供 popover 内嵌
-	disabled  func(time.Time) bool // 禁用日期判定, nil = 全部可选
+	kind         DatePickerType // 选择粒度(日/周/月/季/年), 默认日
+	view         time.Time      // 当前页锚点(日/周: 第一个可见月 1 号; 月/季: 年内 1 月 1 日; 年: 十年段首年 1 月 1 日)
+	sel          time.Time      // 单选选中日期, 零值 = 未选择
+	weekStart    time.Weekday   // 一周起始日, 默认周一(中文习惯)
+	onSelect     func(time.Time)
+	flat         bool                 // 不画卡片底/边框(由所在弹层负责), 供 popover 内嵌
+	disabled     func(time.Time) bool // 禁用日期判定, nil = 全部可选
+	minDate      time.Time            // 最小可选日期(同时限制面板切换范围)
+	maxDate      time.Time            // 最大可选日期
+	onViewChange func(time.Time)      // 用户翻页 / 下拉开合切换面板后的回调
 
 	hideOutside  bool  // showOutsideDays=false: 不画/不响应本月之外的日期格
 	captionLabel bool  // captionLayout="label": 标题只显示年月文字, 无下拉热区
@@ -112,6 +119,121 @@ const (
 	calModeSingle = iota
 	calModeRange
 )
+
+// DatePickerType 是日期选择粒度（对应 antd DatePicker 的 picker）: 日 / 周 / 月 / 季 / 年。
+// 定义在 calendar.go 是因为 calendar 组件单独安装时只带本文件。
+type DatePickerType int
+
+const (
+	DatePickerDate    DatePickerType = iota // 日（默认月历）
+	DatePickerWeek                          // 周（整行选择）
+	DatePickerMonth                         // 月（12 月网格）
+	DatePickerQuarter                       // 季度（4 格网格）
+	DatePickerYear                          // 年（十年段 12 格网格）
+)
+
+func calNormKind(t DatePickerType) DatePickerType {
+	if t < DatePickerDate || t > DatePickerYear {
+		return DatePickerDate
+	}
+	return t
+}
+
+func calIsGridKind(t DatePickerType) bool {
+	return t == DatePickerMonth || t == DatePickerQuarter || t == DatePickerYear
+}
+
+// calCanonical 把日期归一到粒度的规范值: 日 = 当天零点; 周 = 该周周一(ISO);
+// 月 = 月首日; 季 = 季首日; 年 = 1 月 1 日。
+func calCanonical(t time.Time, typ DatePickerType) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	d := calDay(t)
+	switch typ {
+	case DatePickerWeek:
+		off := (int(d.Weekday()) + 6) % 7 // 周一 = 0
+		return d.AddDate(0, 0, -off)
+	case DatePickerMonth:
+		return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, d.Location())
+	case DatePickerQuarter:
+		m := time.Month(((int(d.Month())-1)/3)*3 + 1)
+		return time.Date(d.Year(), m, 1, 0, 0, 0, 0, d.Location())
+	case DatePickerYear:
+		return time.Date(d.Year(), time.January, 1, 0, 0, 0, 0, d.Location())
+	default:
+		return d
+	}
+}
+
+// calSameUnit 报告两个日期是否属于同一个粒度单元。
+func calSameUnit(a, b time.Time, typ DatePickerType) bool {
+	if a.IsZero() || b.IsZero() {
+		return false
+	}
+	if typ == DatePickerWeek || calIsGridKind(typ) {
+		return calCanonical(a, typ).Equal(calCanonical(b, typ))
+	}
+	return calSameDay(a, b)
+}
+
+// calUnitSpan 返回日期所在粒度单元的首尾两天(日粒度同一天)。
+func calUnitSpan(t time.Time, typ DatePickerType) (time.Time, time.Time) {
+	c := calCanonical(t, typ)
+	if c.IsZero() {
+		return c, c
+	}
+	switch typ {
+	case DatePickerWeek:
+		return c, c.AddDate(0, 0, 6)
+	case DatePickerMonth:
+		return c, c.AddDate(0, 1, -1)
+	case DatePickerQuarter:
+		return c, c.AddDate(0, 3, -1)
+	case DatePickerYear:
+		return c, c.AddDate(1, 0, -1)
+	default:
+		return c, c
+	}
+}
+
+// calPageAnchor 返回 t 所在面板页的锚点: 日 / 周 = 所在月 1 号; 月 / 季 = 所在年 1 月 1 日;
+// 年 = 所在十年段首年 1 月 1 日。
+func calPageAnchor(t time.Time, typ DatePickerType) time.Time {
+	if t.IsZero() {
+		return time.Time{}
+	}
+	d := calDay(t)
+	switch typ {
+	case DatePickerYear:
+		y := (d.Year() / 10) * 10
+		return time.Date(y, time.January, 1, 0, 0, 0, 0, d.Location())
+	case DatePickerMonth, DatePickerQuarter:
+		return time.Date(d.Year(), time.January, 1, 0, 0, 0, 0, d.Location())
+	default:
+		return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, d.Location())
+	}
+}
+
+// calAddUnit 把日期按粒度平移 n 个单元(返回规范值)。
+func calAddUnit(t time.Time, n int, typ DatePickerType) time.Time {
+	c := calCanonical(t, typ)
+	if c.IsZero() {
+		c = calDay(time.Now())
+	}
+	switch typ {
+	case DatePickerWeek:
+		return c.AddDate(0, 0, 7*n)
+	case DatePickerMonth:
+		return c.AddDate(0, n, 0)
+	case DatePickerQuarter:
+		return c.AddDate(0, 3*n, 0)
+	case DatePickerYear:
+		return c.AddDate(n, 0, 0)
+	default:
+		return c.AddDate(0, 0, n)
+	}
+}
 
 // 年月下拉面板类型。
 const (
@@ -418,12 +540,17 @@ type CalendarFooterItem struct {
 	Disabled bool
 }
 
-// CalendarPreset 是页脚预设按钮: Days/To 是相对今天的天数(可为负, 表示过去)。
-// 单选模式只用 Days; 范围模式 from = 今天+Days, to = 今天+To。
+// CalendarPreset 是页脚预设按钮: 三种取值方式(按优先级):
+//   - Fn != nil: 每次点击时求值, from 为单选/范围起点, to 为范围终点;
+//   - At 非零: 具体日期; 范围模式用 AtTo(为 0 时按起止同一天处理);
+//   - 否则按相对今天的天数: 单选模式只用 Days; 范围模式 from = 今天+Days, to = 今天+To。
 type CalendarPreset struct {
 	Label string
 	Days  int
 	To    int
+	At    time.Time
+	AtTo  time.Time
+	Fn    func() (from, to time.Time)
 }
 
 // CalPreset 是 CalendarPreset 的简写构造。
@@ -533,6 +660,31 @@ func WithCalendarYearRange(from, to int) CalendarOption {
 			from, to = to, from
 		}
 		c.yearFrom, c.yearTo = from, to
+	}
+}
+
+// WithCalendarType 设置选择粒度(日/周/月/季/年), 默认日。周粒度会自动显示周数列,
+// 月 / 季 / 年粒度固定为单面板网格(忽略 WithCalendarMonths 的多月并排)。
+func WithCalendarType(t DatePickerType) CalendarOption {
+	return func(c *Calendar) { c.kind = calNormKind(t) }
+}
+
+// WithCalendarMinDate 设置最小可选日期(按天比较, 当天可用): 越界日期禁选, 面板
+// 翻页 / 年下拉也被夹在该范围内。
+func WithCalendarMinDate(t time.Time) CalendarOption {
+	return func(c *Calendar) {
+		if !t.IsZero() {
+			c.minDate = calDay(t)
+		}
+	}
+}
+
+// WithCalendarMaxDate 设置最大可选日期(按天比较, 当天可用)。
+func WithCalendarMaxDate(t time.Time) CalendarOption {
+	return func(c *Calendar) {
+		if !t.IsZero() {
+			c.maxDate = calDay(t)
+		}
 	}
 }
 
@@ -671,15 +823,34 @@ func NewCalendar(x, y, cx, cy int32, hParent int, opts ...CalendarOption) *Calen
 	for _, o := range opts {
 		o(c)
 	}
-	c.months = calClampMonths(c.months)
+	c.kind = calNormKind(c.kind)
+	if c.kind == DatePickerWeek {
+		c.weekNums = true // 周粒度天然带 ISO 周数列
+	}
+	if calIsGridKind(c.kind) {
+		c.months = 1 // 月 / 季 / 年网格是单面板, 不吃多月并排
+	} else {
+		c.months = calClampMonths(c.months)
+	}
+	// 选中值 / 范围按粒度归一(周 → 周一, 月 → 月首日, 季 → 季首日, 年 → 1 月 1 日)
+	if !c.rangeFrom.IsZero() || !c.rangeTo.IsZero() {
+		c.rangeFrom = calCanonical(c.rangeFrom, c.kind)
+		c.rangeTo = calCanonical(c.rangeTo, c.kind)
+	}
 	c.rangeFrom, c.rangeTo = calNormalizeRange(c.rangeFrom, c.rangeTo)
+	if !c.sel.IsZero() {
+		c.sel = calCanonical(c.sel, c.kind)
+	}
 	switch {
 	case !c.rangeFrom.IsZero():
 		c.sel = c.rangeFrom
-		c.view = time.Date(c.rangeFrom.Year(), c.rangeFrom.Month(), 1, 0, 0, 0, 0, time.Local)
+		c.view = calPageAnchor(c.rangeFrom, c.kind)
 	case !c.sel.IsZero():
-		c.view = time.Date(c.sel.Year(), c.sel.Month(), 1, 0, 0, 0, 0, time.Local)
+		c.view = calPageAnchor(c.sel, c.kind)
+	default:
+		c.view = calPageAnchor(c.view, c.kind)
 	}
+	c.clampView()
 	if cx <= 0 {
 		cx = calDefaultWidth(c.months, c.weekNums, c.cellPx)
 	}
@@ -853,62 +1024,131 @@ func (c *Calendar) SelectedRange() (from, to time.Time) { return c.rangeFrom, c.
 // RangeMode 报告是否处于范围选择模式。
 func (c *Calendar) RangeMode() bool { return c.mode == calModeRange }
 
-// SetSelected 设置选中日期, 同时把显示月份切到该日期所在月。传零值 = 清除选择。
+// OnViewChange 注册用户切换面板页后的回调(翻页按钮 / 下拉选年月 / 键盘跨页),
+// 传当前页锚点(见 calPageAnchor); 程序化 SetSelected / SetRange / SetViewDate 不触发。
+func (c *Calendar) OnViewChange(fn func(view time.Time)) *Calendar {
+	c.onViewChange = fn
+	return c
+}
+
+func (c *Calendar) notifyViewChange() {
+	if c.onViewChange != nil {
+		c.onViewChange(c.view)
+	}
+}
+
+// ViewDate 返回当前面板页锚点(日/周 = 第一个可见月 1 号; 月/季 = 年 1 月 1 日;
+// 年 = 十年段首年 1 月 1 日; 多月并排时只看第一块)。
+func (c *Calendar) ViewDate() time.Time { return c.view }
+
+// SetViewDate 程序化切换面板页锚点(不改选中值, 不触发 OnViewChange), 并夹进
+// minDate / maxDate 允许的页范围。
+func (c *Calendar) SetViewDate(t time.Time) *Calendar {
+	if t.IsZero() {
+		return c
+	}
+	c.view = calPageAnchor(t, c.kind)
+	c.clampView()
+	c.Redraw(false)
+	return c
+}
+
+// SetSelected 设置选中日期, 同时把显示页切到该日期所在页。传零值 = 清除选择。
 // 范围模式下会把起点设为 t 并清空终点。
 func (c *Calendar) SetSelected(t time.Time) *Calendar {
+	if !t.IsZero() {
+		t = calCanonical(t, c.kind)
+	}
 	c.sel = t
 	if c.mode == calModeRange {
 		c.rangeFrom, c.rangeTo = t, time.Time{}
 	}
 	if !t.IsZero() {
-		c.view = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.Local)
+		c.view = calPageAnchor(t, c.kind)
+		c.clampView()
 	}
 	c.Redraw(false)
 	return c
 }
 
 // SetRange 设置范围(传零值 = 清除)。to 早于 from 时自动交换; 只传 from 表示
-// "范围尚未选完"。显示月份对齐**起点**所在月 —— 与上游 defaultMonth={from} 一致;
-// 区间比可见月数长时终点在窗口外, 往左翻页可看(上游同款行为)。
+// "范围尚未选完"。显示页对齐**起点**所在页 —— 与上游 defaultMonth={from} 一致。
 func (c *Calendar) SetRange(from, to time.Time) *Calendar {
 	c.mode = calModeRange
+	if !from.IsZero() {
+		from = calCanonical(from, c.kind)
+	}
+	if !to.IsZero() {
+		to = calCanonical(to, c.kind)
+	}
 	c.rangeFrom, c.rangeTo = calNormalizeRange(from, to)
 	c.sel = c.rangeFrom
 	if !c.rangeFrom.IsZero() {
-		c.view = time.Date(c.rangeFrom.Year(), c.rangeFrom.Month(), 1, 0, 0, 0, 0, time.Local)
+		c.SetViewDate(c.rangeFrom)
 	}
 	c.Redraw(false)
 	return c
 }
 
-// SetMonth 切换第一个可见月份(不改选中日期)。
+// SetMonth 切换第一个可见月份(不改选中日期); 月 / 季 / 年粒度切到所在年 / 十年段。
 func (c *Calendar) SetMonth(year int, month time.Month) *Calendar {
-	c.view = time.Date(year, month, 1, 0, 0, 0, 0, time.Local)
-	c.Redraw(false)
+	c.SetViewDate(time.Date(year, month, 1, 0, 0, 0, 0, time.Local))
 	return c
 }
 
-// NextMonth 显示下一个月(多个月时整块一起前移一个月)。
+// NextMonth 显示下一月(多月时整块一起前移一个月); 月 / 季 / 年粒度翻下一页。
 func (c *Calendar) NextMonth() *Calendar {
-	c.view = c.view.AddDate(0, 1, 0)
-	c.Redraw(false)
+	c.movePage(1, false)
 	return c
 }
 
-// PrevMonth 显示上一个月(多个月时整块一起后移一个月)。
+// PrevMonth 显示上一月(多月时整块一起后移一个月); 月 / 季 / 年粒度翻上一页。
 func (c *Calendar) PrevMonth() *Calendar {
-	c.view = c.view.AddDate(0, -1, 0)
-	c.Redraw(false)
+	c.movePage(-1, false)
 	return c
 }
 
-// Today 切到今天所在月份; 今天未被禁用时同时选中并触发回调
-// (范围模式下区间 = 今天~今天)。
+// movePage 按粒度翻一页(日 / 周 = 一个月; 月 / 季 = 一年; 年 = 十年),
+// notify 为 true 时触发 OnViewChange(用户操作路径)。
+func (c *Calendar) movePage(dir int, notify bool) bool {
+	if dir < 0 && !c.canPrev() {
+		return false
+	}
+	if dir > 0 && !c.canNext() {
+		return false
+	}
+	old := c.view
+	switch c.kind {
+	case DatePickerYear:
+		c.view = c.view.AddDate(dir*10, 0, 0)
+	case DatePickerMonth, DatePickerQuarter:
+		c.view = c.view.AddDate(dir, 0, 0)
+	default:
+		c.view = c.view.AddDate(0, dir, 0)
+	}
+	c.view = calPageAnchor(c.view, c.kind)
+	c.clampView()
+	if c.view.Equal(old) {
+		return false
+	}
+	if notify {
+		c.notifyViewChange()
+	}
+	c.Redraw(false)
+	return true
+}
+
+// Today 切到今天所在页; 今天所在粒度单元未被禁用时同时选中并触发回调
+// (范围模式下区间 = 今天单元 ~ 今天单元)。
 func (c *Calendar) Today() *Calendar {
 	now := time.Now()
-	c.view = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
-	today := calDay(now)
-	if !c.dateDisabled(today) {
+	old := c.view
+	c.SetViewDate(now)
+	if !c.view.Equal(old) {
+		c.notifyViewChange()
+	}
+	today := calCanonical(now, c.kind)
+	if !c.unitDisabled(today) {
 		c.sel = today
 		if c.mode == calModeRange {
 			c.rangeFrom, c.rangeTo = today, today
@@ -931,20 +1171,57 @@ func (c *Calendar) Today() *Calendar {
 // goToday 是内置"今天"页脚按钮的动作。
 func (c *Calendar) goToday() { c.Today() }
 
-// applyPreset 是预设按钮的动作: 相对今天计算并选中(范围模式一次落两端)。
+// resolvePreset 把预设解析成起止日期(未按粒度归一)。
+func (p CalendarPreset) resolve(rangeMode bool, now time.Time) (from, to time.Time, ok bool) {
+	switch {
+	case p.Fn != nil:
+		from, to = p.Fn()
+	case !p.At.IsZero():
+		from = p.At
+		to = p.AtTo
+	default:
+		base := calDay(now)
+		from = base.AddDate(0, 0, p.Days)
+		if rangeMode && p.To == 0 && p.Days != 0 {
+			to = from
+		} else {
+			to = base.AddDate(0, 0, p.To)
+		}
+	}
+	from = calDay(from)
+	to = calDay(to)
+	if from.IsZero() {
+		ok = false
+		return
+	}
+	ok = true
+	return
+}
+
+// applyPreset 是预设按钮的动作: 解析成具体起止日期, 归一到当前粒度并选中
+// (范围模式一次落两端); 落到禁用或越界日期时不提交。
 func (c *Calendar) applyPreset(p CalendarPreset) {
-	base := calDay(time.Now())
-	from := base.AddDate(0, 0, p.Days)
+	from, to, ok := p.resolve(c.mode == calModeRange, time.Now())
+	if !ok {
+		return
+	}
+	from = calCanonical(from, c.kind)
 	if c.mode == calModeRange {
-		to := base.AddDate(0, 0, p.To)
-		if p.To == 0 && p.Days != 0 {
-			to = from // 单日预设(Days 非 0、To 省略)按"起止同一天"处理
+		if to.IsZero() {
+			to = from
+		}
+		to = calCanonical(to, c.kind)
+		if from.IsZero() || to.IsZero() || c.unitDisabled(from) || c.unitDisabled(to) {
+			return
 		}
 		c.SetRange(from, to)
 		c.sel = c.rangeFrom
 		if c.onRange != nil {
 			c.onRange(c.rangeFrom, c.rangeTo)
 		}
+		return
+	}
+	if c.unitDisabled(from) {
 		return
 	}
 	c.SetSelected(from)
@@ -1110,9 +1387,102 @@ func (c *Calendar) adjustAncestors() {
 	}
 }
 
-// dateDisabled 报告某个日期是否被禁用(未设置判定函数时恒为 false)。
+// dateDisabled 报告某个日期是否被禁用(自定义判定 + min/max 边界, 按天比较)。
 func (c *Calendar) dateDisabled(d time.Time) bool {
-	return c.disabled != nil && c.disabled(d)
+	if c.disabled != nil && c.disabled(d) {
+		return true
+	}
+	day := calDay(d)
+	if !c.minDate.IsZero() && day.Before(c.minDate) {
+		return true
+	}
+	if !c.maxDate.IsZero() && day.After(c.maxDate) {
+		return true
+	}
+	return false
+}
+
+// unitDisabled 报告当前粒度下的一个可选单元是否禁用:
+//   - 边界(minDate/maxDate)按单元整段是否完全越界判断(部分重叠仍可选);
+//   - 自定义 disabled 判定对周 / 月 / 季 / 年要求整段首尾都被禁才算禁用
+//     (否则"禁用过去"会把包含今天的当前月 / 当前年整格禁掉)。
+func (c *Calendar) unitDisabled(t time.Time) bool {
+	u := calCanonical(t, c.kind)
+	if u.IsZero() {
+		return true
+	}
+	start, end := calUnitSpan(u, c.kind)
+	if !c.minDate.IsZero() && end.Before(c.minDate) {
+		return true
+	}
+	if !c.maxDate.IsZero() && start.After(c.maxDate) {
+		return true
+	}
+	if c.disabled == nil {
+		return false
+	}
+	if c.kind == DatePickerDate {
+		return c.disabled(u)
+	}
+	return c.disabled(start) && c.disabled(end)
+}
+
+// clampView 把面板页锚点规范化并夹进 minDate / maxDate 允许的页范围。
+func (c *Calendar) clampView() {
+	if c.view.IsZero() {
+		c.view = calPageAnchor(time.Now(), c.kind)
+	}
+	c.view = calPageAnchor(c.view, c.kind)
+	if !c.minDate.IsZero() {
+		if pm := calPageAnchor(c.minDate, c.kind); c.view.Before(pm) {
+			c.view = pm
+		}
+	}
+	if !c.maxDate.IsZero() {
+		if pm := calPageAnchor(c.maxDate, c.kind); c.view.After(pm) {
+			c.view = pm
+		}
+	}
+	// min > max 这种非法组合时以 min 为准(前一步可能被 max 拉回去)
+	if !c.minDate.IsZero() && !c.maxDate.IsZero() && c.minDate.After(c.maxDate) {
+		c.view = calPageAnchor(c.minDate, c.kind)
+	}
+}
+
+// canPrev / canNext 报告当前页之前 / 之后是否还有允许翻到的页(受 min/max 限制;
+// 多月并排时按整块可见的最后一个月判断下一页)。
+func (c *Calendar) canPrev() bool {
+	if c.minDate.IsZero() {
+		return true
+	}
+	return calPageAnchor(c.view, c.kind).After(calPageAnchor(c.minDate, c.kind))
+}
+
+func (c *Calendar) canNext() bool {
+	if c.maxDate.IsZero() {
+		return true
+	}
+	last := c.view
+	if !calIsGridKind(c.kind) && c.months > 1 {
+		last = c.view.AddDate(0, c.months-1, 0)
+	}
+	return calPageAnchor(last, c.kind).Before(calPageAnchor(c.maxDate, c.kind))
+}
+
+// inView 报告日期 / 粒度单元是否落在当前面板页(日/周: 可见月份块; 月/季: 可见年;
+// 年: 可见十年段)。
+func (c *Calendar) inView(d time.Time) bool {
+	if d.IsZero() {
+		return false
+	}
+	switch c.kind {
+	case DatePickerMonth, DatePickerQuarter:
+		return d.Year() == c.view.Year()
+	case DatePickerYear:
+		return calPageAnchor(d, DatePickerYear).Equal(c.view)
+	default:
+		return c.inViewMonths(d)
+	}
 }
 
 // monthAt 返回第 i 个可见月份(取 1 号)。
@@ -1163,16 +1533,149 @@ func (c *Calendar) indexAt(x, y int32) int32 {
 	return -1
 }
 
-// hitButton 判断坐标是否落在翻页按钮上: 0 = 上一月, 1 = 下一月, -1 = 都不是。
+// calGranSpec 返回月 / 季 / 年网格的列数、行数、单元数。
+func calGranSpec(kind DatePickerType) (cols, rows, count int) {
+	switch kind {
+	case DatePickerQuarter:
+		return 2, 2, 4
+	case DatePickerYear:
+		return 3, 4, 12 // 当前十年段 10 年 + 前后各 1 年(表头"上一十年 / 下一十年"的视觉过渡)
+	default:
+		return 4, 3, 12
+	}
+}
+
+// granLayout 返回网格面板(月 / 季 / 年)的布局: 起始 x/y、单元宽高、间距与列行数。
+// 面板高度沿用月历的固定基准(6 行格子高), 网格在标题下方垂直居中。
+func (c *Calendar) granLayout(g calGeom) (x0, y0, cellW, cellH, gap int32, cols, rows, count int) {
+	cols, rows, count = calGranSpec(c.kind)
+	px := func(v int32) int32 { return int32(math.Round(float64(v) * g.s)) }
+	areaTop := g.pad + g.titleH + g.gapTitle
+	h := int32(0)
+	if c.Element != nil {
+		h = c.GetHeight()
+	}
+	if h <= 0 {
+		h = c.naturalHeightFor(c.NaturalWidth())
+	}
+	areaBottom := h - g.pad - g.footH
+	gap = px(4)
+	cellH = px(40)
+	if c.kind == DatePickerQuarter {
+		gap = px(8)
+		cellH = px(52)
+	}
+	cellW = (g.monthW - gap*int32(cols-1)) / int32(cols)
+	if cellW < 12 {
+		cellW = 12
+	}
+	totalH := int32(rows)*cellH + int32(rows-1)*gap
+	y0 = areaTop + (areaBottom-areaTop-totalH)/2
+	if y0 < areaTop {
+		y0 = areaTop
+	}
+	x0 = g.monthsLeft
+	return
+}
+
+// granRect 返回第 idx 个网格单元的矩形(元素客户区坐标)。
+func (c *Calendar) granRect(idx int, g calGeom) xc.RECT {
+	x0, y0, cellW, cellH, gap, cols, _, count := c.granLayout(g)
+	if idx < 0 || idx >= count || cols <= 0 {
+		return xc.RECT{}
+	}
+	col, row := idx%cols, idx/cols
+	left := x0 + int32(col)*(cellW+gap)
+	top := y0 + int32(row)*(cellH+gap)
+	return xc.RECT{Left: left, Top: top, Right: left + cellW, Bottom: top + cellH}
+}
+
+// granCellAt 把坐标换算成网格单元索引, 不在任何单元上返回 -1。
+func (c *Calendar) granCellAt(x, y int32, g calGeom) int {
+	_, _, _, _, _, _, _, count := c.granLayout(g)
+	for i := 0; i < count; i++ {
+		if calInRect(c.granRect(i, g), x, y) {
+			return i
+		}
+	}
+	return -1
+}
+
+// granUnitAt 返回网格第 idx 个单元对应的规范日期。
+//
+//	月: 当年 1..12 月 1 日; 季: 当年 Q1..Q4 首日;
+//	年: 当前十年段前后各 1 年 + 段内 10 年(共 12 格, 归一为 1 月 1 日)。
+func (c *Calendar) granUnitAt(idx int) time.Time {
+	loc := c.view.Location()
+	y := c.view.Year()
+	switch c.kind {
+	case DatePickerMonth:
+		if idx >= 0 && idx < 12 {
+			return time.Date(y, time.Month(idx+1), 1, 0, 0, 0, 0, loc)
+		}
+	case DatePickerQuarter:
+		if idx >= 0 && idx < 4 {
+			return time.Date(y, time.Month(idx*3+1), 1, 0, 0, 0, 0, loc)
+		}
+	case DatePickerYear:
+		start := (y / 10) * 10
+		if idx >= 0 && idx < 12 {
+			return time.Date(start-1+idx, time.January, 1, 0, 0, 0, 0, loc)
+		}
+	}
+	return time.Time{}
+}
+
+// granLabel 返回网格单元的文字。
+func (c *Calendar) granLabel(d time.Time) string {
+	switch c.kind {
+	case DatePickerMonth:
+		return fmt.Sprintf("%d月", int(d.Month()))
+	case DatePickerQuarter:
+		return fmt.Sprintf("第%d季度", (int(d.Month())-1)/3+1)
+	case DatePickerYear:
+		return fmt.Sprintf("%d年", d.Year())
+	}
+	return ""
+}
+
+// granEdge 报告年份网格里的边界年(前后各 1 年, 不属于当前十年段, 文字用 muted)。
+func (c *Calendar) granEdge(idx int) bool {
+	return c.kind == DatePickerYear && (idx == 0 || idx == 11)
+}
+
+// granFocusIndex 返回焦点单元在当前网格里的下标, 不在当前页返回 -1。
+func (c *Calendar) granFocusIndex(d time.Time) int {
+	if d.IsZero() {
+		return -1
+	}
+	u := calCanonical(d, c.kind)
+	_, _, count := calGranSpec(c.kind)
+	for i := 0; i < count; i++ {
+		if c.granUnitAt(i).Equal(u) {
+			return i
+		}
+	}
+	return -1
+}
+
+// hitButton 判断坐标是否落在翻页按钮上: 0 = 上一页, 1 = 下一页, -1 = 都不是。
+// 到达 minDate / maxDate 边界时该方向返回 -1(按钮画成禁用态且不响应)。
 func (c *Calendar) hitButton(x, y int32, width int32) int32 {
 	g := c.geom()
 	if y < g.pad || y > g.pad+g.titleH {
 		return -1
 	}
 	if x >= g.pad && x < g.pad+g.cell {
+		if !c.canPrev() {
+			return -1
+		}
 		return 0
 	}
 	if x >= width-g.pad-g.cell && x < width-g.pad {
+		if !c.canNext() {
+			return -1
+		}
 		return 1
 	}
 	return -1
@@ -1242,15 +1745,17 @@ func (c *Calendar) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 		return 0
 	}
 
-	if head := c.headerHit(x, y); head >= 0 {
-		c.toggleDrop(calHeadKind(head), int(head/2))
-		return 0
+	if !calIsGridKind(c.kind) {
+		if head := c.headerHit(x, y); head >= 0 {
+			c.toggleDrop(calHeadKind(head), int(head/2))
+			return 0
+		}
 	}
 	if b := c.hitButton(x, y, c.GetWidth()); b >= 0 {
 		if b == 0 {
-			c.PrevMonth()
+			c.movePage(-1, true)
 		} else {
-			c.NextMonth()
+			c.movePage(1, true)
 		}
 		return 0
 	}
@@ -1258,6 +1763,15 @@ func (c *Calendar) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 		it := c.footer[fi]
 		if it.OnClick != nil && !it.Disabled {
 			it.OnClick()
+		}
+		return 0
+	}
+	if calIsGridKind(c.kind) {
+		if idx := c.granCellAt(x, y, c.geom()); idx >= 0 {
+			d := c.granUnitAt(idx)
+			if !c.unitDisabled(d) {
+				c.applySelect(d)
+			}
 		}
 		return 0
 	}
@@ -1273,6 +1787,14 @@ func (c *Calendar) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 			return 0 // 本月之外的格子已隐藏, 不参与点击
 		}
 	}
+	if c.kind == DatePickerWeek {
+		d = calCanonical(d, DatePickerWeek)
+		if c.unitDisabled(d) {
+			return 0
+		}
+		c.applySelect(d)
+		return 0
+	}
 	if c.dateDisabled(d) {
 		return 0
 	}
@@ -1280,10 +1802,11 @@ func (c *Calendar) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 	return 0
 }
 
-// applySelect 把 d 落成选中(点击与键盘 Enter/空格共用一套): 范围模式走 addToRange
-// 状态机, 单选模式直接落值; 两种模式都让键盘焦点跟到这一天。
+// applySelect 把 d 落成选中(点击与键盘 Enter/空格共用一套): 先归一到当前粒度,
+// 范围模式走 addToRange 状态机, 单选模式直接落值; 两种模式都让键盘焦点跟到该单元。
 func (c *Calendar) applySelect(d time.Time) {
-	c.focusDay = calDay(d)
+	d = calCanonical(d, c.kind)
+	c.focusDay = d
 	if c.mode == calModeRange {
 		c.rangeFrom, c.rangeTo = calRangeAfterClick(c.rangeFrom, c.rangeTo, d)
 		c.sel = c.rangeFrom
@@ -1303,10 +1826,18 @@ func (c *Calendar) applySelect(d time.Time) {
 }
 
 // followOutside 让单月视图跟随点到/键盘落到"本月之外"的日期(shadcn 的行为);
-// 多个月并排时不跳, 否则整块窗口会突然位移。
+// 多个月并排时不跳, 否则整块窗口会突然位移。月 / 季 / 年网格跳到单元所在页。
 func (c *Calendar) followOutside(d time.Time) {
+	if calIsGridKind(c.kind) {
+		if !c.inView(d) {
+			c.view = calPageAnchor(d, c.kind)
+			c.clampView()
+		}
+		return
+	}
 	if c.months == 1 && (d.Month() != c.view.Month() || d.Year() != c.view.Year()) {
-		c.view = time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.Local)
+		c.view = calPageAnchor(d, c.kind)
+		c.clampView()
 	}
 }
 
@@ -1343,8 +1874,8 @@ func (c *Calendar) installKeys() {
 	})
 }
 
-// onKeyDown 处理键盘网格: 方向键按 7 列移动(跨月自动翻页), PageUp/Down 换月、
-// Shift+PageUp/Down 换年, Home/End 到行首/行尾, Enter/空格选中焦点日。
+// onKeyDown 处理键盘导航: 日粒度按 7 列移动(跨月自动翻页); 周粒度按整周移动;
+// 月 / 季 / 年粒度按网格移动; PageUp/Down 翻页、Home/End 到行首尾、Enter/空格选中。
 //
 // 年/月下拉打开时方向键不抢 —— 下拉是自绘面板, 键盘留给日期网格反而会让面板卡在
 // 半开状态; 这里只在没开面板时接管。
@@ -1353,6 +1884,29 @@ func (c *Calendar) onKeyDown(wParam uintptr, pbHandled *bool) int {
 		return 0
 	}
 	shift := wapi.GetAsyncKeyState(int32(xcc.VK_Shift)) < 0
+	oldView := c.view
+	handled := false
+	switch {
+	case calIsGridKind(c.kind):
+		handled = c.keyGrid(wParam)
+	case c.kind == DatePickerWeek:
+		handled = c.keyWeek(wParam, shift)
+	default:
+		handled = c.keyDate(wParam, shift)
+	}
+	if !handled {
+		return 0
+	}
+	if !c.view.Equal(oldView) {
+		c.notifyViewChange()
+	}
+	xui.NoteKeyboard() // 键盘操作后焦点环按 focus-visible 显示
+	*pbHandled = true
+	return 0
+}
+
+// keyDate 是日粒度的键盘网格(原有行为)。
+func (c *Calendar) keyDate(wParam uintptr, shift bool) bool {
 	switch wParam {
 	case xcc.VK_Left:
 		c.focusStep(-1)
@@ -1381,29 +1935,129 @@ func (c *Calendar) onKeyDown(wParam uintptr, pbHandled *bool) int {
 	case xcc.VK_Enter, xcc.VK_Space:
 		c.activateFocusDay()
 	default:
-		return 0
+		return false
 	}
-	xui.NoteKeyboard() // 键盘操作后焦点环按 focus-visible 显示
-	*pbHandled = true
-	return 0
+	return true
 }
 
-// defaultFocusDay 返回首次进入网格的落点: 已选日期 → 今天(在可见月内时) → 视图月 1 号。
+// keyWeek 是周粒度的键盘网格: 左右 / 上下按整周移动, Home/End 到周首 / 周末,
+// PageUp/Down 换月(Shift 换年), Enter/空格选中整周。
+func (c *Calendar) keyWeek(wParam uintptr, shift bool) bool {
+	from := c.defaultFocusDay()
+	var target time.Time
+	switch wParam {
+	case xcc.VK_Left, xcc.VK_Up:
+		target = calAddUnit(from, -1, DatePickerWeek)
+	case xcc.VK_Right, xcc.VK_Down:
+		target = calAddUnit(from, 1, DatePickerWeek)
+	case xcc.VK_Home:
+		target = calCanonical(from, DatePickerWeek)
+	case xcc.VK_End:
+		target = calCanonical(from, DatePickerWeek).AddDate(0, 0, 6)
+	case xcc.VK_PageUp:
+		n := -1
+		if shift {
+			n = -12
+		}
+		target = calCanonical(calAddMonths(from, n), DatePickerWeek)
+	case xcc.VK_PageDown:
+		n := 1
+		if shift {
+			n = 12
+		}
+		target = calCanonical(calAddMonths(from, n), DatePickerWeek)
+	case xcc.VK_Enter, xcc.VK_Space:
+		c.activateFocusDay()
+		return true
+	default:
+		return false
+	}
+	c.setFocusDay(c.clampFocusUnit(target))
+	return true
+}
+
+// keyGrid 是月 / 季 / 年网格的键盘导航: 方向键按列 / 行移动, Home/End 行首尾,
+// PageUp/Down 翻一页(月 / 季翻一年, 年翻十年), Enter/空格选中。
+func (c *Calendar) keyGrid(wParam uintptr) bool {
+	from := c.defaultFocusDay()
+	cols, _, _ := calGranSpec(c.kind)
+	idx := c.granFocusIndex(from)
+	if idx < 0 {
+		idx = 0
+	}
+	pageUnits := 12
+	if c.kind == DatePickerQuarter {
+		pageUnits = 4
+	} else if c.kind == DatePickerYear {
+		pageUnits = 10
+	}
+	var target time.Time
+	switch wParam {
+	case xcc.VK_Left:
+		target = calAddUnit(from, -1, c.kind)
+	case xcc.VK_Right:
+		target = calAddUnit(from, 1, c.kind)
+	case xcc.VK_Up:
+		target = calAddUnit(from, -cols, c.kind)
+	case xcc.VK_Down:
+		target = calAddUnit(from, cols, c.kind)
+	case xcc.VK_Home:
+		target = calAddUnit(from, -(idx % cols), c.kind)
+	case xcc.VK_End:
+		target = calAddUnit(from, cols-1-(idx%cols), c.kind)
+	case xcc.VK_PageUp:
+		target = calAddUnit(from, -pageUnits, c.kind)
+	case xcc.VK_PageDown:
+		target = calAddUnit(from, pageUnits, c.kind)
+	case xcc.VK_Enter, xcc.VK_Space:
+		c.activateFocusDay()
+		return true
+	default:
+		return false
+	}
+	c.setFocusDay(c.clampFocusUnit(target))
+	return true
+}
+
+// clampFocusUnit 把键盘焦点夹进 minDate / maxDate 允许的单元范围。
+func (c *Calendar) clampFocusUnit(d time.Time) time.Time {
+	d = calCanonical(d, c.kind)
+	if !c.minDate.IsZero() {
+		if minU := calCanonical(c.minDate, c.kind); d.Before(minU) {
+			d = minU
+		}
+	}
+	if !c.maxDate.IsZero() {
+		if maxU := calCanonical(c.maxDate, c.kind); d.After(maxU) {
+			d = maxU
+		}
+	}
+	return d
+}
+
+// defaultFocusDay 返回首次进入网格的落点: 已选日期 → 今天(在当前页内时) → 页首单元。
 func (c *Calendar) defaultFocusDay() time.Time {
 	if !c.rangeFrom.IsZero() {
-		return calDay(c.rangeFrom)
+		return calCanonical(c.rangeFrom, c.kind)
 	}
 	if !c.sel.IsZero() {
-		return calDay(c.sel)
+		return calCanonical(c.sel, c.kind)
 	}
-	now := calDay(time.Now())
-	if c.inViewMonths(now) {
+	now := calCanonical(time.Now(), c.kind)
+	if c.inView(now) {
 		return now
 	}
-	return time.Date(c.view.Year(), c.view.Month(), 1, 0, 0, 0, 0, time.Local)
+	if calIsGridKind(c.kind) {
+		return c.view
+	}
+	first := c.firstViewMonth()
+	if c.kind == DatePickerWeek {
+		return calCanonical(first, DatePickerWeek)
+	}
+	return first
 }
 
-// inViewMonths 报告某天是否落在当前可见月份块里(多月并排算整块)。
+// inViewMonths 报告某天是否落在当前可见月份块里(多月并排算整块; 日 / 周粒度用)。
 func (c *Calendar) inViewMonths(d time.Time) bool {
 	first := c.firstViewMonth()
 	last := first.AddDate(0, c.months, -1)
@@ -1460,28 +2114,33 @@ func (c *Calendar) focusMonths(n int) {
 	c.setFocusDay(calAddMonths(calDay(from), n))
 }
 
-// setFocusDay 落定焦点日并保证它所在月份可见: 落在可见块之前就把视图前移,
+// setFocusDay 落定焦点日并保证它所在页可见: 落在可见块之前就把视图前移,
 // 落在之后就让它的月份成为最后一个可见月(多月并排时整块一起平移)。
 func (c *Calendar) setFocusDay(d time.Time) {
-	d = calDay(d)
-	if !c.inViewMonths(d) {
-		if d.Before(c.firstViewMonth()) {
-			c.view = time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.Local)
+	d = calCanonical(d, c.kind)
+	d = c.clampFocusUnit(d)
+	if !c.inView(d) {
+		if calIsGridKind(c.kind) {
+			c.view = calPageAnchor(d, c.kind)
+		} else if d.Before(c.firstViewMonth()) {
+			c.view = calPageAnchor(d, c.kind)
 		} else {
-			c.view = time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.Local).AddDate(0, -(c.months - 1), 0)
+			c.view = calPageAnchor(d, c.kind).AddDate(0, -(c.months - 1), 0)
 		}
+		c.clampView()
 	}
 	c.focusDay = d
 	c.Redraw(false)
 }
 
-// activateFocusDay 在焦点日上按一次"选中"(Enter/空格), 禁用日期不响应。
+// activateFocusDay 在焦点单元上按一次"选中"(Enter/空格), 禁用单元不响应。
 func (c *Calendar) activateFocusDay() {
 	d := c.focusDay
 	if d.IsZero() {
 		d = c.defaultFocusDay()
 	}
-	if c.dateDisabled(d) {
+	d = calCanonical(d, c.kind)
+	if c.unitDisabled(d) {
 		return
 	}
 	c.applySelect(d)
@@ -1514,17 +2173,35 @@ func (c *Calendar) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 		return 0
 	}
 
-	idx := c.indexAt(x, y)
-	if idx >= 0 {
-		block := int(idx / int32(calRows*7))
-		d := c.dateAtMonth(block, idx%int32(calRows*7))
-		m := c.monthAt(block)
-		if c.dateDisabled(d) || (c.hideOutside && (d.Month() != m.Month() || d.Year() != m.Year())) {
-			idx = -1 // 禁用格 / 已隐藏的 outside 格不高亮
+	idx := int32(-1)
+	if calIsGridKind(c.kind) {
+		if gi := c.granCellAt(x, y, c.geom()); gi >= 0 {
+			if !c.unitDisabled(c.granUnitAt(gi)) {
+				idx = int32(gi)
+			}
+		}
+	} else {
+		idx = c.indexAt(x, y)
+		if idx >= 0 {
+			block := int(idx / int32(calRows*7))
+			d := c.dateAtMonth(block, idx%int32(calRows*7))
+			if c.kind == DatePickerWeek {
+				if c.unitDisabled(calCanonical(d, DatePickerWeek)) {
+					idx = -1
+				}
+			} else {
+				m := c.monthAt(block)
+				if c.dateDisabled(d) || (c.hideOutside && (d.Month() != m.Month() || d.Year() != m.Year())) {
+					idx = -1 // 禁用格 / 已隐藏的 outside 格不高亮
+				}
+			}
 		}
 	}
 	btn := c.hitButton(x, y, c.GetWidth())
 	head := c.headerHit(x, y)
+	if calIsGridKind(c.kind) {
+		head = -1
+	}
 	foot := c.footHit(x, y)
 	if foot >= 0 {
 		it := c.footer[foot]
@@ -1617,11 +2294,20 @@ func (c *Calendar) dropBase() time.Time {
 	return c.monthAt(c.dropMonth)
 }
 
-// rebuildDropVals 按当前类型生成下拉项: 月 1..12, 年 = 设定范围或视图年 ±50。
+// rebuildDropVals 按当前类型生成下拉项: 月 1..12(受 min/max 年月限制),
+// 年 = 设定范围或视图年 ±50(同样被 min/max 夹住)。
 func (c *Calendar) rebuildDropVals() {
 	if c.dropKind == calDropMonth {
+		base := c.dropBase()
+		from, to := 1, 12
+		if !c.minDate.IsZero() && base.Year() == c.minDate.Year() && int(c.minDate.Month()) > from {
+			from = int(c.minDate.Month())
+		}
+		if !c.maxDate.IsZero() && base.Year() == c.maxDate.Year() && int(c.maxDate.Month()) < to {
+			to = int(c.maxDate.Month())
+		}
 		c.dropVals = c.dropVals[:0]
-		for m := 1; m <= 12; m++ {
+		for m := from; m <= to; m++ {
 			c.dropVals = append(c.dropVals, m)
 		}
 		return
@@ -1631,14 +2317,20 @@ func (c *Calendar) rebuildDropVals() {
 	if c.yearFrom == 0 && c.yearTo == 0 {
 		from, to = base.Year()-50, base.Year()+50
 	}
+	if !c.minDate.IsZero() && c.minDate.Year() > from {
+		from = c.minDate.Year()
+	}
+	if !c.maxDate.IsZero() && c.maxDate.Year() < to {
+		to = c.maxDate.Year()
+	}
 	c.dropVals = c.dropVals[:0]
 	for y := from; y <= to; y++ {
 		c.dropVals = append(c.dropVals, y)
 	}
 }
 
-// applyDrop 把下拉的选中值落到"被点的那一块"的显示月份上(不动选中日期)。
-// 多个月时通过回推 view 让目标块正好显示选中的年月。
+// applyDrop 把下拉的选中值落到"被点的那一块"的显示页上(不动选中日期),
+// 并夹进 min/max 页范围; 页有实际变化时触发 OnViewChange。
 func (c *Calendar) applyDrop(v int) {
 	base := c.dropBase()
 	var target time.Time
@@ -1647,7 +2339,12 @@ func (c *Calendar) applyDrop(v int) {
 	} else {
 		target = time.Date(base.Year(), time.Month(v), 1, 0, 0, 0, 0, time.Local)
 	}
-	c.view = target.AddDate(0, -c.dropMonth, 0)
+	old := c.view
+	c.view = calPageAnchor(target, c.kind).AddDate(0, -c.dropMonth, 0)
+	c.clampView()
+	if !c.view.Equal(old) {
+		c.notifyViewChange()
+	}
 }
 
 // dropText 返回下拉项显示文本。
@@ -1834,19 +2531,24 @@ func (c *Calendar) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 	g := c.geom()
 	titleTop := p.Rc.Top + g.pad
-	c.ringOn = false // 焦点环由 paintDay 记矩形、所在月份块末尾统一画
+	c.ringOn = false // 焦点环由 paintDay / paintGranCell 记矩形、所在块末尾统一画
 
 	// 翻页按钮位于整块日历的左右两端(shadcn 的 nav 横跨所有月份)。
+	prevOn, nextOn := c.canPrev(), c.canNext()
 	prev := xc.RECT{Left: p.Rc.Left + g.pad, Top: titleTop, Right: p.Rc.Left + g.pad + g.cell, Bottom: titleTop + g.titleH}
 	next := xc.RECT{Left: p.Rc.Right - g.pad - g.cell, Top: titleTop, Right: p.Rc.Right - g.pad, Bottom: titleTop + g.titleH}
-	c.paintNavButton(p, t, g, prev, calHoverPrev, c.hoverBtn == 0, icons.IconChevronLeft)
-	c.paintNavButton(p, t, g, next, calHoverNext, c.hoverBtn == 1, icons.IconChevronRight)
+	c.paintNavButton(p, t, g, prev, calHoverPrev, c.hoverBtn == 0 && prevOn, prevOn, icons.IconChevronLeft)
+	c.paintNavButton(p, t, g, next, calHoverNext, c.hoverBtn == 1 && nextOn, nextOn, icons.IconChevronRight)
 
-	// 每个月块: 标题(年月下拉)+ 星期行 + 日期网格。
 	c.hdrYear = c.hdrYear[:0]
 	c.hdrMonth = c.hdrMonth[:0]
-	for i := 0; i < c.months; i++ {
-		c.paintMonth(p, t, g, i)
+	if calIsGridKind(c.kind) {
+		c.paintGrid(p, t, g)
+	} else {
+		// 每个月块: 标题(年月下拉)+ 星期行 + 日期网格。
+		for i := 0; i < c.months; i++ {
+			c.paintMonth(p, t, g, i)
+		}
 	}
 
 	// ---- 页脚 ----
@@ -1857,10 +2559,13 @@ func (c *Calendar) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	return 0
 }
 
-// paintNavButton 画标题行左右两端的换月按钮(ghost size-8, 悬停 bg-accent)。
-func (c *Calendar) paintNavButton(p *xui.Painter, t *xui.Theme, g calGeom, rc xc.RECT, key int32, active bool, icon string) {
-	if hv := xui.HoverItem(c.Handle, key, active); hv > 0 {
-		p.FillRound(&rc, t.Accent.ScaleAlpha(hv), t.RadiusSm())
+// paintNavButton 画标题行左右两端的翻页按钮(ghost size-8, 悬停 bg-accent);
+// enabled=false 时按到界禁用画成半透明 muted 且不响应悬停。
+func (c *Calendar) paintNavButton(p *xui.Painter, t *xui.Theme, g calGeom, rc xc.RECT, key int32, active, enabled bool, icon string) {
+	if enabled {
+		if hv := xui.HoverItem(c.Handle, key, active); hv > 0 {
+			p.FillRound(&rc, t.Accent.ScaleAlpha(hv), t.RadiusSm())
+		}
 	}
 	iconSize := int32(math.Round(16 * g.s))
 	ir := xc.RECT{
@@ -1869,7 +2574,11 @@ func (c *Calendar) paintNavButton(p *xui.Painter, t *xui.Theme, g calGeom, rc xc
 		Right:  rc.Left + (rc.Right-rc.Left+iconSize)/2,
 		Bottom: rc.Top + (rc.Bottom-rc.Top+iconSize)/2,
 	}
-	p.Icon(icon, &ir, t.Foreground, 2)
+	col := t.Foreground
+	if !enabled {
+		col = t.MutedForeground.ScaleAlpha(0.5)
+	}
+	p.Icon(icon, &ir, col, 2)
 }
 
 // paintMonth 画第 i 个月: 标题行(年月热区)、星期行、6×7 日期网格与周数列。
@@ -1936,7 +2645,11 @@ func (c *Calendar) paintMonth(p *xui.Painter, t *xui.Theme, g calGeom, i int) {
 			Right:  blockX + g.weekW + (col+1)*g.cell,
 			Bottom: g.gridTop + row*(g.cell+g.rowGap) + g.cell + p.Rc.Top,
 		}
-		c.paintDay(p, t, g, month, d, rc, int32(i)*int32(calRows*7)+idx, now)
+		key := int32(i)*int32(calRows*7) + idx
+		if c.kind == DatePickerWeek {
+			key = int32(i)*int32(calRows) + row // 整周共用一条 hover 过渡
+		}
+		c.paintDay(p, t, g, month, d, rc, key, now, int32(i), row, col)
 	}
 
 	// focus-visible:ring-3 ring-ring/50 —— 画在整块网格之后, 免得被后面的格子盖住。
@@ -2012,7 +2725,12 @@ func (c *Calendar) paintHeadLabel(p *xui.Painter, t *xui.Theme, g calGeom, rc xc
 
 // paintDay 画一个日期格: 范围色带 / 选中实心 / 今天 / 悬停 / 禁用 / 删除线。
 // month 是格子所属的月份块(多个月时 outside 判定必须按各自的块来)。
-func (c *Calendar) paintDay(p *xui.Painter, t *xui.Theme, g calGeom, month time.Time, d time.Time, rc xc.RECT, key int32, now time.Time) {
+// 周粒度走 paintWeekDay(整行选择 / 悬停)。
+func (c *Calendar) paintDay(p *xui.Painter, t *xui.Theme, g calGeom, month time.Time, d time.Time, rc xc.RECT, key int32, now time.Time, block, row, col int32) {
+	if c.kind == DatePickerWeek {
+		c.paintWeekDay(p, t, g, month, d, rc, key, now, block, row, col)
+		return
+	}
 	inMonth := d.Month() == month.Month() && d.Year() == month.Year()
 	if c.hideOutside && !inMonth {
 		return
@@ -2104,6 +2822,210 @@ func (c *Calendar) paintDay(p *xui.Painter, t *xui.Theme, g calGeom, month time.
 		midY := rc.Top + (rc.Bottom-rc.Top)/2
 		p.Line(rc.Left+padding, midY, rc.Right-padding, midY, fore, 1)
 	}
+}
+
+// paintWeekDay 画周粒度下的一个日期格: 选中 / 范围 / 悬停 / 焦点环都按整行(一周).
+// 单格只负责铺整周填充的一段(行首 / 行尾取外圆角), 于是整行看起来是一条圆角条。
+func (c *Calendar) paintWeekDay(p *xui.Painter, t *xui.Theme, g calGeom, month time.Time, d time.Time, rc xc.RECT, key int32, now time.Time, block, row, col int32) {
+	inMonth := d.Month() == month.Month() && d.Year() == month.Year()
+	if c.hideOutside && !inMonth {
+		return
+	}
+	wk := calCanonical(d, DatePickerWeek)
+	dis := c.unitDisabled(wk)
+	isToday := calSameDay(d, calDay(now))
+	if c.hasFocus && !c.focusDay.IsZero() && calSameUnit(c.focusDay, wk, DatePickerWeek) {
+		if !c.ringOn {
+			c.ringRect, c.ringOn = rc, true
+		} else {
+			if rc.Left < c.ringRect.Left {
+				c.ringRect.Left = rc.Left
+			}
+			if rc.Right > c.ringRect.Right {
+				c.ringRect.Right = rc.Right
+			}
+			if rc.Top < c.ringRect.Top {
+				c.ringRect.Top = rc.Top
+			}
+			if rc.Bottom > c.ringRect.Bottom {
+				c.ringRect.Bottom = rc.Bottom
+			}
+		}
+	}
+	half := func(c0 xui.Color) xui.Color { return c0.ScaleAlpha(0.5) }
+	isSel, isStart, isEnd, inRange := false, false, false, false
+	if c.mode == calModeRange {
+		from := calCanonical(c.rangeFrom, DatePickerWeek)
+		to := calCanonical(c.rangeTo, DatePickerWeek)
+		isStart = !c.rangeFrom.IsZero() && wk.Equal(from)
+		isEnd = !c.rangeTo.IsZero() && wk.Equal(to)
+		inRange = !c.rangeFrom.IsZero() && !c.rangeTo.IsZero() && !wk.Before(from) && !wk.After(to)
+	} else {
+		isSel = !c.sel.IsZero() && calSameUnit(wk, c.sel, DatePickerWeek)
+	}
+	endpoint := isSel || isStart || isEnd
+	corners := xui.Corners{}
+	if col == 0 {
+		corners.TopLeft, corners.BottomLeft = t.RadiusSm(), t.RadiusSm()
+	}
+	if col == 6 {
+		corners.TopRight, corners.BottomRight = t.RadiusSm(), t.RadiusSm()
+	}
+	// 范围中段整行铺 muted 色带; 端点 / 选中整行铺 primary
+	if inRange && !endpoint {
+		band := t.Muted
+		if dis {
+			band = half(t.Muted)
+		}
+		p.FillRoundCorners(&rc, band, corners)
+	}
+	hoverRow := -1
+	if c.hoverIdx >= 0 {
+		hb := int(c.hoverIdx) / int(calRows*7)
+		hr := (int(c.hoverIdx) % int(calRows*7)) / 7
+		if hb == int(block) {
+			hoverRow = hr
+		}
+	}
+	hv := xui.HoverItem(c.Handle, key, hoverRow == int(row) && !dis)
+	switch {
+	case endpoint && dis:
+		p.FillRoundCorners(&rc, half(t.Primary), corners)
+	case endpoint:
+		p.FillRoundCorners(&rc, t.Primary, corners)
+	case inRange:
+		// 中段色带上面不再叠悬停 / 今天
+	case isToday && dis:
+		p.FillRound(&rc, half(t.Accent), t.RadiusSm())
+	case isToday:
+		p.FillRound(&rc, t.Accent, t.RadiusSm())
+	case !dis && hv > 0:
+		p.FillRoundCorners(&rc, t.Accent.ScaleAlpha(hv), corners)
+	}
+	fore := t.Foreground
+	switch {
+	case dis && endpoint:
+		fore = half(t.PrimaryForeground)
+	case endpoint:
+		fore = t.PrimaryForeground
+	case dis:
+		fore = half(t.MutedForeground)
+	case inRange:
+		fore = t.Foreground
+	case isToday:
+		fore = t.AccentForeground
+	case !inMonth:
+		fore = t.MutedForeground
+	}
+	p.Text(strconv.Itoa(d.Day()), &rc, fore, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter)
+}
+
+// paintGrid 画月 / 季 / 年粒度的网格面板: 居中标题 + 3×4 / 2×2 单元网格,
+// 选中 / 今天 / 悬停 / 禁用沿用日期格同一套令牌与圆角。
+func (c *Calendar) paintGrid(p *xui.Painter, t *xui.Theme, g calGeom) {
+	// 标题: 年月粒度显示年份, 年粒度显示十年段
+	title := fmt.Sprintf("%d年", c.view.Year())
+	if c.kind == DatePickerYear {
+		start := (c.view.Year() / 10) * 10
+		title = fmt.Sprintf("%d年 - %d年", start, start+9)
+	}
+	fBold := xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: g.fontPx(t.FontDefault.Size), Bold: true})
+	if fBold != 0 {
+		p.Draw.SetFont(fBold)
+	}
+	capL := p.Rc.Left + g.pad + g.cell
+	capR := p.Rc.Right - g.pad - g.cell
+	if capR > capL {
+		trc := xc.RECT{Left: capL, Top: p.Rc.Top + g.pad, Right: capR, Bottom: p.Rc.Top + g.pad + g.titleH}
+		p.Text(title, &trc, t.Foreground, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter)
+	}
+
+	f := xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: g.fontPx(t.FontDefault.Size)})
+	if f != 0 {
+		p.Draw.SetFont(f)
+	}
+	_, _, count := calGranSpec(c.kind)
+	for i := 0; i < count; i++ {
+		d := c.granUnitAt(i)
+		rc := c.granRect(i, g)
+		rc.Left += p.Rc.Left
+		rc.Right += p.Rc.Left
+		rc.Top += p.Rc.Top
+		rc.Bottom += p.Rc.Top
+		c.paintGranCell(p, t, d, rc, int32(i), i)
+	}
+	if c.ringOn {
+		c.ringOn = false
+		if xui.FocusedByKeyboard() {
+			halo := xc.RECT{
+				Left:   c.ringRect.Left - 2,
+				Top:    c.ringRect.Top - 2,
+				Right:  c.ringRect.Right + 2,
+				Bottom: c.ringRect.Bottom + 2,
+			}
+			p.StrokeRound(&halo, t.Ring.WithAlpha(128), t.RadiusSm()+2, 3)
+		}
+	}
+}
+
+// paintGranCell 画月 / 季 / 年网格里的一个单元。
+func (c *Calendar) paintGranCell(p *xui.Painter, t *xui.Theme, d time.Time, rc xc.RECT, key int32, idx int) {
+	dis := c.unitDisabled(d)
+	isToday := calSameUnit(d, time.Now(), c.kind)
+	isSel, isStart, isEnd, inRange := false, false, false, false
+	if c.mode == calModeRange {
+		from := calCanonical(c.rangeFrom, c.kind)
+		to := calCanonical(c.rangeTo, c.kind)
+		isStart = !c.rangeFrom.IsZero() && calSameUnit(d, from, c.kind)
+		isEnd = !c.rangeTo.IsZero() && calSameUnit(d, to, c.kind)
+		u := calCanonical(d, c.kind)
+		inRange = !c.rangeFrom.IsZero() && !c.rangeTo.IsZero() && !u.Before(from) && !u.After(to)
+	} else {
+		isSel = !c.sel.IsZero() && calSameUnit(d, c.sel, c.kind)
+	}
+	endpoint := isSel || isStart || isEnd
+	half := func(c0 xui.Color) xui.Color { return c0.ScaleAlpha(0.5) }
+	if c.hasFocus && !c.focusDay.IsZero() && calSameUnit(c.focusDay, d, c.kind) {
+		c.ringRect, c.ringOn = rc, true
+	}
+	if inRange && !endpoint {
+		band := t.Muted
+		if dis {
+			band = half(t.Muted)
+		}
+		p.FillRound(&rc, band, t.RadiusSm())
+	}
+	hv := xui.HoverItem(c.Handle, key, c.hoverIdx == key && !dis)
+	switch {
+	case endpoint && dis:
+		p.FillRound(&rc, half(t.Primary), t.RadiusSm())
+	case endpoint:
+		p.FillRound(&rc, t.Primary, t.RadiusSm())
+	case inRange:
+		// 中段 muted 底
+	case isToday && dis:
+		p.FillRound(&rc, half(t.Accent), t.RadiusSm())
+	case isToday:
+		p.FillRound(&rc, t.Accent, t.RadiusSm())
+	case !dis && hv > 0:
+		p.FillRound(&rc, t.Accent.ScaleAlpha(hv), t.RadiusSm())
+	}
+	fore := t.Foreground
+	switch {
+	case dis && endpoint:
+		fore = half(t.PrimaryForeground)
+	case endpoint:
+		fore = t.PrimaryForeground
+	case dis:
+		fore = half(t.MutedForeground)
+	case inRange:
+		fore = t.Foreground
+	case isToday:
+		fore = t.AccentForeground
+	case c.granEdge(idx):
+		fore = t.MutedForeground
+	}
+	p.Text(c.granLabel(d), &rc, fore, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter)
 }
 
 // paintFooter 画页脚: 1px 分隔线(卡片全宽) + 水平居中、可换行的一组项。
