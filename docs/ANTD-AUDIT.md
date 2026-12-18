@@ -15,6 +15,8 @@
 | # | Ant Design 组件 | 文档 | 本库对应 | 状态 | 备注 |
 |---:|---|---|---|---|---|
 | 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 已落地 | 见第二节; P0 单选核心 + P1 搜索 + P2 多选 + 动态加载 / 内嵌面板全部落地 |
+| 2 | AutoComplete 自动完成 | [auto-complete-cn](https://ant.design/components/auto-complete-cn) | `autocomplete`(新建，复用 `combobox` 弹层 / 过滤) | 待实现 | 见第三节; 自由文本 + 实时建议 + 选中回填 |
+| 3 | Checkbox 多选框 | [checkbox-cn](https://ant.design/components/checkbox-cn) | `checkbox`(已有 Checkbox / CheckboxGroup) | 部分落地 | 见第四节; 既有覆盖核心三态与组联动，待补批量选项 / 横向布局 / 禁用计数 / 焦点回调 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -189,6 +191,274 @@ func NewCascaderPanel(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *
 - 分隔线 / 空白 / 列容器点击不出现原生焦点框。
 - `Field` 必填与校验联动(`FieldValue` / `SetFieldState`)。
 - `registry.json` 登记为 `cascader`(kebab-case), 逐组件单独安装 + `go build ./ui` 通过; demo 新增页面。
+
+## 三、AutoComplete
+
+### 3.1 结论
+
+antd AutoComplete 是**带建议列表的自由文本输入框**：输入文字本身就是值，下拉只作辅助输入（不要求从候选中选择）；输入即过滤、选中建议回填输入框、默认高亮首项。antd 页头就点明与 Select 的区别 —— Select 关键词是"选择"，AutoComplete 关键词是"输入"。
+
+本库现有 `combobox` 的两个形态恰好各覆盖一半：`WithComboboxInput` 输入即过滤，但要求从条目选中（关闭 / 失焦恢复已选标签，未提交的过滤词不保留）；`WithComboboxEditable` 接受任意文字，但不搜索、不过滤。两者都没有"自由输入 + 实时建议 + 选中回填"的组合语义。结论：**新增 `autocomplete` 组件**（不塞进 Combobox 的已有形态，避免三种值语义互相牵连），弹层 / 条目 / 滚动 / 过滤 / 裸输入框复用 `combobox` 闭包，视觉按 shadcn Input（输入框）+ Combobox（弹层 / 条目）。核心 P0 项定为待实现，P1 增强随同批排期。
+
+### 3.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| AC1 | 自由文本 + 建议 | 输入框可自由输入，输入文本即值；下拉只是建议，可自由输入而不选任何候选 | 新增 `autocomplete`；值始终是输入框文本，失焦 / Esc 不回退输入；与 `combobox` 的"必须从候选选择"区分 | P0 | 待实现 |
+| AC2 | 输入过滤 | `filterOption` 默认开启，可传 `(inputValue, option) => bool`；输入时触发 `onSearch`，选中建议不触发 | 默认大小写不敏感包含匹配 `Value` / `Text`；`WithAutoCompleteFilter(fn)` 自定义、`WithAutoCompleteFilterOff()` 关闭（配合 `OnSearch` 预筛）；`OnSearch` 只在键入时触发 | P0 | 待实现 |
+| AC3 | 选项与回填 | `options: {label, value}[]`，支持分组与自定义 label（图标 / 双行）；选中后把值回填输入框并触发 `onSelect` / `onChange` | 复用 `SelectItem{Value, Text, Icon, Disabled}` / `SelectGroup`；`Text` 只作弹层显示（可带图标），`Value` 是回填输入框与 `Value()` / `OnChange` 的文本（`Text` 空回落 `Value`）；禁用项置灰不可选 | P0 | 待实现 |
+| AC4 | 键盘与默认高亮 | ↑↓ 移动（跳过禁用）、Enter 选中高亮项、Esc 关闭；`defaultActiveFirstOption` 默认 true：打开 / 过滤后默认高亮首项，Enter 直接选首项 | 原样吸收；`WithAutoCompleteAutoHighlight(false)` 关闭预亮（打开 / 过滤后不自动高亮，↓ 才点亮）；输入框内 Home/End / 退格保留光标行为，不抢 | P0 | 待实现 |
+| AC5 | 开合与空数据 | `open` / `defaultOpen` / `onOpenChange`；`options` 为空时即使 `open=true` 也不显示下拉（FAQ） | `Open` / `Close` / `IsOpen` + `WithAutoCompleteDefaultOpen()` + `OnOpenChange`；原始候选为空时点击 / 聚焦 / `Open()` 都不弹层；过滤到 0 条则显示空态而非关闭（区分"无候选"与"无匹配"） | P0 | 待实现 |
+| AC6 | 清除 | `allowClear` 默认 false；有值时显示清除钮，点击清空输入并触发 `onClear`，不展开下拉 | `WithAutoCompleteClear()` + `OnClear`；有文字且悬停 / 聚焦时右侧显示 ×（同 Combobox 清除钮）；点击只清值不开层，焦点留在输入框 | P1 | 待实现 |
+| AC7 | backfill | `backfill` 默认 false；键盘选择时把高亮项回填到输入框 | `WithAutoCompleteBackfill()`；↑↓ 只把高亮项的 `Value` 临时回填进输入框（不触发 `OnChange` / `OnSearch`，也不按回填文本重过滤）；Enter 才落值，Esc / 关闭恢复原输入 | P1 | 待实现 |
+| AC8 | 空态 | `notFoundContent` 自定义下拉列表为空时的内容 | `WithAutoCompleteEmptyText`，默认 `没有找到结果。`（同 Combobox / Cascader）；居中、text-sm、muted、高 40 | P1 | 待实现 |
+| AC9 | 查询模式 | 确定类目（分组 + 固定宽弹层，如邮箱补全）、不确定类目（`onSearch` 里按关键词生成 options） | 由 `OnSearch` + `SetItems` / `SetGroups` + 分组 + 弹层宽度选项组合支持；补两张 demo 卡验证（`OnSearch` 替换数据源后按当前输入重新过滤，需精确候选时用 `WithAutoCompleteFilterOff`） | P1 | 待实现 |
+| AC10 | 事件 | `onChange(value)`（输入或选中时）、`onSelect(value, option)`、`onSearch(value)`、`onClear`、`onFocus` / `onBlur`；FAQ：受控值要用 `onChange`，不要用 `onSearch` 控值 | 吸收为 `OnChange(string)` / `OnSelect(SelectItem)` / `OnSearch(string)` / `OnClear(func())` / `OnFocus(func())` / `OnBlur(func())`；`SetValue` 程序化写入不触发回调；`OnChange` 是值权威，`OnSearch` 只通知搜索词变化 | P1 | 待实现 |
+| AC11 | 尺寸 / 校验 / 禁用 | `size` 三档、`status: error/warning`、`disabled` | 只取 default 32 / sm 28、`WithAutoCompleteInvalid()`（destructive 边框 + 红环）、`WithAutoCompleteDisabled()`、Field 集成（`SetFieldState` / `FieldValue`） | P1 | 待实现 |
+| AC12 | 弹层宽度与定位 | `popupMatchSelectWidth` 默认 true（最小宽 = 输入框宽，可随内容加宽；示例也传固定像素宽 252 / 500） | 默认下限 = 触发区宽、内容更宽则加宽；`WithAutoCompletePopupWidth(px)` 固定宽；定位复用 `popoverPanel`（下方优先 / 放不下上翻 / 夹进工作区，同 Combobox） | P1 | 待实现 |
+
+### 3.3 不搬
+
+- **antd 视觉**：`#e6f4ff` 选中底、600 字重、32 条目高、`filled / borderless / underlined` 变体、`size=large`、自定义 `clearIcon` 底色 —— 全部换成 shadcn 令牌（Input + Combobox 弹层）。
+- **React / DOM 专属 API**：`children` 嵌入任意输入控件（`Input.TextArea` / `Input.Search` 等）、`popupRender`、`classNames / styles` 语义 DOM、`getPopupContainer`、`prefix / suffix` ReactNode、`onInputKeyDown` / `onPopupScroll` 原生事件透传、已废弃的 `dataSource` —— Go 侧无对应物；多行建议输入形态暂不做（后续要可另开 TextArea 变体）。
+- **虚拟滚动 `virtual`**：建议列表用 ScrollArea，全量建行、列表上限 300（同 Combobox / Cascader）；不做虚拟滚动。
+- **`status: warning`**：shadcn 只有 `aria-invalid`（destructive），不做 warning。
+- **多选 / 强制选择**：antd AutoComplete 本身不支持多选；需要多选 chips 用 `combobox`，需要"必须从候选中选"用 `combobox` 输入形态，不在 AutoComplete 上加约束。
+
+### 3.4 shadcn 映射
+
+```
+┌────────────────────────────────┬───┐
+│ 输入框文字（自由输入，即值）      │ × │ ← Input 同款；有文字且悬停 / 聚焦才显清除钮
+├────────────────────────────────┴───┤
+│ 建议 A                             │ ← ComboboxItem: h-7 / rounded-md / px-1.5 / text-sm
+│ 分组标题                           │ ← ComboboxLabel: 24 高 / text-xs / muted
+│ 建议 B（禁用，置灰）                │
+├────────────────────────────────────┤
+│ 没有找到结果。                      │ ← 空态 40 高；原始候选为空时整层不弹
+└────────────────────────────────────┘
+```
+
+| 部位 | 规格 |
+|---|---|
+| 输入框 | 同 Input / Combobox 输入形态：h-8 / sm h-7、rounded-lg、border-input、bg-transparent、px-2.5、text-sm、占位符 muted；focus-visible 边框 Ring + ring-3 ring-ring/50；invalid destructive 边框 + 红环；disabled opacity-50；无下拉箭头，右端只留清除钮 |
+| 弹层 | 复用 `popoverPanel`：bg-popover、rounded-lg、foreground/10 ring、shadow-md、四周 p-1；无搜索行（输入框就是触发区）；列表上限 300；默认与触发区同宽或更宽 |
+| 条目 | 同 ComboboxItem：h-7、rounded-md、px-1.5、text-sm；高亮行 Accent 浅底；图标 16；当前文本等于条目 `Value` 时右侧 Check；禁用 opacity-50 且不高亮 |
+| 分组标签 | 同 ComboboxLabel：h-6、px-2、text-xs、muted |
+| 清除钮 | 同 Combobox 清除钮：X 图标 16、右侧 8、24 命中块；有文字且悬停 / 聚焦才显示 |
+| 空态 | 同 Combobox 空态：高 40、居中、text-sm、muted |
+| 分隔 / 图标 / 空白 | 纯装饰元素必须 `EnableMouseThrough(true)` + `EnableFocus(false)` + `EnableDrawFocus(false)`（见 DESIGN 210） |
+
+### 3.5 建议 API
+
+```go
+type AutoComplete struct { ... }
+
+func NewAutoComplete(x, y, cx, cy int32, hParent int, opts ...AutoCompleteOption) *AutoComplete
+// cy 传 0 用尺寸档高度（32 / 28）；cx 传 0 按最小宽 200 起
+
+// 数据 / 值
+WithAutoCompleteItems(items []SelectItem)
+WithAutoCompleteGroups(groups []SelectGroup)
+WithAutoCompleteValue(s string)      // 初始文本（对应 defaultValue / value）
+WithAutoCompletePlaceholder(s string)
+WithAutoCompleteEmptyText(s string)  // notFoundContent，默认 "没有找到结果。"
+
+// 行为
+WithAutoCompleteFilter(fn func(input string, item SelectItem) bool) // 默认大小写不敏感包含 Value / Text
+WithAutoCompleteFilterOff()                                          // 关闭内置过滤，候选由 OnSearch / SetItems 决定
+WithAutoCompleteAutoHighlight(on bool)                               // defaultActiveFirstOption，默认 true
+WithAutoCompleteBackfill()                                           // backfill，默认 false
+WithAutoCompleteClear()                                              // allowClear，默认 false
+WithAutoCompleteDefaultOpen()                                        // defaultOpen
+WithAutoCompletePopupWidth(px int32)                                 // popupMatchSelectWidth：0 跟随触发区，>0 固定宽
+WithAutoCompleteSize(SelectSize)                                     // default 32 / sm 28
+WithAutoCompleteInvalid()
+WithAutoCompleteDisabled()
+
+// 方法
+Value() string
+SetValue(s string) *AutoComplete // 程序化回写输入框，不触发 OnChange / OnSearch
+SetItems(items []SelectItem) *AutoComplete
+SetGroups(groups []SelectGroup) *AutoComplete
+Open() / Close() / IsOpen()
+OnChange(fn func(value string)) *AutoComplete    // 输入变化、选中回填或清空导致文本实际变化时
+OnSearch(fn func(value string)) *AutoComplete    // 仅用户键入触发（选中建议 / 清空不触发）
+OnSelect(fn func(item SelectItem)) *AutoComplete // 点击 / Enter 选中建议
+OnClear(fn func()) *AutoComplete
+OnOpenChange(fn func(open bool)) *AutoComplete
+OnFocus(fn func()) / OnBlur(fn func()) *AutoComplete
+SetInvalid(bool) / SetDisabled(bool)
+SetFieldState(invalid, disabled bool) // Field 集成
+FieldValue() string                   // 当前输入文本，供 Field 必填校验
+FitWidth()
+```
+
+### 3.6 交互与键盘
+
+- **值模型**：输入框文字即值。键入触发 `OnChange(value)`（文本变化时）与 `OnSearch(value)`；选中建议回填 `item.Value` 触发 `OnSelect(item)`，文本变化时再触发 `OnChange(value)`，**不触发 `OnSearch`**；清空触发 `OnChange("")` 与 `OnClear`，不触发 `OnSearch`；程序化 `SetValue` 不触发任何回调。
+- **打开**：点击 / 聚焦输入框或按 `↓` 展开全部建议并默认高亮首项（`AutoHighlight` 默认开）；输入即过滤并保持 / 展开弹层；原始候选为空时点击 / 聚焦 / `Open()` 都不弹（对应 antd FAQ）。
+- **过滤**：默认大小写不敏感包含匹配 `Value` 与 `Text`；可换自定义函数或关闭内置过滤。禁用项保留在列表里但置灰，键盘移动 / 默认高亮都跳过；过滤到 0 条但原始候选非空时显示空态行，弹层不关；输入清空回到全部候选（除非 `OnSearch` 回调已 `SetItems(nil)`）。
+- **选中**：鼠标悬停高亮（同上，跳过禁用），点击或 `Enter` 选中高亮项 → 输入框回填 `item.Value`、弹层关闭、焦点留在输入框；无高亮时 `Enter` 不选任何项（保留已输入文本）。选中后不强制输入文本继续过滤。
+- **关闭与失焦**：点外部 / `Tab` 失焦 / `Esc` / `Close()` 只关闭弹层，已输入文本保留并已是值；`Esc` 不回退文本（区别于 Combobox 输入形态的 Esc 清值 / 恢复语义）。`OnOpenChange` 只在状态真正变化时通知。
+- **backfill**：开启时键盘 `↑↓` 把高亮项的 `Value` 临时写入输入框（不触发 `OnChange` / `OnSearch`，也不按回填后的文本重新过滤，候选保持回填前的结果）；`Enter` 落值；`Esc` / 失焦 / 关闭恢复回填前的输入文本并关闭弹层。
+- **清除**：`allowClear` 开启且文本非空时，悬停 / 聚焦显示 ×；点击只清空文本并收起弹层，不重新展开建议，焦点留在输入框。清除钮命中优先于"点输入框展开"。
+- **空态与查询模式**：空态文案可配；确定类目用分组 + 固定弹层宽（如邮箱补全），不确定类目在 `OnSearch` 里同步 `SetItems` / `SetGroups`（新数据按当前输入重新过滤；返回与输入无关的精确候选时配 `WithAutoCompleteFilterOff`）。
+- **键盘**：`↑↓` 循环移动（跳过禁用）、`Home / End` 保留输入框光标行为、`Enter` 选中高亮项或保留文本、`Esc` 关弹层、`Tab` 离开输入框并关弹层；输入框内退格 / 光标移动不被抢。
+- **受控与 IME**：`OnChange` 是值权威，`OnSearch` 只作搜索词通知；不要用 `OnSearch` 反向控值（对应 antd FAQ 的受控 onSearch 问题）。文字由原生 Edit 承载，中文 IME 组合同样以提交后的文本走 `OnChange` / 过滤。
+
+### 3.7 落地批次
+
+1. **批次 A(P0 核心)** — 待实现: 新建 `autocomplete.go` 并在 `registry.json` 登记；输入框外壳（复用 Combobox 输入形态裸 Edit）、建议弹层、自由文本值模型、默认 / 自定义 / 关闭过滤、默认高亮与键盘、开合与空数据规则、`OnChange` / `OnSearch` / `OnSelect`、禁用 / invalid / Field、默认同宽与定位。
+2. **批次 B(P1 增强)** — 待实现: `allowClear` / `OnClear`、`backfill`、`EmptyText`、`DefaultOpen` / `OnOpenChange`、弹层固定宽、分组 / 图标 / 禁用条目、`OnFocus` / `OnBlur`、查询模式两张 demo 卡（确定 / 不确定类目）。
+3. 其余按 3.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
+
+### 3.8 实现前探针验证
+
+- 裸 Edit 叠在自绘输入框外壳（同 Combobox 输入形态）时点击 / 聚焦 / 光标 / 选区正常；弹层用 `newPopoverPanelEx(..., activate=false, ...)` 不激活窗口，打字时焦点不被抢、弹层不闪关。
+- 实时过滤导致行数变化时弹层 resize / relayout 不闪、不跳位，保持触发区下方或上方同侧，上限 300；工作区边缘翻转与夹取。
+- 程序化回填（选中建议 / `SetValue` / backfill）走屏蔽标记吞掉 `Edit_Changed`，不回环触发 `OnChange` / `OnSearch` / 重新过滤。
+- `backfill`：↑↓ 只改输入框显示不重过滤塌缩；`Esc` / 失焦恢复回填前文本；`Enter` 落值且不重复回调。
+- 清除钮命中优先于点击开层；清除后焦点留在输入框、弹层不弹；悬停 / 聚焦显隐切换无残影。
+- 原始候选为空时点击 / 聚焦 / `Open()` 都不弹层；过滤到 0 条显示空态并正确收缩高度，不留下旧行残影。
+- 中文 IME 组合输入期间 `Edit_Changed` 的触发时机：确认拼音中间态不会把空结果 / 错误过滤写进 `Value` 或反复开关弹层；确需区分组合态再决定如何处理。
+- 150% DPI 下输入框高度、弹层宽度 / 行高 / 条目对齐；暗色主题；弹层开着切主题时自建弹层窗要订阅主题重绘（见 DESIGN 8.58）。
+
+### 3.9 验收要点
+
+- 自由输入（无匹配也保留文本）、输入实时过滤（大小写不敏感 + 自定义 filter + 关闭过滤）、选中建议回填并关闭、失焦 / Esc 保留文本。
+- 事件契约：键入触发 `OnChange` + `OnSearch`；选中触发 `OnSelect` +（文本变化时）`OnChange`、不触发 `OnSearch`；清除触发 `OnChange("")` + `OnClear`；`SetValue` 不触发回调。
+- 键盘：↑↓ 跳过禁用、Enter 选中高亮项（无高亮保留文本）、Esc 仅关弹层、默认首项高亮可关、backfill 临时回填与恢复。
+- `allowClear`、空态文案、原始候选为空不弹层、分组 / 图标 / 禁用条目、固定弹层宽、查询模式两种 demo。
+- `size` / invalid / disabled / Field 必填（`FieldValue` 空串判空）。
+- 暗色主题、150% DPI、工作区翻转、装饰元素无原生焦点框、弹层切主题重绘。
+- `registry.json` 登记 `autocomplete`(kebab-case)，逐组件单独安装 + `go build ./ui` 通过；demo 新增示例卡；文档同步。
+
+## 四、Checkbox
+
+### 4.1 结论
+
+antd Checkbox 值得汲取的是**组批量 options、组级禁用、全选三态联动与焦点回调**；视觉与三态交互本库已有 shadcn / Base UI 权威实现。现有 `Checkbox`（三态、disabled、readOnly、可否决 `OnCheckedChange`、invalid、纯指示器 40×32 热区、选择卡片 / Field 适配）与 `CheckboxGroup`（组值、父项三态联动、`Attach` 跨层条目、组级禁用 / 校验、间距）已覆盖大部分语义；本次缺口集中在 CheckboxGroup 的批量条目（CB4）、父项三态计数排除禁用子项（CB7）、横向布局（CB10），以及 Checkbox 的焦点回调（CB11）。结论：**不新增组件**，就地补在 `checkbox.go` / `checkboxgroup.go`。
+
+### 4.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| CB1 | 受控 / 非受控 checked | `checked` / `defaultChecked` / `onChange(e.target.checked)`；受控值由外部状态回写 | 已落地：`WithCheckboxChecked`(初始直接落位不播过渡) / `SetChecked` / `Checked` / `OnChange(func(bool))`；另有可否决 `OnCheckedChange(func(bool) bool)`，程序化 `SetChecked` 不经过否决 | P0 | 已落地 |
+| CB2 | 单条禁用 | `disabled` 失效状态 | 已落地：`WithCheckboxDisabled` / `SetDisabled` / `Disabled`；50% 透明、不可点击 / 聚焦、not-allowed 指针 | P0 | 已落地 |
+| CB3 | 不确定态 | `indeterminate` 只负责样式控制，用于全选半选；可与 `checked` 同时给 | 已落地：`WithCheckboxIndeterminate` / `SetIndeterminate` / `Indeterminate`，减号同选中配色；按 Radix / Base UI 互斥三态处理（设 indeterminate 清 checked，用户点击 / 空格后落到选中）；不搬"与 checked 同时为 true 的独立样式位" | P0 | 已落地 |
+| CB4 | 组 options 批量 | `options: string[] \| Option[]{label, value, disabled?}`，从数组生成组内条目 | 现状只有逐条 `Add(value, text, opts...)`；待补 `CheckboxItem{Value, Text, Disabled}` + `WithCheckboxGroupItems(...)` / `AddItems(...)`；`Text` 空回落 `Value`，`Disabled` 等价 `WithCheckboxDisabled()`，组级禁用 / 校验 / 初始值照常级联 | P1 | 待实现 |
+| CB5 | 组值 | `value` / `defaultValue` / `onChange(checkedValue[])` | 已落地：`WithCheckboxGroupValues` / `Values` / `SetValues` / `OnChange(func([]string))` / `FieldValue`（逗号连接）；值顺序按条目加入顺序；`SetValues` 程序化写入不触发回调 | P0 | 已落地 |
+| CB6 | 全选 / 半选联动 | 官方"全选"示例用 `indeterminate` + 受控数组手动算父项 | 已落地：`CheckboxGroup.SetParent(parent)` 自动同步父项（全选 / 半选 / 未选），点父项把所有可切换子项切成同一状态 | P0 | 已落地 |
+| CB7 | 禁用子项与父项三态 | 官方示例未给内置语义 | 现状 `onParentChange` 跳过单独禁用子项，但 `syncParent` 统计总数时包含禁用项 —— 其余可切换项全选时父项仍停在半选；待补：三态统计只算可切换条目（没有可切换条目时父项保持未选），点父项仍只切换可用子项 | P1 | 待实现 |
+| CB8 | 组级禁用 | `Checkbox.Group disabled` 整组失效 | 已落地：`WithCheckboxGroupDisabled` / `SetDisabled` → 条目与父项一起禁用；重新启用按禁用前各条目自己的状态恢复（单独禁用的条目不会被误开）；禁用期间新增条目自动禁用 | P0 | 已落地 |
+| CB9 | 嵌套 Checkbox + 外部布局 | 官方"布局"示例把 `Checkbox` 嵌在 `Checkbox.Group` 内，再配 Row/Col 栅格 | 已落地：`Attach(c, value)` 允许条目放在任意容器（Field / 行 / 列 / 选择卡片）并按组值参与联动；`Add` 仍用于直接子项 | P1 | 已落地 |
+| CB10 | 组横向排列 | antd 用 Grid/Col 做多列布局 | `CheckboxGroup` 固定竖向（`EnableHorizon(false)`），与 `RadioGroup` 已有横向选项不一致；待补 `WithCheckboxGroupHorizontal()` / `SetHorizontal(bool)` / `Horizontal()`，横向条目按文字自然宽、竖向铺满，主题切换重新量宽；多列网格由外层流式布局行 + 多个组组合，不内置 Grid/Col | P1 | 待实现 |
+| CB11 | onFocus / onBlur 与 focus() / blur() | `onFocus` / `onBlur` 回调与方法 `focus()` / `blur()` | 现状无焦点回调；聚焦 `SetFocus()` 由嵌入 Button 透出，失焦无封装；待补 `OnFocus(func())` / `OnBlur(func())`（挂 `AddEvent_SetFocus` / `AddEvent_KillFocus`，参考 Rating）与 `Blur()`（宿主窗口 `XWnd_SetFocusEle(hWnd, 0)` 归还焦点）；禁用时不触发 | P2 | 待实现 |
+| CB12 | 表单绑定 | `Form.Item` 需 `valuePropName="checked"`（默认绑 `value`，对 Checkbox 不适用） | 已落地：`Field.Attach(Checkbox / CheckboxGroup)` 自动级联禁用 / 校验 / 焦点环代理；`FieldValue()` 单选框选为 `"1"`、组返回逗号连接值，必填校验直接可用，无需 valuePropName 这类映射配置 | P1 | 已落地 |
+
+### 4.3 不搬
+
+- **antd 视觉**：蓝色 `#1677ff` 勾选、antd 字号 / hover 描边、主题 token —— 已按 `checkbox.tsx` 落地 shadcn 令牌，不换 antd 皮肤。
+- **`classNames` / `styles` 语义 DOM**：`root / icon / label` 的对象 / 函数式样式是 React / DOM 概念，不做组件级样式钩子。
+- **任意 ReactNode 标签**：本库 `text` 为纯文本内嵌绘制；复杂行用独立 `Label` / `FieldChoiceCard` / 布局容器组合（已有 `BindToggle` / `BindFor` / 选择卡片）。
+- **`CheckboxChangeEvent` 事件对象**：`e.target.checked` 在 Go 侧直接是 `OnChange(func(checked bool))`；可否决语义用 `OnCheckedChange`。
+- **`name` / 原生表单提交 / ConfigProvider 级联**：桌面无 DOM 表单，绑定与校验由 Field 系列承担。
+- **`indeterminate` 纯样式独立位**：不与 `checked` 同时成立；按 Base UI / Radix 互斥三态处理（设 `indeterminate` 清 `checked`）。
+- **Grid / Col 栅格**：布局归外层流式布局容器，不在 CheckboxGroup 内建栅格系统；组只补横向排列（CB10）。
+- **number / boolean 组值**：组值统一 `string`（与 `FieldValue` / `SelectItem` 一致），数值由调用方格式化。
+
+### 4.4 shadcn 映射
+
+```
+□ 未选（border-input）        ☑ 选中（bg-primary + 白勾）
+⊟ 半选 / 不确定（bg-primary + 减号）
+全选 ── CheckboxGroup.SetParent ──> 子项全选 = 选中 / 部分 = 半选 / 全不选 = 未选
+```
+
+| 部位 | 规格 |
+|---|---|
+| 指示器 | size-4（16）rounded-[4px]；未选 border-input（暗色 bg-input/30）；选中 / 半选 bg-primary + border-primary，勾 / 减号 primary-foreground；focus-visible border-ring + ring-3 ring-ring/50；invalid 常驻 ring-destructive/20（暗色 /40）且红边优先；disabled 各图层 50% |
+| 文字 / 标签 | 8px 间距、text-sm foreground；禁用 muted；元素左 4px 起；点击文字与指示器等价切换 |
+| 纯指示器 | 16 方框居中在 40×32 热区；外部标签用 `BindToggle` / `BindFor` 关联 |
+| 组 | 竖向 gap-2（8）、条目铺满；横向同 gap 8、条目按文字自然宽（对齐 RadioGroup）；组是纯布局容器，不画底、不聚焦 |
+| 状态 / 过渡 | 勾选过渡走运行时 `HoverItem`（无定时器）；组级 disabled / invalid 级联到条目与父项，重新启用恢复条目自身禁用状态 |
+
+### 4.5 现有与建议 API
+
+```go
+// 已有: Checkbox（checkbox.go）
+func NewCheckbox(x, y, cx, cy int32, text string, hParent int, opts ...CheckboxOption) *Checkbox
+WithCheckboxChecked(v bool) / WithCheckboxIndeterminate() / WithCheckboxDisabled()
+WithCheckboxReadOnly() / WithCheckboxInvalid()
+Checked() / SetChecked(v bool) / Indeterminate() / SetIndeterminate(v bool)
+SetDisabled(v bool) / Disabled() / SetInvalid(v bool) / Invalid()
+SetFocusRingProxy(v bool) / FocusRingProxy() / Toggle() / FitWidth()
+SetBackdrop(fn func(*xui.Theme) xui.Color)
+OnChange(fn func(checked bool)) / OnCheckedChange(fn func(checked bool) bool)
+FieldValue() / SetFieldState(invalid, disabled bool)
+
+// 待补: Checkbox 焦点（CB11）
+OnFocus(fn func()) *Checkbox
+OnBlur(fn func()) *Checkbox
+Blur() *Checkbox // 把焦点归还宿主窗口，不改变勾选态
+
+// 已有: CheckboxGroup（checkboxgroup.go）
+func NewCheckboxGroup(hParent int, opts ...CheckboxGroupOption) *CheckboxGroup
+WithCheckboxGroupValues(values ...string) / WithCheckboxGroupDisabled()
+WithCheckboxGroupInvalid() / WithCheckboxGroupSpacing(px int32)
+Add(value, text string, opts ...CheckboxOption) *Checkbox
+Attach(c *Checkbox, value string) *Checkbox // 跨层条目（Field / 布局容器 / 选择卡片）
+SetParent(parent *Checkbox) *CheckboxGroup  // 全选 / 半选联动
+Values() []string / SetValues(values ...string) / OnChange(fn func(values []string))
+SetDisabled(v bool) / Disabled() / SetInvalid(v bool) / Invalid() / SetSpacing(px int32)
+SetFocusRingProxy(v bool) / FieldValue() / SetFieldState(invalid, disabled bool)
+
+// 待补: 批量条目（CB4）与横向布局（CB10）
+type CheckboxItem struct {
+	Value    string
+	Text     string // 空回落 Value（对应 antd string[] options）
+	Disabled bool
+}
+func WithCheckboxGroupItems(items ...CheckboxItem) CheckboxGroupOption
+func (g *CheckboxGroup) AddItems(items ...CheckboxItem) *CheckboxGroup
+func WithCheckboxGroupHorizontal() CheckboxGroupOption
+func (g *CheckboxGroup) SetHorizontal(v bool) *CheckboxGroup
+func (g *CheckboxGroup) Horizontal() bool
+```
+
+### 4.6 交互与键盘
+
+- **切换**：鼠标点击控件任意位置（指示器 / 文字）与空格切换；`Enter` 不切换（与原生 checkbox / Radix 一致）；`Toggle()` 供选择卡片 / 外部标签调用；不确定态用户切换落到选中；只读保留焦点但点击 / 空格不改状态；禁用不可聚焦、不可点。
+- **否决与回滚**：`OnCheckedChange` 任一回调返回 false 即取消本次切换，回滚原生 Button 已写下的勾选位并保留进入前的不确定态（见 DESIGN 8.198）；程序化 `SetChecked` / `SetIndeterminate` 不经否决、不触发 `OnChange`。
+- **焦点与反馈**：Tab 站点已登记（`xui.AttachWindow`）；focus-visible 灰环只在键盘焦点时画，invalid 红环常驻且优先；外层选择卡片 / FieldLabel 用 `SetFocusRingProxy(true)` 代理环；勾选过渡走运行时过渡（无定时器）；`SetBackdrop` 跟随宿主底色（表格行 / 卡片选中态）。
+- **组联动**：父项三态按可切换子项统计（CB7 修复后：全选 = 选中、部分 = 半选、全不选 = 未选；无可用子项保持未选）；点父项只切换可用子项，且只在组值实际变化时通知一次；`CheckboxGroup.OnChange` 按条目加入顺序回传值；组级禁用 / 校验 / 间距 / 焦点环代理透传条目与父项；批量条目（CB4）与逐条 `Add` 等价（顺序、初始值、禁用 / 校验级联一致）。
+- **横向布局（CB10）**：与 `RadioGroup` 同款 —— 横向条目按文字量出的自然宽设固定宽、竖向 `ItemFill`；`Attach` 到外层容器的条目宽度交给宿主；主题切换重算宽度；运行时 `SetHorizontal` 立即 relayout；组高始终自撑，组容器不聚焦。
+- **焦点回调（CB11）**：`OnFocus` / `OnBlur` 只在真实焦点进入 / 离开时各触发一次（点击聚焦、Tab、`SetFocus` / `Blur`），禁用不触发；`Blur()` 把焦点交还宿主窗口（参考 Rating），不改变勾选态。
+- **标签 / Field**：内嵌文字点击即切换；外部标签 `Label.BindFor` 只聚焦、`Label.BindToggle` 聚焦并切换；`Field.Attach` 自动 `SetFieldState` 级联 invalid / disabled，`FieldValue` 单个返回 `"1"` / `""`、组返回逗号连接值；`FieldChoiceCard` 整卡点击等价 `Toggle` 且指示器底色跟随卡片。
+
+### 4.7 落地批次
+
+1. **批次 A(P1 组能力)** — 待实现: CB4 批量条目（`CheckboxItem` / `WithCheckboxGroupItems` / `AddItems`）、CB7 父项三态排除禁用子项、CB10 横向布局（`WithCheckboxGroupHorizontal` / `SetHorizontal` / `Horizontal`，量宽逻辑对齐 RadioGroup）。
+2. **批次 B(P2 焦点补齐)** — 待实现: CB11 `OnFocus` / `OnBlur` / `Blur()`（参考 Rating 的焦点消息接线与宿主窗口归还焦点）。
+3. 已有能力均为已落地，本次无 P0 项；其余按 4.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
+
+### 4.8 实现前探针验证
+
+- 横向 `LayoutEle`：`EnableHorizon(true)` 后组内直接子项按 `checkboxNaturalWidth` 设固定宽、竖向 `ItemFill`；运行时 `SetHorizontal` 与主题切换（字体变化）重新量宽；`Attach` 到外层容器的条目宽度不被改；组高自撑，卡内铺满不裁切。
+- CB7 三态：禁用子项勾选 / 未勾选四种组合下父项状态正确；点父项跳过禁用子项；`OnChange` 只在组值变化时触发一次、无递归；组级禁用再启用后各条目自身禁用状态保留且父项重新同步。
+- CB4 批量条目：`Text` 空回落 `Value`；初始值 / 禁用 / 校验与逐条 `Add` 一致；创建后再 `AddItems` 同样继承组级禁用 / 校验并触发一次父项同步。
+- CB11 焦点：`AddEvent_SetFocus` / `AddEvent_KillFocus` 在 Tab / 点击 / `SetFocus()` / `Blur()` 下各触发一次，焦点环重绘状态同步；禁用不触发；选择卡片的焦点环代理不受影响。
+- 150% DPI 下指示器居中、横向行高与间距；暗色令牌；组容器不出现原生焦点框（纯布局元素关焦点三件套 / 不登记 Tab）。
+
+### 4.9 验收要点
+
+- CB4 批量选项与逐条 `Add` 的值 / 顺序 / `OnChange` / `FieldValue` 一致；`Text` 回落、禁用项设置正确。
+- CB7 可切换子项全选时父项为选中（不受未勾选禁用子项影响）、部分为半选、全不选为未选；点父项只改可用子项；组级禁用行为不回归。
+- CB10 横向 / 竖向切换即时重排、条目宽随文字自然宽、主题切换重量宽、`Attach` 条目宽度不受影响。
+- CB11 `OnFocus` / `OnBlur` 成对触发、`Blur()` 真正移走焦点且不改勾选态；只读 / 否决 / 禁用不回归。
+- 既有能力回归：不确定态点击落到选中、空格切换、focus-visible 环与 invalid 红环、纯指示器 40×32 热区、选择卡片、Field 必填与禁用级联、暗色主题、150% DPI、纯布局元素无原生焦点框。
+- `registry.json` 的 `checkbox` 闭包不变（只改现有文件），逐组件单独安装 + `go build ./ui` 通过；demo 表单5 页补示例卡；`go test ./...` / `go vet ./...` 全绿。
 
 ## 附录、新组件记录模板
 
