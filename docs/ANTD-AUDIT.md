@@ -17,6 +17,7 @@
 | 1 | Cascader 级联选择 | [cascader-cn](https://ant.design/components/cascader-cn) | `cascader` | 已落地 | 见第二节; P0 单选核心 + P1 搜索 + P2 多选 + 动态加载 / 内嵌面板全部落地 |
 | 2 | AutoComplete 自动完成 | [auto-complete-cn](https://ant.design/components/auto-complete-cn) | `autocomplete`(新建，复用 `combobox` 弹层 / 过滤) | 已落地 | 见第三节; 自由文本 + 实时建议 + 选中回填; AC1–AC12 全部落地 |
 | 3 | Checkbox 多选框 | [checkbox-cn](https://ant.design/components/checkbox-cn) | `checkbox`(已有 Checkbox / CheckboxGroup) | 已落地 | 见第四节; 核心三态 + 组联动已有，补齐批量选项 / 横向布局 / 禁用计数 / 焦点回调 |
+| 4 | DatePicker 日期选择框 | [date-picker-cn](https://ant.design/components/date-picker-cn) | `date-picker`(已有 DatePicker / Calendar / TimePicker) | 部分落地 | 见第五节; 已有单选 / 范围 / 预设 / 可输入 / 禁用日期 / 面板键盘, 待补粒度 / 格式 / 清除 / 边界 / 事件 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -459,6 +460,190 @@ func (g *CheckboxGroup) Horizontal() bool
 - CB11 `OnFocus` / `OnBlur` 成对触发、`Blur()` 真正移走焦点且不改勾选态；只读 / 否决 / 禁用不回归。
 - 既有能力回归：不确定态点击落到选中、空格切换、focus-visible 环与 invalid 红环、纯指示器 40×32 热区、选择卡片、Field 必填与禁用级联、暗色主题、150% DPI、纯布局元素无原生焦点框。
 - `registry.json` 的 `checkbox` 闭包不变（只改现有文件），逐组件单独安装 + `go build ./ui` 通过；demo 表单5 页补示例卡；`go test ./...` / `go vet ./...` 全绿。
+
+## 五、DatePicker
+
+### 5.1 结论
+
+antd DatePicker 在本库对应已有的 `date-picker`（自绘触发区 + `popoverPanel` + `calendar`）以及独立的 `calendar` / `time-picker`，不另起新组件。antd 页面里值得借鉴的是**粒度与边界语义**：`picker` 五种粒度（月 / 年 / 季 / 周）、`format`（自定义显示 + 多格式解析）、`allowClear` 清除钮与 `onClear`、`minDate` / `maxDate`（同时限制选日与面板切换）、`defaultPickerValue` / `pickerValue` + `onPanelChange`（面板日期控制）、任意日期 / 函数式预设、范围 `allowEmpty` 与 `previewValue` 悬停预览；触发区 / 弹层 / 面板的视觉与骨架继续按 shadcn（outline 触发区 + Popover + Calendar 格）。`showTime` / `disabledTime` / `onOk` / `showNow` 与 `multiple` 明确不做：时间由独立 TimePicker 承担，多选会把值模型与触发区形态一起推翻（理由见 5.3）。结论：**不新增组件**，按 P1 / P2 批次补在现有 `date-picker`（面板落在 `calendar.go`）上：先做年月粒度、格式 / 分隔符、清除钮、min / max 夹取、尺寸与整控件禁用、触发区键盘开层；周 / 季度粒度、面板受控与事件、页脚 / 预设扩展随后。
+
+### 5.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| DTP1 | 值与单选 | `value` / `defaultValue`（dayjs）、`onChange(date, dateString)`、清空回传 `null`；默认格式 `YYYY-MM-DD` | 已落地：`WithDatePickerValue` / `Value()` / `SetValue` / `Clear` / `OnChange(time.Time)`；`Text()` 给中文日期串、零值为未选；程序化 `SetValue` 不回调 | P0 | 已落地 |
+| DTP2 | 年 / 月粒度（`picker=month/year`） | 12 个月 / 十年段 + 前后各 1 年的年份网格，选中即提交并关闭；默认显示 `YYYY-MM` / `YYYY`；RangePicker 同样支持 | 现状只有 date 月历（Calendar 的年 / 月下拉只切视图不发值）；待补 `WithDatePickerType(DatePickerMonth / DatePickerYear)`：月 3×4、年 3×4（当前十年段 + 前后各 1 年）网格复用格子悬停 / 选中令牌，回填归零到月首 / 1 月 1 日，触发区默认显示中文 `2026年10月` / `2026年`；范围模式沿用两块面板 | P1 | 待实现 |
+| DTP3 | 周 / 季度粒度（`picker=week/quarter`） | 周视图整周可选（默认 `YYYY-wo`，周视图 `showWeek` 默认 true）；季度 4 格网格（`YYYY-\QQ`） | 待补，同 DTP2 一套枚举：周按整行命中 / 悬停，回填该周周一（ISO 周，与 `WithCalendarWeekNumbers` 一致），显示 `2026年第43周`；季度 2×2 网格回填季首日，显示 `2026年第4季度`；键盘按网格 / 整周移动 | P2 | 待实现 |
+| DTP4 | 格式与范围分隔符 | `format` 支持字符串 / 函数 / 格式数组（展示取第一个、解析支持多格式）；RangePicker `separator` 可换（默认箭头，6.3） | 现状显示写死 `2006年1月2日`、范围写死 `" - "`，可输入形态只能按内置固定布局解析；待补 `WithDatePickerFormat(layouts ...string)`（Go 时间布局：第一个显示、其余供解析）、可选 `WithDatePickerFormatFunc(fn)` 与 `WithDatePickerSeparator(s)`；范围单触发区仍用单一 placeholder | P1 | 待实现 |
+| DTP5 | 清除（`allowClear` / `onClear`） | 默认显示清除钮，有值时悬停 / 聚焦出现 ×；点击清空且不展开面板，触发 `onChange(null)` 与 `onClear`（6.5） | 现状无清除钮，`Clear()` 仅编程调用且不回调；待补 `WithDatePickerClear(on bool)`（默认开，对齐 `allowClear`；`false` 关）与 `OnClear(func())`：有值且悬停 / 聚焦在触发区右侧显示 ×（同 Input 清除钮，可输入形态放日历钮左侧），点击清空不弹层、焦点留在触发区，`OnChange(零值)` 与 `OnClear` 各触发一次 | P1 | 待实现 |
+| DTP6 | 范围选择（RangePicker） | 两月并排、两次点击成区间、`order` 默认 true 自动排序；首次点击为待选范围，补齐 / 清空触发 `onChange`；`onCalendarChange` 给待选与端别 | 已落地：`WithDatePickerRange` / `WithDatePickerRangeValue` / `Range()` / `SetRange` / `OnRangeChange`；首点落起点弹层保持打开、次点补终点自动关闭，终点早于起点自动交换（等价 `order`）；首点即以 `to=零值` 回调（可当 pending，端别由 `to.IsZero` 区分）；已选完整区间后再点重新开始 | P0 | 已落地 |
+| DTP7 | 范围开区间 / 端点约束 | `allowEmpty: [from, to]` 允许起始或结束留空（`onChange` 可回 `[dayjs, null]`）；RangePicker `disabled: [from, to]` 分别禁用两端；`onCalendarChange` 带 `info.range` | 数据模型已能存单端（`SetRange(from, 零值)`，触发区只显示单端），但面板一次只能选完整区间，无可视的单端清空 / 编辑与端点独立禁用；`OnRangeChange` 兼作 pending；待评估 `WithDatePickerRangeEmpty(from, to bool)`、`WithDatePickerRangeDisabled(from, to bool)` 与独立 `OnCalendarChange`，单触发区形态不拆双输入框 | P2 | 待评估 |
+| DTP8 | 禁选日期（`disabledDate`） | `disabledDate(current, info{from, type})`：单格禁用，范围起点与面板粒度可参与判定 | 已落地：`WithDatePickerDisabled(fn func(time.Time) bool)` + `CalendarDisableBefore/After/Weekend/Dates/Any`（禁用格灰显、不可点 / 悬停 / 选中）；`info.from` / `info.type` 未传（范围起点用闭包 + `OnRangeChange` 自行维护；粒度落地后内部按粒度判定） | P0 | 已落地 |
+| DTP9 | 最小 / 最大日期（`minDate` / `maxDate`） | 限制可选日期，并同时约束面板切换范围（翻页、年月下拉不能越界） | 现状只有 `WithDatePickerYearRange(from, to)` 限年份下拉，不禁翻页与选日；待补 `WithDatePickerMinDate(t)` / `WithDatePickerMaxDate(t)`：越界日期禁选（与 disabledDate 取并集）、翻页按钮到界禁用、年 / 月下拉只列范围内项、键盘翻页夹取，范围模式两端一致 | P1 | 待实现 |
+| DTP10 | 面板日期控制 | `defaultPickerValue` 每次展开重置面板日期；`pickerValue` 受控面板日期；`onPanelChange(value, mode)` 面板翻页 / 换粒度的回调 | 现状打开时自动切到已选日期，无可控面板日期与切换回调（Calendar 层已有 `SetMonth` / `ViewMonth` / `NextMonth` / `PrevMonth`）；待补 `WithDatePickerDefaultMonth(t)`（每次 Open 重置）、`PickerValue()` / `SetPickerValue(t)`、`OnPanelChange(fn func(month time.Time, t DatePickerType))`（翻页 / 下拉切月 / 换粒度各回调一次，程序化 `SetValue` 不回调） | P2 | 待实现 |
+| DTP11 | 预设（`presets`） | `{label, value: Dayjs / (() => Dayjs)}[]`，RangePicker 给 `[start, end]`，支持函数式延迟取值；antd 放面板左侧竖栏 | 已落地相对今天偏移的页脚预设：`WithDatePickerPresets(CalPreset(label, days, to))`（单选取 `Days`，范围取 `[Days, To]`，页脚幽灵钮自动换行）；待补具体日期 / 范围值与函数式取值（扩 `CalendarPreset` 的 `At` / `AtTo` / `Fn`），不搬左侧竖栏视觉 | P2 | 待实现 |
+| DTP12 | 额外页脚 / 今天 / 此刻 | `renderExtraFooter(mode)` 面板底部任意页脚内容；默认"今天"快捷选择；`showNow` 在时间面板给"此刻" | Calendar 底层已具备 `WithCalendarFooter` / `AddFooterButton` / `AddFooterText` / `WithCalendarFooterToday`（文本与按钮项、自动换行、未指定高度时自撑高），DatePicker 只透传了预设、未透传通用页脚项；待补 `WithDatePickerFooter(items ...CalendarFooterItem)` 并把页脚高度计入弹层重算（今天可直接用 `CalPreset("今天", 0, 0)` 或页脚项）；"此刻"随 showTime 不做 | P2 | 待实现 |
+| DTP13 | 开合与定位 | `open` / `defaultOpen` / `onOpenChange`；`placement` 四角（默认 bottomLeft），空间不足翻转 | 已落地：`Open()` / `Close()` / `IsOpen()` / `WithDatePickerOnOpenChange` / `OnOpenChange`；弹层下方优先、放不下上翻、夹进工作区；普通形态左对齐间距 4，可输入形态右对齐间距 10 / alignOffset -8；待补 `WithDatePickerDefaultOpen()`、`WithDatePickerSide(PopoverSide)` / `WithDatePickerAlign(PopoverAlign)`（透传 popoverPanel） | P2 | 待实现 |
+| DTP14 | 尺寸 / 状态 / 整控件禁用 | `size` 三档（40 / 32 / 24）、`status: error/warning`、整控件 `disabled` | 校验失败态已落地：`WithDatePickerInvalid` / `SetInvalid`（destructive 边框 + 红环、Field 级联）；禁用目前只有 Field 的 `SetFieldState(invalid, disabled)`；待补 `WithDatePickerSize(SelectSize)`（只取 default 32 / sm 28，可输入形态 Edit 内边距同步，按库惯例不做 large）、整控件 `WithDatePickerDisabled()` / `SetDisabled(bool)` —— 注意现有 `WithDatePickerDisabled(fn)` 实为禁选日期判定，建议正式名改为 `WithDatePickerDisabledDate(fn)` 后把 `WithDatePickerDisabled()` 留给整控件；warning 不搬 | P1 | 待实现 |
+| DTP15 | 焦点事件与方法 | 共同方法 `focus()` / `blur()`；RangePicker `onFocus` / `onBlur` 带 `info.range` | 现状无焦点回调与 `Focus()` / `Blur()`（触发区已 `AttachWindow` 登记 Tab 站点，可输入形态焦点在原生 Edit）；待补 `OnFocus(func())` / `OnBlur(func())`（挂 `AddEvent_SetFocus` / `AddEvent_KillFocus`，参考 Rating / Checkbox，禁用不触发）与 `Focus()` / `Blur()`（按形态转交触发区或 Edit）；RangePicker 的 `range` 端别信息无对应 UI，不搬 | P2 | 待实现 |
+| DTP16 | 键盘 | 日期面板可键盘操作；`inputReadOnly` 让输入框只读（避免移动端虚拟键盘） | 已落地 Calendar 键盘网格（方向键按 7 列移动并自动翻月、PageUp / PageDown 换月、Shift+PageUp / PageDown 换年、Home / End 到行首尾、Enter / Space 选中、focus ring/50%）与 Esc / 点外部关闭；可输入形态 ↓ 开层、Enter 提交、失焦收尾；待补普通触发区（非可输入）Enter / Space / ↓ 开层与焦点可见态，新粒度补对应网格 / 整周键盘；`inputReadOnly` 由"普通触发区 / 可输入形态"二选一自然表达 | P1 | 待实现 |
+| DTP17 | 悬停预览（`previewValue`） | 6.0 起默认 `hover`：鼠标悬停面板选项时输入字段的值临时变为该值，移出恢复，不提交 | 现状无（触发区只在选中后更新）；待评估：悬停日期格 / 预设时触发区临时显示该日期（淡色），移出 / 关闭恢复，不写 `Value()`、不回调、不写原生 Edit；优先级低 | P2 | 待评估 |
+| DTP18 | 当前周展示（`showWeek`） | 5.14 起 DatePicker 展示当前周（周视图下默认开） | Calendar 已有 `WithCalendarWeekNumbers()` 显示 ISO 周数列（仅显示），DatePicker 未透传、也没有"当前周"行标示；待评估 `WithDatePickerShowWeek()`：透传周数列并在面板中高亮当前周行（选中所在周 / 今天所在周），周粒度下默认开 | P2 | 待评估 |
+
+### 5.3 不搬
+
+- **antd 视觉**：`#1677ff` 选中底、`#e6f4ff` 范围底、cell 36×24、6px 圆角、三档里的 `large` 40、`filled / borderless / underlined` 变体、左侧 presets 竖栏、蓝色 hover / active shadow、RangePicker 虚线 / 箭头分隔样式、`variant` / `bordered` —— 全部换成 shadcn 令牌（outline 触发区 + `popoverPanel` + Calendar 格：cell 28 / rounded-md / `primary` 选中 / `accent` 悬停 / `muted` 范围中段）；尺寸只取 default 32 / sm 28（按本库输入类组件口径，不做 large）。
+- **`showTime` / `disabledTime` / `onOk` / `showNow` / `defaultOpenValue` / `needConfirm`**：时间选择由独立 `time-picker`（时 / 分两列、选即生效、可清空）承担，DatePicker 保持纯日期与"选择即生效、无确认按钮"（antd 纯日期默认也是选后即提交）；不把日期 + 时间 + 确认钮塞进同一弹层。TimePicker 目前没有秒列与确认钮，若需要时间约束 / 秒，后续在 TimePicker 上扩。
+- **`multiple` 多选及 `tagRender`**：会把值模型拆成单选 / 范围 / 多选三套，触发区还要改成 chips 容器；桌面日期表单极少多选，需要多日期集合用 `calendar` 或调用方自行收集，不做。
+- **双输入框范围形态**：antd RangePicker 有起止两个输入框（各自 placeholder / id / `onFocus` 的 `range` 端别、`allowEmpty` 逐端清空）；本库范围是单一触发区显示 `起 - 止`，可输入形态也只支持单选，不拆双框；开区间需求见 DTP7 待评估。
+- **React / DOM 专属 API 与自定义渲染**：`classNames` / `styles` / 语义化 DOM、`cellRender` / `dateRender`、`panelRender`、`components`（自定义面板、输入框、`nowButton` / `okButton`）、`prefix` / `suffix` / `suffixIcon` / `prevIcon` / `nextIcon` / `superPrevIcon` / `superNextIcon` / `clearIcon`、`getPopupContainer`、`id` / `name` / `required`、`onSelect`（已废弃）、`locale` 对象（界面中文固定；周起始保留 Calendar 层 `WithCalendarWeekStart`，DatePicker 不另开 locale）、`mode`（面板内部状态，粒度由 `picker` 表达）、`allowClear` 配置对象（`clearIcon` / `tabIndex` / `label` 无障碍字段）、`format` 的掩码对齐 / `LT`·`LTS` 等 dayjs token 体系与自定义日期库、`buddhist-era` 佛历 —— Go 侧不引入等价物或由既有形态自然表达；`preserveInvalidOnBlur` 维持现状（失焦恢复当前值、清掉无效输入 = antd 默认 false），`inputReadOnly` 由"普通触发区 / 可输入形态"区分，`order` 已在范围模式自动交换。
+- **`status: warning`**：shadcn 只有 `aria-invalid`（destructive），不做 warning。
+
+### 5.4 shadcn 映射
+
+```
+┌──────────────────────────────┐
+│ 📅 2026年10月22日          × │ ← 普通形态: outline 按钮; 有值且悬停/聚焦显清除钮
+└──────────────────────────────┘
+   ┌────────────────────────────┐
+   │ ‹     2026年 ⌄  10月 ⌄   › │ ← 标题行; 粒度面板换成 12 月 / 10 年 / 4 季网格
+   │ 一 二 三 四 五 六 日   周数 │ ← 可选周数列(WithCalendarWeekNumbers)
+   │ 28 29 30  1  2  3  4    44 │ ← 格 28 / rounded-md; 选中 primary; 今天 accent
+   │ …                          │
+   ├────────────────────────────┤
+   │ 今天   未来 30 天           │ ← 页脚: 预设 / 额外页脚(幽灵钮, 自动换行)
+   └────────────────────────────┘
+```
+
+| 部位 | 规格 |
+|---|---|
+| 触发区 | 普通形态 = outline Button：h-8（sm h-7）、rounded-lg、border-input、bg-background、px-2.5、左侧 Calendar 图标 16、text-sm、未选占位符 muted；悬停 bg-accent / text-accent-foreground；invalid destructive 边框 + ring-3 ring-destructive/20（暗色 /40）；disabled 50%；键盘 focus-visible ring-3 ring-ring/50；可输入形态 = InputGroup（原生 Edit 文字区 + 右侧 24×24 幽灵日历图标钮） |
+| 清除钮 | 同 Input / Combobox 清除钮：X 图标 16、24×24 幽灵钮、右侧 8；有值且悬停 / 聚焦才显示（含弹层打开 / 可输入形态聚焦）；普通形态位于文字右侧，可输入形态放在日历图标钮左侧；disabled 不显示 |
+| 弹层 | 复用 `popoverPanel`：bg-popover、rounded-lg、ring-foreground/10、shadow-md、p-1；下方优先 / 放不下上翻 / 夹进工作区；普通形态左对齐间距 4，可输入形态右对齐间距 10 / alignOffset -8；粒度面板与页脚变化时 resize 后重定位，不闪不跳 |
+| 日历面板 | 单月基准 212×256（cell 28、p-2、固定 6 行不跳高）；多月并排 1–4 个月；选中 bg-primary + primary-foreground，今天 bg-accent，悬停 bg-accent（150ms），非本月 muted，范围中段 bg-muted、两端 primary，禁用 opacity-50；focus-visible ring-3 ring-ring/50；月 / 年 / 季网格与周视图复用同一套格圆角、悬停、选中令牌 |
+| 页脚 | 顶部分隔线 1px；项为幽灵按钮（h-6 24、px-2、rounded-md、悬停 accent），一行放不下自动换行，高度变化通知弹层重算；预设 / 今天 / 额外页脚共用 |
+| 图标 / 装饰 | 固定 lucide（calendar / chevron-left / chevron-right / x）；分隔线、空白、越界格、网格容器等纯装饰元素关焦点三件套（`EnableMouseThrough(true)` + `EnableFocus(false)` + `EnableDrawFocus(false)`，见 DESIGN 210） |
+
+### 5.5 建议 API
+
+```go
+// 选择器粒度（对应 antd picker）: 日(默认) / 周 / 月 / 季 / 年
+type DatePickerType int
+
+const (
+	DatePickerDate DatePickerType = iota
+	DatePickerWeek
+	DatePickerMonth
+	DatePickerQuarter
+	DatePickerYear
+)
+
+func NewDatePicker(x, y, cx, cy int32, hParent int, opts ...DatePickerOption) *DatePicker
+// cy 传 0 用尺寸档高度（default 32 / sm 28）；cx 传 0 用默认宽度 200
+
+// ---- 已有（保持不变）----
+WithDatePickerValue(t time.Time)
+WithDatePickerRange() / WithDatePickerRangeValue(from, to time.Time)
+WithDatePickerPlaceholder(s string)
+WithDatePickerEditable()                  // 仅单选；范围自动退回普通触发区
+WithDatePickerInvalid()
+WithDatePickerPresets(presets ...CalendarPreset)
+WithDatePickerDisabled(fn func(time.Time) bool) // 禁选日期判定（语义同 disabledDate）
+WithDatePickerYearRange(from, to int)
+WithDatePickerCellSize(px int32)
+WithDatePickerOnOpenChange(fn func(open bool))
+Value() / Range() / Text() / SetValue(t) / SetRange(from, to) / Clear()
+Open() / Close() / IsOpen()
+OnChange(fn func(time.Time)) / OnRangeChange(fn func(from, to time.Time)) / OnOpenChange(fn func(open bool))
+SetInvalid(v bool) / SetFieldState(invalid, disabled bool)
+FieldValue() string / FieldDisabled() bool
+
+// ---- 新增（待实现）----
+WithDatePickerType(t DatePickerType)       // 粒度: 默认 DatePickerDate
+WithDatePickerFormat(layouts ...string)    // Go 布局: 第一个显示, 其余供可输入解析; 空 = 按粒度中文格式
+WithDatePickerFormatFunc(fn func(time.Time) string) // 可选: 自定义显示(仅显示, 解析仍按 layouts / 默认)
+WithDatePickerSeparator(s string)          // 范围分隔符, 默认 " - "
+WithDatePickerClear(on bool)               // allowClear: 默认 true, false 关闭
+WithDatePickerMinDate(t time.Time)         // 限制选日 + 面板切换
+WithDatePickerMaxDate(t time.Time)
+WithDatePickerSize(s SelectSize)           // 只取 default 32 / sm 28
+WithDatePickerDisabled()                   // 整控件禁用
+WithDatePickerDisabledDate(fn func(time.Time) bool) // 禁选日期正式名（替代现有 WithDatePickerDisabled(fn)，旧名过渡一版后移除）
+WithDatePickerDefaultMonth(t time.Time)    // defaultPickerValue: 每次打开重置面板日期
+WithDatePickerFooter(items ...CalendarFooterItem) // renderExtraFooter 的文本 / 按钮形态
+WithDatePickerDefaultOpen()
+WithDatePickerSide(s PopoverSide) / WithDatePickerAlign(a PopoverAlign) // placement
+WithDatePickerShowWeek()                   // 当前周标示（待评估项）
+WithDatePickerRangeEmpty(from, to bool)    // allowEmpty（待评估项）
+WithDatePickerRangeDisabled(from, to bool) // 端点禁用（待评估项）
+
+// ---- 新增方法（待实现）----
+OnClear(fn func()) *DatePicker
+OnFocus(fn func()) / OnBlur(fn func()) *DatePicker
+Focus() / Blur() *DatePicker
+SetDisabled(v bool) / Disabled() bool
+PickerValue() time.Time / SetPickerValue(t time.Time) *DatePicker
+OnPanelChange(fn func(month time.Time, t DatePickerType)) *DatePicker
+OnCalendarChange(fn func(from, to time.Time, end int)) *DatePicker // 范围待选(end: 0=起点 1=终点; 待评估)
+
+// ---- 预设扩展（待实现）----
+type CalendarPreset struct {
+	Label string
+	Days  int          // 既有: 相对今天的天数(单选) / 范围起点
+	To    int          // 既有: 范围终点相对今天的天数
+	At    time.Time    // 新增: 具体日期(范围起点)
+	AtTo  time.Time    // 新增: 具体日期(范围终点)
+	Fn    func() (from, to time.Time) // 新增: 点击时求值(函数式取值)
+}
+func WithDatePickerPresets(presets ...CalendarPreset) DatePickerOption // 已有, 预设类型扩展
+```
+
+### 5.6 交互与键盘
+
+- **打开 / 关闭**：普通触发区点击打开；可输入形态点右侧日历图标或按 `↓` 打开；待补普通触发区 `Enter` / `Space` / `↓` 开层；单选选中即回填、关闭并回调（antd 纯日期默认也是无确认的提交模式）；范围首点起点弹层保持打开、次点终点后关闭；`Esc` / 点外部 / `Close()` 关闭并在状态真正变化时回调一次 `OnOpenChange(false)`；清除钮点击不打开弹层；`defaultOpen` 仅初始展开一次。
+- **粒度**：`date` 粒度下标题行的年 / 月下拉只切视图、不发选中值（保持现有 react-day-picker 语义）；`month / year / quarter` 网格点击即选中并关闭（范围模式两次点击）；`week` 整行可选、回填周一并关闭；`month` 回填月首日、`quarter` 回填季首日、`year` 回填 1 月 1 日；`Text()` / `FieldValue()` 按粒度中文格式输出（或 `format` 覆盖）；选中后再次打开时面板定位到选中值所在页。
+- **范围**：两次点击落端点，第二次早于第一次自动交换（`order` 语义）；完整区间后再点重新开始；首点即以 `to=零值` 回调 `OnRangeChange`（pending）；`allowEmpty` 若做，单端值可保留并在触发区只显示已填端，两端独立禁用控制各端可选性（待评估）。
+- **清除**：有值且悬停 / 聚焦显示 ×；用户点击清空值（`OnChange(零值)` + `OnClear` 各一次），不展开面板，焦点留在触发区；可输入形态同时清空 Edit 文本；程序化 `Clear()` 只触发 `OnClear`（与 TimePicker 一致），`SetValue(零值)` 静默；禁用不显示清除钮。
+- **禁选 / 边界**：禁用格灰显不可点 / 不可悬停；`minDate` / `maxDate` 与 `disabledDate` 取并集，越界格禁选，翻页按钮到界禁用，年 / 月下拉只展示范围内项，键盘翻页到头夹取；范围两端都按同一规则校验；预设 / 今天落到禁用或越界日期不提交（保持原值）。
+- **预设 / 页脚**：预设点击一次给出值（单选即选中关闭，范围补齐两端并关闭）；函数式预设每次点击时求值；`CalendarFooterItem` 文本 / 按钮项与预设共用页脚，按钮禁用态不可点；页脚自动换行后弹层高度重算并保持在上 / 下方不越工作区。
+- **面板控制**：`defaultPickerValue` 每次打开重置面板日期（不设置时保持现状：打开定位到已选日期）；`pickerValue` 受控，用户翻页仍会通过 `OnPanelChange` 通知外部；`OnPanelChange` 在翻页 / 年下拉 / 月下拉 / 粒度切换时按（面板当前日期, 粒度）回调；程序化 `SetValue` / `SetMonth` 不触发它。
+- **可输入形态**：解析布局跟随 `format`（多布局）与既有中文日期 / 相对日期（今天 / 明天 / N 天后…）；输入过程中一旦构成合法日期即回写并回调（保持现状）；Enter / 失焦收尾；解析失败恢复当前值（= antd `preserveInvalidOnBlur=false` 默认）；清空文字得到未选值；只读输入用普通触发区形态，不另开 `inputReadOnly`；未实现双端范围输入。
+- **键盘**：面板打开后方向键按 7 列移动并跨月、`PageUp` / `PageDown` 换月、`Shift+PageUp` / `PageDown` 换年、`Home` / `End` 到行首尾、`Enter` / `Space` 选中；新粒度用对应的网格 / 整周移动；触发区 `Enter` / `Space` / `↓` 开层（待补）、`Esc` 关层、`Tab` 离开并关层；可输入形态下 Home / End / 退格 / 光标保持原生，不被面板抢键。
+- **焦点 / 悬停预览 / 当前周**：`OnFocus` / `OnBlur` 只在焦点进入 / 离开各触发一次，禁用不触发；`Focus()` / `Blur()` 按形态作用于触发区或 Edit；若做 `previewValue`，悬停格时触发区临时淡色显示该值，移出 / 关闭恢复且不写 `Value()` / 不回调、不写可输入形态的 Edit 文本；若做 `showWeek`，面板高亮当前周行并（配合周数列）标出该周周数。
+
+### 5.7 落地批次
+
+1. **批次 A（P1 常用补齐）** — 待实现：DTP2 年 / 月粒度、DTP4 格式 / 分隔符、DTP5 清除钮 + `OnClear`、DTP9 `minDate` / `maxDate`、DTP14 尺寸档 + 整控件禁用（含 `WithDatePickerDisabledDate` 更名）、DTP16 普通触发区键盘开层与焦点可见态。
+2. **批次 B（P2 面板与事件增强）** — 待实现：DTP3 周 / 季度粒度、DTP10 面板日期控制 + `OnPanelChange`、DTP11 预设具体日期 / 函数值、DTP12 页脚透传 + 今天、DTP13 `defaultOpen` / `placement`、DTP15 `OnFocus` / `OnBlur` + `Focus()` / `Blur()`。
+3. **批次 C（P2 待评估）** — 评估后定：DTP7 `allowEmpty` / 端点禁用 / 独立 `OnCalendarChange`、DTP17 `previewValue`、DTP18 `showWeek`。
+4. 其余按 5.3 不搬。每批落地后：更新本表状态 → `已落地`，完成记录进 [CHANGELOG.md](CHANGELOG.md)；不写日期。
+
+### 5.8 实现前探针验证
+
+- 新粒度面板：月 3×4 / 年 3×4 / 季 2×2 / 周整行的几何、命中、悬停、键盘与焦点环；弹层随粒度与状态 resize + `Relocate` 不闪、不跳位（参考弹层 resize 的 DPI / 尺寸踩坑）；切换粒度时选中值高亮落在正确网格；范围模式两月的标题 / 翻页 / 年下拉互不串块；`date` 粒度年 / 月下拉仍只切视图不发值。
+- `minDate` / `maxDate`：翻页按钮到界禁用与重绘；年 / 月下拉只列范围内项且当前值能滚到；键盘 `PageUp` / `PageDown` / `Home` / `End` 不出界；范围两端（结束不得早于开始）与 `disabledDate` 取并集；预设 / 今天 / 可输入键入落到越界或禁用日期时不提交。
+- 清除钮：有值且悬停 / 聚焦才显示（弹层打开 / 可输入聚焦也属于显示条件）；点击命中优先于触发区开层，清完不弹层、焦点留在触发区；普通形态（文字右侧）与可输入形态（日历图标钮左侧）的命中 / 重绘；清空后单选 / 范围 / Edit 文本同步，用户点击、`Clear()`、`SetValue(零值)` 的回调口径按 5.6 各一次且不重复；禁用不显示。
+- `format` / `separator`：普通形态 `Text()` / `FieldValue()` 与显示一致、`NoWrap` 不折行；可输入形态回填与解析往返（多布局）；无效输入失焦恢复当前值；中文与自定义 Go 布局混排；范围分隔符与长文本窄容器裁剪。
+- 面板控制：`defaultMonth` 每次打开重置（仅设了才生效）；`pickerValue` 受控不被打开动作覆盖也不触发值回调；`OnPanelChange` 在翻页 / 年下拉 / 月下拉 / 换粒度时各触发一次、程序化 `SetValue` / `SetMonth` 不触发；避免在 reflow / 尺寸事件里递归回调。
+- 页脚透传：`CalendarFooterItem` 文本 / 按钮 / 禁用项 + 自动换行 + `autoH` 撑高与 `popupPanel` 高度 / 重定位联动，无旧边框 / 空白残影（参考现有预设页脚高度计算）；范围模式与两月面板高度一致。
+- 触发区键盘与焦点：普通触发区 `Enter` / `Space` / `↓` 开层、`Esc` 关层并归还焦点、`Tab` 站点顺序；可输入形态 `↓` / `Enter` / 失焦与原生光标、中文 IME 不冲突；`OnFocus` / `OnBlur` 只各触发一次；`Focus()` / `Blur()` 按形态作用到触发区或 Edit；焦点环按 Button focus-visible 令牌绘制。
+- 预设扩展：具体日期 / 函数式预设点击时求值一次，范围预设补齐两端；函数返回值先过 `minDate` / `maxDate` / `disabledDate`；页脚下拉后弹层高度不越工作区（翻转 / 夹取）。
+- 主题与 DPI：粒度面板 / 周数列 / 清除钮 / sm 触发区（28 高，可输入形态 Edit 内边距同步）在 150% DPI 与亮 / 暗主题下像素对照；弹层开着切主题时重绘（自建弹层窗须自己订阅，见 DESIGN 8.58）；纯装饰元素无原生焦点框。
+- `previewValue` / `showWeek`（若进批次 C）：悬停格 / 预设只改触发区显示、不写值不回调、移出 / 关闭恢复、可输入形态不写原生 Edit；`showWeek` 在多个月 / 范围 / 周粒度下的当前周行高亮与周数列对齐。
+- 逐组件安装回归：`add date-picker` 闭包后 `go build ./ui`（如新增文件 / 依赖同步 `registry.json`）；`add --all` 通过；`go test ./...` / `go vet ./...` 全绿；demo 表单4 补示例卡验证。
+
+### 5.9 验收要点
+
+- 粒度：`date / week / month / quarter / year` 单选与范围面板可点、可键盘、命中与悬停正确；回填归零规则（周=周一 / 月=月首 / 季=季首 / 年=1 月 1 日）与默认中文显示、`FieldValue()` 一致；`date` 粒度年 / 月下拉仍只切视图。
+- 格式：自定义 Go 布局 / 多布局解析、范围分隔符、可输入形态回填与失效恢复；与 `Text()` / `FieldValue()` 一致，窄容器不折行。
+- 清除：× 显隐、点击不弹层且焦点留在触发区、`OnChange(零值)` 与 `OnClear` 触发次数、可输入形态同步清空、禁用不显示。
+- 边界：`disabledDate` 既有行为不回归；`minDate` / `maxDate` 禁选 + 翻页 / 下拉 / 键盘夹取 + 预设 / 今天不越界；范围两端校验。
+- 开合 / 面板控制：`Open` / `Close` / `IsOpen` / `OnOpenChange` 状态变化才回调；`defaultOpen` 生效一次；`defaultMonth` 每次打开重置；`pickerValue` 受控；`OnPanelChange` 时机正确且程序化改值不触发；`placement` 翻转到界不越工作区。
+- 关键交互：预设（相对 / 具体 / 函数值）、页脚文本与按钮（含今天）、自动换行与弹层高度联动、暗色 / 亮色令牌、150% DPI。
+- 键盘与焦点：日历网格全部按键、新粒度键盘、触发区 Enter / Space / ↓ / Esc / Tab、可输入形态原生光标与 IME、`OnFocus` / `OnBlur` 成对触发、`Focus()` / `Blur()` 实际移动焦点。
+- 状态与表单：invalid 红边红环、disabled 50% 且不可交互、sm 28 高与 Edit 内边距、Field 必填与禁用级联、`SetFieldState` 不回归。
+- 待评估项（若落地）：`allowEmpty` 单端值显示与清空、端点禁用独立生效；`previewValue` 不改值与不回调、移出恢复；`showWeek` 当前周标示在多月 / 范围 / 周粒度下对齐。
+- 回归与分发：既有单选 / 范围 / 预设 / 可输入 / 禁用日期 / 月历键盘全不回归；纯装饰元素无原生焦点框；弹层开着切主题重绘；`registry.json` 的 `date-picker` 闭包（如新增文件 / 依赖同步更新）逐组件单独安装 + `go build ./ui` 通过；demo 表单4 补示例卡；`go test ./...` / `go vet ./...` 全绿。
 
 ## 附录、新组件记录模板
 
