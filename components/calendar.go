@@ -73,13 +73,28 @@ type Calendar struct {
 	captionLabel bool  // captionLayout="label": 标题只显示年月文字, 无下拉热区
 	cellPx       int32 // 显式指定的格子像素(--cell-size), 0 = 按元素宽度等比缩放
 
-	mode      int // calModeSingle / calModeRange
-	months    int // 并排显示几个月(1~4)
-	weekNums  bool
-	rangeFrom time.Time
-	rangeTo   time.Time
-	onRange   func(from, to time.Time)
-	strike    func(time.Time) bool // 划线日期(预订/占用), 不影响可点性
+	mode        int // calModeSingle / calModeRange
+	months      int // 并排显示几个月(1~4)
+	weekNums    bool
+	weekNumsSet bool // WithCalendarWeekNumbers 显式设置过(周粒度就不再强制打开)
+	rangeFrom   time.Time
+	rangeTo     time.Time
+	onRange     func(from, to time.Time)
+	// 范围端点锁定(对应 antd RangePicker 的 disabled: [from, to]): 锁定端不可被面板
+	// 点击改写, 只改另一端; 锁定端始终保留原值(不会因排序交换而改掉).
+	lockFrom, lockTo bool
+	// onRangeEdit 在面板点选(含键盘)改动范围端点后通知改动了哪一端: 0 = 起点, 1 = 终点.
+	// 预设 / 今天页脚一次落两端, 不触发.
+	onRangeEdit func(from, to time.Time, end int)
+	strike      func(time.Time) bool // 划线日期(预订/占用), 不影响可点性
+
+	// 悬停预览(对应 antd previewValue): 鼠标悬停日期格 / 粒度单元 / 预设时通知候选值,
+	// 移出或打开下拉时通知 ok=false; onPreview 为 nil 时不做任何事.
+	onPreview   func(from, to time.Time, ok bool)
+	previewOn   bool
+	previewFrom time.Time
+	previewTo   time.Time
+	footPreset  map[int]CalendarPreset // 页脚项索引 → 预设(悬停预览要解析预设区间)
 
 	// ---- 页脚 ----
 	footer      []CalendarFooterItem
@@ -610,8 +625,19 @@ func WithCalendarCaptionLabel() CalendarOption {
 }
 
 // WithCalendarWeekNumbers 在每月左侧显示 ISO 周数(showWeekNumber)。
-func WithCalendarWeekNumbers() CalendarOption {
-	return func(c *Calendar) { c.weekNums = true }
+// 不带参数或传 true 打开, 传 false 关闭(周粒度默认带周数列, 显式传 false 可关掉).
+func WithCalendarWeekNumbers(on ...bool) CalendarOption {
+	return func(c *Calendar) {
+		c.weekNums = len(on) == 0 || on[0]
+		c.weekNumsSet = true
+	}
+}
+
+// WithCalendarOnPreview 注册悬停预览回调(对应 antd previewValue): 鼠标悬停可选日期格 /
+// 粒度单元时传 (该单元日期, 零值, true); 悬停预设页脚时传 (预设起点, 预设终点, true;
+// 单选模式终点为零值); 移出日历或打开年月下拉时传 (零, 零, false). 只读通知不写值.
+func WithCalendarOnPreview(fn func(from, to time.Time, ok bool)) CalendarOption {
+	return func(c *Calendar) { c.onPreview = fn }
 }
 
 // WithCalendarCellSize 固定日期格子的边长(对应 `--cell-size`, 默认 28)。
@@ -720,10 +746,15 @@ func WithCalendarPresets(presets ...CalendarPreset) CalendarOption {
 	return func(c *Calendar) {
 		for _, p := range presets {
 			p := p // go 1.18: 循环变量共享, 必须拷一份
+			idx := len(c.footer)
 			c.footer = append(c.footer, CalendarFooterItem{
 				Text:    p.Label,
 				OnClick: func() { c.applyPreset(p) },
 			})
+			if c.footPreset == nil {
+				c.footPreset = make(map[int]CalendarPreset)
+			}
+			c.footPreset[idx] = p
 		}
 	}
 }
@@ -808,6 +839,54 @@ func calRangeAfterClick(from, to, d time.Time) (time.Time, time.Time) {
 	return calNormalizeRange(from, d)
 }
 
+// 范围端点改动的端别(calRangeAfterClickEx 的第 3 个返回值)。
+const (
+	calEditNone = -1
+	calEditFrom = 0
+	calEditTo   = 1
+)
+
+// calRangeAfterClickEx 是带端点约束的范围单击状态机(对应 antd RangePicker 的
+// allowEmpty 开区间与 disabled: [from, to] 端点锁定):
+//   - lockFrom = 起点锁定: 只改终点, 起点保留原值; 点选日期早于起点时忽略(不交换,
+//     避免改掉锁定端); 起点为空时结果仍是开区间 (零, d);
+//   - lockTo = 终点锁定: 只改起点, 终点保留原值; 点选日期晚于终点时忽略;
+//   - 两端都可改: 空区间 → 落起点; 只有起点 → 补终点(早于起点则交换); 只有终点
+//     (allowEmpty 开区间) → 补起点并归一到 (d, 终点); 区间已完整 → 重新开始新起点。
+//
+// 返回改动后的起止日期、本次改动的端别(calEditFrom / calEditTo)与是否发生改动
+// (两端都锁定, 或点选被锁定端约束拒绝时 ok=false, 原值不变)。
+func calRangeAfterClickEx(from, to, d time.Time, lockFrom, lockTo bool) (time.Time, time.Time, int, bool) {
+	d = calDay(d)
+	if lockFrom && lockTo {
+		return from, to, calEditNone, false
+	}
+	if lockFrom {
+		if !from.IsZero() && d.Before(calDay(from)) {
+			return from, to, calEditNone, false
+		}
+		return from, d, calEditTo, true
+	}
+	if lockTo {
+		if !to.IsZero() && d.After(calDay(to)) {
+			return from, to, calEditNone, false
+		}
+		return d, to, calEditFrom, true
+	}
+	switch {
+	case from.IsZero() && to.IsZero():
+		return d, time.Time{}, calEditFrom, true
+	case from.IsZero():
+		nf, nt := calNormalizeRange(d, to)
+		return nf, nt, calEditFrom, true
+	case to.IsZero():
+		nf, nt := calNormalizeRange(from, d)
+		return nf, nt, calEditTo, true
+	default:
+		return d, time.Time{}, calEditFrom, true
+	}
+}
+
 // calWeekNumber 返回一行日期对应的 ISO 周数。ISO 周以周一为起点, 所以取该行里的
 // 周一来算: 周一开头的行就是行首; 周日开头的行要 +1 天, 否则会把周日算进上一周。
 func calWeekNumber(rowStart time.Time, weekStart time.Weekday) int {
@@ -838,8 +917,8 @@ func NewCalendar(x, y, cx, cy int32, hParent int, opts ...CalendarOption) *Calen
 	if !c.todaySet && calIsGridKind(c.kind) {
 		c.hideToday = true // 月 / 季 / 年网格默认不标当前单元
 	}
-	if c.kind == DatePickerWeek {
-		c.weekNums = true // 周粒度天然带 ISO 周数列
+	if c.kind == DatePickerWeek && !c.weekNumsSet {
+		c.weekNums = true // 周粒度天然带 ISO 周数列(可用 WithCalendarWeekNumbers(false) 关掉)
 	}
 	if calIsGridKind(c.kind) {
 		c.months = 1 // 月 / 季 / 年网格是单面板, 不吃多月并排
@@ -1099,6 +1178,8 @@ func (c *Calendar) SetRange(from, to time.Time) *Calendar {
 	c.sel = c.rangeFrom
 	if !c.rangeFrom.IsZero() {
 		c.SetViewDate(c.rangeFrom)
+	} else if !c.rangeTo.IsZero() {
+		c.SetViewDate(c.rangeTo) // 空端: 起点为空时对齐终点所在页
 	}
 	c.Redraw(false)
 	return c
@@ -1316,6 +1397,7 @@ func (c *Calendar) ClearFooter() *Calendar {
 		return c
 	}
 	c.footer = nil
+	c.footPreset = nil
 	c.footRects = nil
 	c.hoverFoot = -1
 	c.syncHeight()
@@ -1822,10 +1904,17 @@ func (c *Calendar) applySelect(d time.Time) {
 	d = calCanonical(d, c.kind)
 	c.focusDay = d
 	if c.mode == calModeRange {
-		c.rangeFrom, c.rangeTo = calRangeAfterClick(c.rangeFrom, c.rangeTo, d)
+		nf, nt, end, ok := calRangeAfterClickEx(c.rangeFrom, c.rangeTo, d, c.lockFrom, c.lockTo)
+		if !ok {
+			return
+		}
+		c.rangeFrom, c.rangeTo = nf, nt
 		c.sel = c.rangeFrom
 		c.followOutside(d)
 		c.Redraw(false)
+		if c.onRangeEdit != nil {
+			c.onRangeEdit(c.rangeFrom, c.rangeTo, end)
+		}
 		if c.onRange != nil {
 			c.onRange(c.rangeFrom, c.rangeTo)
 		}
@@ -2170,10 +2259,86 @@ func calAddMonths(t time.Time, n int) time.Time {
 	return time.Date(first.Year(), first.Month(), day, 0, 0, 0, 0, t.Location())
 }
 
+// previewInfo 计算当前鼠标悬停对应的预览目标: 悬停日期格 / 粒度单元时返回该单元日期
+// (to 为零值); 悬停预设页脚项时解析预设, 范围模式返回起止两端、单选模式只返回起点。
+func (c *Calendar) previewInfo(idx, foot int32) (from, to time.Time, ok bool) {
+	if idx >= 0 {
+		if calIsGridKind(c.kind) {
+			u := c.granUnitAt(int(idx))
+			if u.IsZero() || c.unitDisabled(u) {
+				return time.Time{}, time.Time{}, false
+			}
+			return u, time.Time{}, true
+		}
+		block := int(idx / int32(calRows*7))
+		cell := idx % int32(calRows*7)
+		d := c.dateAtMonth(block, cell)
+		if c.hideOutside {
+			m := c.monthAt(block)
+			if d.Month() != m.Month() || d.Year() != m.Year() {
+				return time.Time{}, time.Time{}, false
+			}
+		}
+		if c.kind == DatePickerWeek {
+			u := calCanonical(d, DatePickerWeek)
+			if c.unitDisabled(u) {
+				return time.Time{}, time.Time{}, false
+			}
+			return u, time.Time{}, true
+		}
+		if c.dateDisabled(d) {
+			return time.Time{}, time.Time{}, false
+		}
+		return calDay(d), time.Time{}, true
+	}
+	if foot >= 0 && c.footPreset != nil {
+		if p, has := c.footPreset[int(foot)]; has {
+			f, t, ok := p.resolve(c.mode == calModeRange, time.Now())
+			if !ok {
+				return time.Time{}, time.Time{}, false
+			}
+			f = calCanonical(f, c.kind)
+			if c.mode == calModeRange {
+				if t.IsZero() {
+					t = f
+				}
+				t = calCanonical(t, c.kind)
+				f, t = calNormalizeRange(f, t)
+				if f.IsZero() || c.unitDisabled(f) || c.unitDisabled(t) {
+					return time.Time{}, time.Time{}, false
+				}
+			} else {
+				t = time.Time{}
+				if f.IsZero() || c.unitDisabled(f) {
+					return time.Time{}, time.Time{}, false
+				}
+			}
+			return f, t, true
+		}
+	}
+	return time.Time{}, time.Time{}, false
+}
+
+// notifyPreview 去重后把悬停预览变化转给 onPreview(只读通知, 不改选中值).
+func (c *Calendar) notifyPreview(from, to time.Time, ok bool) {
+	if !ok {
+		from, to = time.Time{}, time.Time{}
+	}
+	if c.previewOn == ok && c.previewFrom.Equal(from) && c.previewTo.Equal(to) {
+		return
+	}
+	c.previewOn = ok
+	c.previewFrom, c.previewTo = from, to
+	if c.onPreview != nil {
+		c.onPreview(from, to, ok)
+	}
+}
+
 func (c *Calendar) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 	x, y := pPt.X, pPt.Y
 
 	if c.dropKind != calDropNone {
+		c.notifyPreview(time.Time{}, time.Time{}, false)
 		idx := c.dropIndexAt(x, y)
 		changed := idx != c.hoverDrop
 		if c.hoverIdx != -1 || c.hoverBtn != -1 || c.hoverHead != -1 || c.hoverFoot != -1 {
@@ -2223,6 +2388,10 @@ func (c *Calendar) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 			foot = -1
 		}
 	}
+	if c.onPreview != nil {
+		pf, pt, pok := c.previewInfo(idx, foot)
+		c.notifyPreview(pf, pt, pok)
+	}
 	if idx != c.hoverIdx || btn != c.hoverBtn || head != c.hoverHead || foot != c.hoverFoot {
 		c.hoverIdx, c.hoverBtn, c.hoverHead, c.hoverFoot = idx, btn, head, foot
 		c.Redraw(false)
@@ -2231,6 +2400,7 @@ func (c *Calendar) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 }
 
 func (c *Calendar) onMouseLeave(hEle int, hEleStay int, pbHandled *bool) int {
+	c.notifyPreview(time.Time{}, time.Time{}, false)
 	// 鼠标离开卡片 = 点了"外部": 收起年月下拉(自绘下拉没有原生弹层的失焦机制)
 	if c.dropKind != calDropNone {
 		c.closeDrop()

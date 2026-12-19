@@ -467,3 +467,292 @@ func TestTodayHighlightOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestCalRangeAfterClickEx(t *testing.T) {
+	a, b, c := testDate("2026-01-10"), testDate("2026-01-20"), testDate("2026-01-25")
+	early := testDate("2026-01-05")
+	late := testDate("2026-02-01")
+
+	nf, nt, end, ok := calRangeAfterClickEx(time.Time{}, time.Time{}, a, false, false)
+	if !ok || !nf.Equal(a) || !nt.IsZero() || end != calEditFrom {
+		t.Errorf("empty click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	nf, nt, end, ok = calRangeAfterClickEx(a, time.Time{}, b, false, false)
+	if !ok || !nf.Equal(a) || !nt.Equal(b) || end != calEditTo {
+		t.Errorf("complete click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	// 只有终点(allowEmpty 开区间): 点一格补起点并归一
+	nf, nt, end, ok = calRangeAfterClickEx(time.Time{}, b, c, false, false)
+	if !ok || !nf.Equal(b) || !nt.Equal(c) || end != calEditFrom {
+		t.Errorf("open start click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	nf, nt, end, ok = calRangeAfterClickEx(time.Time{}, b, a, false, false)
+	if !ok || !nf.Equal(a) || !nt.Equal(b) || end != calEditFrom {
+		t.Errorf("open start backward click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	// 完整区间再点 → 重新开始新起点
+	nf, nt, end, ok = calRangeAfterClickEx(a, b, c, false, false)
+	if !ok || !nf.Equal(c) || !nt.IsZero() || end != calEditFrom {
+		t.Errorf("restart click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+
+	// 锁起点: 只改终点, 早于起点的点选被忽略(不交换)
+	nf, nt, end, ok = calRangeAfterClickEx(a, time.Time{}, c, true, false)
+	if !ok || !nf.Equal(a) || !nt.Equal(c) || end != calEditTo {
+		t.Errorf("lockFrom click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	if nf2, nt2, _, ok2 := calRangeAfterClickEx(a, time.Time{}, early, true, false); ok2 || !nf2.Equal(a) || !nt2.IsZero() {
+		t.Errorf("lockFrom early click should be ignored, got %v..%v ok=%v", nf2, nt2, ok2)
+	}
+	nf, nt, end, ok = calRangeAfterClickEx(time.Time{}, time.Time{}, c, true, false)
+	if !ok || !nf.IsZero() || !nt.Equal(c) || end != calEditTo {
+		t.Errorf("lockFrom empty start click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+
+	// 锁终点: 只改起点, 晚于终点的点选被忽略
+	nf, nt, end, ok = calRangeAfterClickEx(time.Time{}, b, a, false, true)
+	if !ok || !nf.Equal(a) || !nt.Equal(b) || end != calEditFrom {
+		t.Errorf("lockTo click = %v..%v end=%d ok=%v", nf, nt, end, ok)
+	}
+	if _, _, _, ok2 := calRangeAfterClickEx(a, b, late, false, true); ok2 {
+		t.Error("lockTo late click should be ignored")
+	}
+
+	// 两端都锁定: 点选不生效
+	if _, _, _, ok2 := calRangeAfterClickEx(a, b, c, true, true); ok2 {
+		t.Error("fully locked range should ignore clicks")
+	}
+}
+
+func TestDatePickerRangeOpenText(t *testing.T) {
+	d := &DatePicker{rangeMode: true, rangeTo: testDate("2026-02-09")}
+	if got := d.Text(); got != "2026年2月9日" {
+		t.Errorf("only end text = %q", got)
+	}
+	d.rangeFrom = testDate("2026-01-20")
+	if got := d.Text(); got != "2026年1月20日 - 2026年2月9日" {
+		t.Errorf("full range text = %q", got)
+	}
+	d.rangeTo = time.Time{}
+	if got := d.Text(); got != "2026年1月20日" {
+		t.Errorf("only start text = %q", got)
+	}
+}
+
+func TestDatePickerPreviewDisplay(t *testing.T) {
+	// 单选: 悬停显示该日期, 不改值
+	d := &DatePicker{kind: DatePickerDate, preview: true}
+	d.value = testDate("2026-10-01")
+	d.setPreview(testDate("2026-10-22"), time.Time{}, true)
+	if got := d.previewDisplay(); got != "2026年10月22日" {
+		t.Errorf("single preview = %q", got)
+	}
+	if !d.Value().Equal(testDate("2026-10-01")) || d.previewOn != true {
+		t.Errorf("single preview mutated value=%v on=%v", d.Value(), d.previewOn)
+	}
+	d.setPreview(time.Time{}, time.Time{}, false)
+	if d.previewDisplay() != "" || d.previewOn {
+		t.Error("single preview should clear on leave")
+	}
+
+	// 范围: 已选起点 → 悬停补终点(早晚归一), 值不变
+	r := &DatePicker{rangeMode: true, preview: true, rangeFrom: testDate("2026-01-20")}
+	r.setPreview(testDate("2026-01-25"), time.Time{}, true)
+	if got := r.previewDisplay(); got != "2026年1月20日 - 2026年1月25日" {
+		t.Errorf("range preview forward = %q", got)
+	}
+	r.setPreview(testDate("2026-01-10"), time.Time{}, true)
+	if got := r.previewDisplay(); got != "2026年1月10日 - 2026年1月20日" {
+		t.Errorf("range preview backward = %q", got)
+	}
+	if !r.rangeFrom.Equal(testDate("2026-01-20")) || !r.rangeTo.IsZero() {
+		t.Errorf("range preview mutated state = %v..%v", r.rangeFrom, r.rangeTo)
+	}
+	if got := r.Text(); got != "2026年1月20日" {
+		t.Errorf("range preview changed Text = %q", got)
+	}
+
+	// 范围: 完整区间再悬停 → 预览单个日期(点击会重新开始)
+	r.rangeTo = testDate("2026-02-09")
+	r.setPreview(testDate("2026-03-05"), time.Time{}, true)
+	if got := r.previewDisplay(); got != "2026年3月5日" {
+		t.Errorf("restart preview = %q", got)
+	}
+
+	// 范围: 只有终点(空端)→ 悬停补起点并归一
+	o := &DatePicker{rangeMode: true, preview: true, rangeTo: testDate("2026-02-09")}
+	o.setPreview(testDate("2026-01-10"), time.Time{}, true)
+	if got := o.previewDisplay(); got != "2026年1月10日 - 2026年2月9日" {
+		t.Errorf("open start preview = %q", got)
+	}
+
+	// 锁起点: 早于起点的点选会被忽略 → 不预览
+	lf := &DatePicker{rangeMode: true, preview: true, rangeFrom: testDate("2026-01-20"), rangeLock: [2]bool{true, false}}
+	lf.setPreview(testDate("2026-01-25"), time.Time{}, true)
+	if got := lf.previewDisplay(); got != "2026年1月20日 - 2026年1月25日" {
+		t.Errorf("lockFrom preview = %q", got)
+	}
+	lf.setPreview(testDate("2026-01-10"), time.Time{}, true)
+	if got := lf.previewDisplay(); got != "" {
+		t.Errorf("lockFrom early preview should be empty, got %q", got)
+	}
+
+	// 锁终点: 晚于终点的点选会被忽略 → 不预览
+	lt := &DatePicker{rangeMode: true, preview: true, rangeTo: testDate("2026-02-09"), rangeLock: [2]bool{false, true}}
+	lt.setPreview(testDate("2026-01-10"), time.Time{}, true)
+	if got := lt.previewDisplay(); got != "2026年1月10日 - 2026年2月9日" {
+		t.Errorf("lockTo preview = %q", got)
+	}
+	lt.setPreview(testDate("2026-02-20"), time.Time{}, true)
+	if got := lt.previewDisplay(); got != "" {
+		t.Errorf("lockTo late preview should be empty, got %q", got)
+	}
+
+	// 预设一次给出两端 → 直接显示区间
+	p := &DatePicker{rangeMode: true, preview: true}
+	p.setPreview(testDate("2026-02-01"), testDate("2026-02-07"), true)
+	if got := p.previewDisplay(); got != "2026年2月1日 - 2026年2月7日" {
+		t.Errorf("preset preview = %q", got)
+	}
+
+	// 可输入形态不预览
+	ed := &DatePicker{preview: true, editable: true, previewOn: true, previewFrom: testDate("2026-10-22")}
+	if got := ed.previewDisplay(); got != "" {
+		t.Errorf("editable preview should be empty, got %q", got)
+	}
+}
+
+func TestDatePickerShowWeekNumbers(t *testing.T) {
+	d := &DatePicker{kind: DatePickerDate}
+	if d.showWeekNumbers() {
+		t.Error("date kind should hide week numbers by default")
+	}
+	d.kind = DatePickerWeek
+	if !d.showWeekNumbers() {
+		t.Error("week kind should show week numbers by default")
+	}
+	d2 := &DatePicker{kind: DatePickerDate}
+	WithDatePickerShowWeek(true)(d2)
+	if !d2.showWeekNumbers() {
+		t.Error("WithDatePickerShowWeek(true) should enable")
+	}
+	d3 := &DatePicker{kind: DatePickerWeek}
+	WithDatePickerShowWeek(false)(d3)
+	if d3.showWeekNumbers() {
+		t.Error("WithDatePickerShowWeek(false) should disable even for week kind")
+	}
+
+	c := &Calendar{}
+	WithCalendarWeekNumbers(false)(c)
+	if c.weekNums || !c.weekNumsSet {
+		t.Errorf("Calendar week numbers false = nums:%v set:%v", c.weekNums, c.weekNumsSet)
+	}
+	c = &Calendar{}
+	WithCalendarWeekNumbers()(c)
+	if !c.weekNums || !c.weekNumsSet {
+		t.Errorf("Calendar week numbers default = nums:%v set:%v", c.weekNums, c.weekNumsSet)
+	}
+}
+
+func TestCalendarPreviewInfo(t *testing.T) {
+	// 2026-02-01 是周日; 周一开头时网格首格 = 2026-01-26
+	c := &Calendar{kind: DatePickerDate, view: time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local), months: 1, weekStart: time.Monday}
+	from, to, ok := c.previewInfo(0, -1)
+	if !ok || !from.Equal(testDate("2026-01-26")) || !to.IsZero() {
+		t.Errorf("date cell preview = %v..%v ok=%v", from, to, ok)
+	}
+	from, _, ok = c.previewInfo(7, -1)
+	if !ok || !from.Equal(testDate("2026-02-02")) {
+		t.Errorf("date cell 7 preview = %v ok=%v", from, ok)
+	}
+
+	// 周粒度: 归一到所在周周一
+	wc := &Calendar{kind: DatePickerWeek, view: time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local), months: 1, weekStart: time.Monday}
+	from, to, ok = wc.previewInfo(0, -1)
+	if !ok || !from.Equal(testDate("2026-01-26")) || !to.IsZero() {
+		t.Errorf("week preview = %v..%v ok=%v", from, to, ok)
+	}
+
+	// 月网格: 第 9 格 = 10 月
+	mc := &Calendar{kind: DatePickerMonth, view: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local), months: 1}
+	from, _, ok = mc.previewInfo(9, -1)
+	if !ok || !from.Equal(testDate("2026-10-01")) {
+		t.Errorf("month grid preview = %v ok=%v", from, ok)
+	}
+
+	// 禁用格不预览
+	dc := &Calendar{kind: DatePickerDate, view: time.Date(2026, 2, 1, 0, 0, 0, 0, time.Local), months: 1,
+		weekStart: time.Monday, disabled: CalendarDisableBefore(testDate("2026-02-15"))}
+	if _, _, ok := dc.previewInfo(0, -1); ok {
+		t.Error("disabled cell should not preview")
+	}
+
+	// 预设页脚: 单选只给起点, 范围给两端
+	pc := &Calendar{kind: DatePickerDate, view: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), months: 1}
+	WithCalendarPresets(CalendarPreset{Label: "x", At: testDate("2026-03-01"), AtTo: testDate("2026-03-07")})(pc)
+	from, to, ok = pc.previewInfo(-1, 0)
+	if !ok || !from.Equal(testDate("2026-03-01")) || !to.IsZero() {
+		t.Errorf("single preset preview = %v..%v ok=%v", from, to, ok)
+	}
+	if _, _, ok := pc.previewInfo(-1, 1); ok {
+		t.Error("non-preset footer index should not preview")
+	}
+	rc := &Calendar{kind: DatePickerDate, mode: calModeRange, view: time.Date(2026, 3, 1, 0, 0, 0, 0, time.Local), months: 1}
+	WithCalendarPresets(CalendarPreset{Label: "x", At: testDate("2026-03-01"), AtTo: testDate("2026-03-07")})(rc)
+	from, to, ok = rc.previewInfo(-1, 0)
+	if !ok || !from.Equal(testDate("2026-03-01")) || !to.Equal(testDate("2026-03-07")) {
+		t.Errorf("range preset preview = %v..%v ok=%v", from, to, ok)
+	}
+}
+
+func TestDatePickerClearRangeEnd(t *testing.T) {
+	var rangeCalls, calCalls, changeCalls, clearCalls, lastEnd int
+	var lastFrom, lastTo time.Time
+	d := &DatePicker{rangeMode: true, kind: DatePickerDate, rangeFrom: testDate("2026-01-20"), rangeTo: testDate("2026-02-09")}
+	d.onRange = func(from, to time.Time) { rangeCalls++; lastFrom, lastTo = from, to }
+	d.onCalendar = func(from, to time.Time, end int) { calCalls++; lastEnd = end }
+	d.onChange = func(time.Time) { changeCalls++ }
+	d.onClear = func() { clearCalls++ }
+
+	// 只清起点
+	d.clearRangeEnd(0)
+	if !d.rangeFrom.IsZero() || !d.rangeTo.Equal(testDate("2026-02-09")) {
+		t.Fatalf("after clear start = %v..%v", d.rangeFrom, d.rangeTo)
+	}
+	if rangeCalls != 1 || calCalls != 1 || lastEnd != 0 || changeCalls != 0 || clearCalls != 0 {
+		t.Errorf("clear start callbacks: range=%d cal=%d end=%d change=%d clear=%d", rangeCalls, calCalls, lastEnd, changeCalls, clearCalls)
+	}
+	if lastTo.IsZero() || !lastFrom.IsZero() {
+		t.Errorf("clear start onRange args = %v..%v", lastFrom, lastTo)
+	}
+	if got := d.Text(); got != "2026年2月9日" {
+		t.Errorf("after clear start text = %q", got)
+	}
+	// 只剩终点再清终点 → 整范围清空(OnChange 零值 + OnRangeChange + OnClear)
+	d.clearRangeEnd(1)
+	if !d.rangeFrom.IsZero() || !d.rangeTo.IsZero() {
+		t.Fatalf("after clear end = %v..%v", d.rangeFrom, d.rangeTo)
+	}
+	if rangeCalls != 2 || calCalls != 1 || changeCalls != 1 || clearCalls != 1 {
+		t.Errorf("clear end callbacks: range=%d cal=%d change=%d clear=%d", rangeCalls, calCalls, changeCalls, clearCalls)
+	}
+	if d.Text() != "" {
+		t.Errorf("after clear both text = %q", d.Text())
+	}
+}
+
+func TestDatePickerRangeDone(t *testing.T) {
+	a, b := testDate("2026-01-10"), testDate("2026-01-20")
+	d := &DatePicker{rangeMode: true}
+	if d.rangeDone(a, time.Time{}) || !d.rangeDone(a, b) {
+		t.Error("default rangeDone should depend on end")
+	}
+	d.rangeLock = [2]bool{true, false}
+	if d.rangeDone(a, time.Time{}) || d.rangeDone(time.Time{}, time.Time{}) || !d.rangeDone(time.Time{}, b) {
+		t.Error("lockFrom rangeDone should depend on end (start locked)")
+	}
+	d.rangeLock = [2]bool{false, true}
+	if d.rangeDone(time.Time{}, b) || !d.rangeDone(a, time.Time{}) || d.rangeDone(time.Time{}, time.Time{}) {
+		t.Error("lockTo rangeDone should depend on start")
+	}
+}

@@ -51,7 +51,19 @@ import (
 //     选中 / ESC / 点击外部关闭为 false; WithDatePickerDefaultOpen 初始即展开;
 //   - **状态 / 尺寸**(WithDatePickerDisabled / SetDisabled, WithDatePickerSize):
 //     sm = 28 高, 其余默认 32; 可输入形态 Edit 内边距同步;
-//   - **焦点**(OnFocus / OnBlur / Focus / Blur): 按形态落在触发区或原生 Edit 上.
+//   - **焦点**(OnFocus / OnBlur / Focus / Blur): 按形态落在触发区或原生 Edit 上;
+//   - **范围空端 / 端点锁定**(WithDatePickerRangeEmpty / WithDatePickerRangeDisabled):
+//     对应 antd allowEmpty 与 disabled: [from, to]; 允许留空的端点悬停触发区时在该端
+//     文字后显示小 ×, 点击只清这一端(不打开弹层); 锁定的端点不可被面板点选改写,
+//     只改另一端(锁定端为起点时, 早于起点的点选被忽略; 锁定端为终点时, 晚于终点的
+//     点选被忽略); 开启后触发区按 "起点 分隔符 终点" 分段绘制, 空端显示淡色占位词;
+//   - **端点回调**(OnCalendarChange): 面板点选 / 键盘选中 / 单端清除时回调, 带本次
+//     改动的端别(0 起点 / 1 终点), 与 OnRangeChange 并存;
+//   - **悬停预览**(WithDatePickerPreview): 鼠标悬停面板日期格 / 粒度单元 / 预设时,
+//     触发区用淡色临时显示候选值(范围模式在选了起点后显示 "起点 - 悬停格"); 移出或
+//     关闭恢复; 不写 Value / 不回调 / 不写可输入形态的原生 Edit(可输入形态不预览);
+//   - **周数列**(WithDatePickerShowWeek): 弹层月历左侧显示 ISO 周数列(周一开头);
+//     默认周粒度显示、其它粒度不显示, 传 false 可关掉周粒度的周数列.
 //
 // 为什么不用原生 DateTime 元素: 它的日期文本是 DLL 内绘制(格式固定为 yyyy/MM/dd、
 // 右侧带两个无法移除的上下调节按钮), 也拿不到"选择日期"占位符与图标布局;
@@ -77,7 +89,10 @@ type DatePicker struct {
 	rangeMode    bool
 	rangeFrom    time.Time
 	rangeTo      time.Time
+	rangeEmpty   [2]bool // [0]=起点 / [1]=终点 允许留空(对应 antd allowEmpty)
+	rangeLock    [2]bool // [0]=起点 / [1]=终点 锁定不可被面板点选改写(对应 antd disabled)
 	onRange      func(from, to time.Time)
+	onCalendar   func(from, to time.Time, end int)
 	yearFrom     int
 	yearTo       int
 	disabledDate func(time.Time) bool
@@ -86,6 +101,14 @@ type DatePicker struct {
 	presets      []CalendarPreset
 	footer       []CalendarFooterItem
 	cellPx       int32 // 弹层月历的格子边长(--cell-size), 0 = 默认 28
+
+	showWeek      bool // 弹层月历显示 ISO 周数列(未设置时周粒度默认开, 其它粒度默认关)
+	showWeekSet   bool
+	preview       bool // 悬停预览开关(WithDatePickerPreview)
+	previewOn     bool // 当前是否正在预览
+	previewFrom   time.Time
+	previewTo     time.Time
+	hoverSegClear int // 悬停的单端清除钮: -1 无 / 0 起点 / 1 终点
 
 	clear        bool
 	hover        bool // 鼠标停留在触发区上(普通 Element 不维护 Stay 状态标志, 自己跟踪)
@@ -156,10 +179,19 @@ func datePickerButtonSize(h int32) int32 {
 	return sz
 }
 
-// datePickerHoverIcon / datePickerHoverClear 是触发区内嵌钮的 hover 过渡键。
+// datePickerHoverIcon / datePickerHoverClear / datePickerHoverSegFromClear /
+// datePickerHoverSegToClear 是触发区内嵌钮与单端清除钮的 hover 过渡键。
 const (
-	datePickerHoverIcon  int32 = 900
-	datePickerHoverClear int32 = 901
+	datePickerHoverIcon         int32 = 900
+	datePickerHoverClear        int32 = 901
+	datePickerHoverSegFromClear int32 = 902
+	datePickerHoverSegToClear   int32 = 903
+)
+
+// 触发区分段绘制(范围空端 / 端点锁定)时单端清除钮的几何: 16px 图标块, 左侧 2px 间隙.
+const (
+	datePickerSegClearPx  int32 = 16
+	datePickerSegClearGap int32 = 2
 )
 
 // DatePickerOption 日期框配置项。
@@ -311,6 +343,42 @@ func WithDatePickerSeparator(s string) DatePickerOption {
 	return func(d *DatePicker) { d.separator = s; d.separatorSet = true }
 }
 
+// WithDatePickerRangeEmpty 允许范围起点 / 终点单独留空(对应 antd allowEmpty):
+// 被允许留空且当前有值的那一端, 在悬停 / 聚焦 / 弹层打开时于该端文字后显示一个小 ×,
+// 点击只清这一端、不打开弹层; 面板点选时:
+//   - 只有起点: 再点一格补终点(早于起点自动交换); 只有终点: 点一格补起点并归一到
+//     (所点日期, 终点); 两端都有: 重新开始新起点.
+//
+// 清空后若两端都为空, 按整范围清除回调 OnChange(零值) / OnRangeChange(零值, 零值) / OnClear;
+// 只清一端时回调 OnRangeChange(from, to)(单端为零值)与 OnCalendarChange(from, to, 端别).
+// 范围文本只显示已填的一端(触发区分段绘制会给空端显示淡色占位词 "开始日期" / "结束日期").
+func WithDatePickerRangeEmpty(from, to bool) DatePickerOption {
+	return func(d *DatePicker) { d.rangeEmpty = [2]bool{from, to} }
+}
+
+// WithDatePickerRangeDisabled 锁定范围起点 / 终点(对应 antd RangePicker 的
+// disabled: [from, to], true = 该端禁用): 锁定的端点不被面板点选改写, 只改另一端;
+// 锁起点时早于起点的点选被忽略(不交换, 锁定端保持原值), 锁终点时晚于终点的点选被忽略;
+// 两端都锁定时面板点选不生效. 预设 / 今天页脚一次给出完整区间, 不受锁定影响.
+func WithDatePickerRangeDisabled(from, to bool) DatePickerOption {
+	return func(d *DatePicker) { d.rangeLock = [2]bool{from, to} }
+}
+
+// WithDatePickerPreview 开启悬停预览(对应 antd previewValue, 默认关): 鼠标悬停面板的
+// 日期格 / 粒度单元 / 预设页脚项时, 触发区用淡色临时显示候选值 —— 单选显示该日期; 范围
+// 已选起点且终点未选时显示 "起点 - 悬停格"; 悬停预设显示预设区间. 移出面板 / 关闭弹层
+// 恢复原值; 只改显示, 不写 Value()、不触发回调、不写可输入形态的原生 Edit(可输入形态不预览).
+func WithDatePickerPreview(on bool) DatePickerOption {
+	return func(d *DatePicker) { d.preview = on }
+}
+
+// WithDatePickerShowWeek 设置弹层月历是否显示 ISO 周数列(对应 antd showWeek):
+// 显示时每月左侧多一列周数(周一开头, 与 Calendar 的 WithCalendarWeekNumbers 同款);
+// 不调用时周粒度默认显示(关掉用 WithDatePickerShowWeek(false)), 其它粒度默认不显示.
+func WithDatePickerShowWeek(on bool) DatePickerOption {
+	return func(d *DatePicker) { d.showWeek = on; d.showWeekSet = true }
+}
+
 // WithDatePickerClear 控制是否显示清除钮(对齐 antd allowClear, 默认 true):
 // 有值且悬停 / 聚焦时右侧出现 ×, 点击清空并依次回调 OnChange(零值) 与 OnClear,
 // 不展开面板; 传 false 关闭.
@@ -350,7 +418,7 @@ func WithDatePickerAlign(a PopoverAlign) DatePickerOption {
 // NewDatePicker 创建日期框。cy 传 0 用尺寸档高度(default 32 / sm 28),
 // cx 传 0 用默认宽度 200。
 func NewDatePicker(x, y, cx, cy int32, hParent int, opts ...DatePickerOption) *DatePicker {
-	d := &DatePicker{placeholder: "选择日期", editEnabled: true, clear: true, separator: " - "}
+	d := &DatePicker{placeholder: "选择日期", editEnabled: true, clear: true, separator: " - ", hoverSegClear: -1}
 	for _, o := range opts {
 		o(d)
 	}
@@ -377,6 +445,9 @@ func NewDatePicker(x, y, cx, cy int32, hParent int, opts ...DatePickerOption) *D
 	}
 	if d.rangeMode {
 		d.editable = false // 范围文本无法用单个原生 Edit 表达, 退回普通触发区
+	}
+	if d.editable {
+		d.preview = false // 可输入形态的文字由原生 Edit 绘制, 不参与悬停预览
 	}
 	if cy <= 0 {
 		if d.size == SelectSizeSm {
@@ -650,6 +721,11 @@ func (d *DatePicker) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 	if !d.IsEnable() {
 		return 0
 	}
+	// 单端清除钮优先于整范围清除钮: 只清对应的一端, 不展开弹层
+	if seg := d.segClearAt(pPt.X, pPt.Y); seg >= 0 {
+		d.clearRangeEnd(seg)
+		return 0
+	}
 	if d.clear && d.hasValue() && d.inClearRect(pPt.X, pPt.Y) {
 		d.clearByUser()
 		return 0
@@ -687,6 +763,11 @@ func (d *DatePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 		d.hoverClear = chit
 		changed = true
 	}
+	seg := d.segClearAt(pPt.X, pPt.Y)
+	if seg != d.hoverSegClear {
+		d.hoverSegClear = seg
+		changed = true
+	}
 	if changed {
 		d.Redraw(false)
 	}
@@ -696,6 +777,7 @@ func (d *DatePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 func (d *DatePicker) onMouseLeave(hEle int, hEleStay int, pbHandled *bool) int {
 	d.hover = false
 	d.hoverIcon, d.hoverClear = false, false
+	d.hoverSegClear = -1
 	d.Redraw(false) // 离开后撤掉悬停底色 / 清除钮
 	return 0
 }
@@ -986,22 +1068,34 @@ func (d *DatePicker) Range() (from, to time.Time) { return d.rangeFrom, d.rangeT
 // RangeMode 报告是否处于范围选择模式。
 func (d *DatePicker) RangeMode() bool { return d.rangeMode }
 
+// sepText 返回范围起止之间的分隔文本(默认 " - ").
+func (d *DatePicker) sepText() string {
+	if d.separatorSet || d.separator != "" {
+		return d.separator
+	}
+	return " - "
+}
+
+// formatRange 把起止日期拼成范围显示文本.
+func (d *DatePicker) formatRange(from, to time.Time) string {
+	return d.formatValue(from) + d.sepText() + d.formatValue(to)
+}
+
 // Text 返回触发区显示的日期文本(未选择时为空串); 格式可按 WithDatePickerFormat /
-// WithDatePickerFormatFunc 与粒度定制, 范围两段用 separator 连接。
+// WithDatePickerFormatFunc 与粒度定制, 范围两段用 separator 连接; 空端开区间只显示
+// 已填的一端. 悬停预览不改变这里(预览只影响绘制).
 func (d *DatePicker) Text() string {
 	if d.rangeMode {
-		if d.rangeFrom.IsZero() {
+		if d.rangeFrom.IsZero() && d.rangeTo.IsZero() {
 			return ""
 		}
-		from := d.formatValue(d.rangeFrom)
+		if d.rangeFrom.IsZero() {
+			return d.formatValue(d.rangeTo)
+		}
 		if d.rangeTo.IsZero() {
-			return from
+			return d.formatValue(d.rangeFrom)
 		}
-		sep := d.separator
-		if !d.separatorSet && sep == "" {
-			sep = " - "
-		}
-		return from + sep + d.formatValue(d.rangeTo)
+		return d.formatRange(d.rangeFrom, d.rangeTo)
 	}
 	return d.formatValue(d.value)
 }
@@ -1074,6 +1168,14 @@ func (d *DatePicker) OnChange(fn func(time.Time)) *DatePicker {
 // OnRangeChange 注册范围变化回调。
 func (d *DatePicker) OnRangeChange(fn func(from, to time.Time)) *DatePicker {
 	d.onRange = fn
+	return d
+}
+
+// OnCalendarChange 注册范围端点变化回调(对应 antd onCalendarChange): 面板点选 /
+// 键盘选中 / 清除单端时触发, from/to 为当前范围(单端可能为零值), end 为本次改动的
+// 端别(0 = 起点, 1 = 终点); 预设 / 今天页脚一次给出完整区间与程序化 SetRange 不触发.
+func (d *DatePicker) OnCalendarChange(fn func(from, to time.Time, end int)) *DatePicker {
+	d.onCalendar = fn
 	return d
 }
 
@@ -1249,6 +1351,7 @@ func (d *DatePicker) Open() *DatePicker {
 	if d.panel.IsOpen() {
 		return d
 	}
+	d.clearPreview()
 	if d.cal != nil {
 		if d.rangeMode {
 			d.cal.SetRange(d.rangeFrom, d.rangeTo)
@@ -1338,12 +1441,12 @@ func (d *DatePicker) ensurePopup() bool {
 		return true
 	}
 	months := 1
-	weekNums := d.kind == DatePickerWeek
+	weekNums := d.showWeekNumbers()
 	if d.rangeMode && !calIsGridKind(d.kind) {
 		months = 2
 	}
 	// 弹层尺寸跟着面板走: 格子尺寸(WithDatePickerCellSize)会同时改宽高与字号,
-	// 周粒度带周数列多占一列, 页脚项换行后的高度也要算进来.
+	// 周数列(showWeek / 周粒度)多占一列, 页脚项换行后的高度也要算进来.
 	cw := calDefaultWidth(months, weekNums, d.cellPx)
 	ch := calBaseHeight(calMetricsFor(cw, months, weekNums, d.cellPx))
 	if items := d.footerItems(); len(items) > 0 {
@@ -1354,6 +1457,7 @@ func (d *DatePicker) ensurePopup() bool {
 		return false
 	}
 	panel.OnHide = func() {
+		d.clearPreview()
 		d.Redraw(false)
 		if d.onOpen != nil {
 			d.onOpen(false)
@@ -1362,15 +1466,18 @@ func (d *DatePicker) ensurePopup() bool {
 	panel.OnEsc = func() {
 		d.focusTrigger()
 	}
-	opts := []CalendarOption{WithCalendarFlat(), WithCalendarMonths(months), WithCalendarType(d.kind)}
+	opts := []CalendarOption{
+		WithCalendarFlat(), WithCalendarMonths(months), WithCalendarType(d.kind),
+		WithCalendarWeekNumbers(weekNums),
+	}
 	if d.todaySet {
 		opts = append(opts, WithCalendarTodayHighlight(!d.hideToday))
 	}
-	if weekNums {
-		opts = append(opts, WithCalendarWeekNumbers())
-	}
 	if d.cellPx > 0 {
 		opts = append(opts, WithCalendarCellSize(d.cellPx))
+	}
+	if d.preview && !d.editable {
+		opts = append(opts, WithCalendarOnPreview(d.setPreview))
 	}
 	if d.rangeMode {
 		opts = append(opts,
@@ -1383,7 +1490,7 @@ func (d *DatePicker) ensurePopup() bool {
 				if d.onRange != nil {
 					d.onRange(from, to)
 				}
-				if !to.IsZero() {
+				if d.rangeDone(from, to) {
 					panel.Hide()
 				}
 			}))
@@ -1428,8 +1535,293 @@ func (d *DatePicker) ensurePopup() bool {
 			d.onPanelChange(view, d.kind)
 		}
 	})
+	if d.rangeMode {
+		// 端点锁定与"改动了哪一端"的通知直接挂在月历实例上(同包内部字段)
+		cal.lockFrom, cal.lockTo = d.rangeLock[0], d.rangeLock[1]
+		cal.onRangeEdit = func(from, to time.Time, end int) {
+			if d.onCalendar != nil {
+				d.onCalendar(from, to, end)
+			}
+		}
+	}
 	d.panel, d.cal = panel, cal
 	return true
+}
+
+// showWeekNumbers 报告弹层月历是否显示 ISO 周数列: 显式设置优先, 否则周粒度显示.
+func (d *DatePicker) showWeekNumbers() bool {
+	if d.showWeekSet {
+		return d.showWeek
+	}
+	return d.kind == DatePickerWeek
+}
+
+// rangeDone 判定本次面板点选后范围是否算完成(可以关闭弹层):
+// 只改起点(终点锁定)时看起点; 其余看终点(起点锁定且为空时由终点收尾).
+func (d *DatePicker) rangeDone(from, to time.Time) bool {
+	if d.rangeLock[0] && d.rangeLock[1] {
+		return true
+	}
+	if d.rangeLock[1] {
+		return !from.IsZero()
+	}
+	return !to.IsZero()
+}
+
+// rangeEndpointActive 报告范围模式是否启用了空端 / 端点锁定(触发区改成分段绘制).
+func (d *DatePicker) rangeEndpointActive() bool {
+	return d.rangeMode && (d.rangeEmpty[0] || d.rangeEmpty[1] || d.rangeLock[0] || d.rangeLock[1])
+}
+
+// datePickerSegLayout 是触发区分段绘制的几何(元素客户区坐标): 绘制与命中共用同一套计算.
+type datePickerSegLayout struct {
+	fromText, toText   string
+	fromSet, toSet     bool
+	fromMuted, toMuted bool
+	sepText            string
+	fromRect, sepRect  xc.RECT
+	toRect             xc.RECT
+	clearRect          [2]xc.RECT
+	hasClear           [2]bool
+}
+
+// segLayout 计算 "起点 分隔符 终点" 各段与单端清除钮的矩形; 未启用或两端都空时返回零值.
+// 空端显示淡色占位词(开始日期 / 结束日期); 允许留空的已填端在文字后预留 16px 清除钮位.
+func (d *DatePicker) segLayout() (lay datePickerSegLayout) {
+	if d.Element == nil || !d.rangeEndpointActive() {
+		return lay
+	}
+	fromSet, toSet := !d.rangeFrom.IsZero(), !d.rangeTo.IsZero()
+	if !fromSet && !toSet {
+		return lay
+	}
+	w, h := d.GetWidth(), d.GetHeight()
+	left := int32(32) // 日历图标 10 + 16 + 与文字间距 6
+	right := w - 8
+	if d.clear {
+		right -= datePickerClearArea
+	}
+	t := xui.Current()
+	f := xui.FontHandle(t.FontDefault)
+	textW := func(s string) int32 {
+		if f != 0 {
+			return xui.TextWidth(s, f)
+		}
+		return int32(len([]rune(s))) * 13
+	}
+	lay.fromSet, lay.toSet = fromSet, toSet
+	lay.fromMuted, lay.toMuted = true, true
+	lay.fromText, lay.toText = "开始日期", "结束日期"
+	if fromSet {
+		lay.fromText, lay.fromMuted = d.formatValue(d.rangeFrom), false
+	}
+	if toSet {
+		lay.toText, lay.toMuted = d.formatValue(d.rangeTo), false
+	}
+	lay.sepText = d.sepText()
+	clamp := func(rc xc.RECT) xc.RECT {
+		if rc.Left > right {
+			rc.Left = right
+		}
+		if rc.Right > right {
+			rc.Right = right
+		}
+		if rc.Right < rc.Left {
+			rc.Right = rc.Left
+		}
+		return rc
+	}
+	x := left
+	fw := textW(lay.fromText)
+	lay.fromRect = clamp(xc.RECT{Left: x, Top: 0, Right: x + fw + 2, Bottom: h})
+	x += fw
+	addSlot := func(idx int) {
+		x += datePickerSegClearGap
+		top := (h - datePickerSegClearPx) / 2
+		lay.clearRect[idx] = xc.RECT{Left: x, Top: top, Right: x + datePickerSegClearPx, Bottom: top + datePickerSegClearPx}
+		lay.hasClear[idx] = true
+		x += datePickerSegClearPx
+	}
+	if d.clear && d.rangeEmpty[0] && !d.rangeLock[0] && fromSet {
+		addSlot(0)
+	}
+	x += 4
+	sw := textW(lay.sepText)
+	lay.sepRect = clamp(xc.RECT{Left: x, Top: 0, Right: x + sw + 2, Bottom: h})
+	x += sw + 4
+	tw := textW(lay.toText)
+	lay.toRect = clamp(xc.RECT{Left: x, Top: 0, Right: x + tw + 2, Bottom: h})
+	x += tw
+	if d.clear && d.rangeEmpty[1] && !d.rangeLock[1] && toSet {
+		addSlot(1)
+	}
+	return lay
+}
+
+// segClearAt 判断坐标是否落在某个单端清除钮上(0 起点 / 1 终点 / -1 无).
+func (d *DatePicker) segClearAt(x, y int32) int {
+	if !d.rangeEndpointActive() {
+		return -1
+	}
+	lay := d.segLayout()
+	for i := 0; i < 2; i++ {
+		if lay.hasClear[i] && calInRect(lay.clearRect[i], x, y) {
+			return i
+		}
+	}
+	return -1
+}
+
+// paintSegClear 画单端清除钮(比主清除钮小一档的幽灵图标钮).
+func (d *DatePicker) paintSegClear(p *xui.Painter, t *xui.Theme, hEle int, idx int, rc xc.RECT) {
+	key := datePickerHoverSegFromClear
+	if idx == 1 {
+		key = datePickerHoverSegToClear
+	}
+	hv := xui.HoverItem(hEle, key, d.hoverSegClear == idx)
+	if hv > 0 {
+		hover := t.Accent
+		if t.IsDark() {
+			hover = t.Accent.ScaleAlpha(0.5)
+		}
+		p.FillRound(&rc, hover.ScaleAlpha(hv), 4)
+	}
+	col := xui.Fade(t.MutedForeground, t.Foreground, hv)
+	const gs = int32(10)
+	ir := xc.RECT{
+		Left:   rc.Left + (rc.Right-rc.Left-gs)/2,
+		Top:    rc.Top + (rc.Bottom-rc.Top-gs)/2,
+		Right:  rc.Left + (rc.Right-rc.Left+gs)/2,
+		Bottom: rc.Top + (rc.Bottom-rc.Top+gs)/2,
+	}
+	p.Icon(icons.IconX, &ir, col, 2)
+}
+
+// clearRangeEnd 清除范围的单端(end: 0 起点 / 1 终点): 只清该端并回调 OnRangeChange /
+// OnCalendarChange; 两端都变空时按整范围清除处理(隐藏弹层, 回调 OnChange(零值) / OnRangeChange /
+// OnClear). 不打开弹层.
+func (d *DatePicker) clearRangeEnd(end int) {
+	if !d.rangeMode || (end != 0 && end != 1) {
+		return
+	}
+	if end == 0 {
+		if d.rangeFrom.IsZero() {
+			return
+		}
+		d.rangeFrom = time.Time{}
+	} else {
+		if d.rangeTo.IsZero() {
+			return
+		}
+		d.rangeTo = time.Time{}
+	}
+	d.value = d.rangeFrom
+	if d.cal != nil {
+		d.cal.SetRange(d.rangeFrom, d.rangeTo)
+	}
+	if d.Element != nil {
+		d.Redraw(false)
+	}
+	bothEmpty := d.rangeFrom.IsZero() && d.rangeTo.IsZero()
+	if bothEmpty && d.panel != nil && d.panel.IsOpen() {
+		d.panel.Hide()
+	}
+	if d.Element != nil && !d.disabled && d.IsEnable() {
+		xui.NotePointerPress()
+		if d.editable && d.edit != nil {
+			xui.FocusElement(d.edit.Handle)
+		} else {
+			xui.FocusElement(d.Handle)
+		}
+	}
+	if bothEmpty {
+		if d.onChange != nil {
+			d.onChange(time.Time{})
+		}
+		if d.onRange != nil {
+			d.onRange(time.Time{}, time.Time{})
+		}
+		if d.onClear != nil {
+			d.onClear()
+		}
+		return
+	}
+	if d.onCalendar != nil {
+		d.onCalendar(d.rangeFrom, d.rangeTo, end)
+	}
+	if d.onRange != nil {
+		d.onRange(d.rangeFrom, d.rangeTo)
+	}
+}
+
+// setPreview 接收月历的悬停预览通知(WithCalendarOnPreview); 只改显示状态并重绘,
+// 不写 Value / Edit、不触发回调.
+func (d *DatePicker) setPreview(from, to time.Time, ok bool) {
+	if !d.preview || d.editable {
+		return
+	}
+	if !ok {
+		from, to = time.Time{}, time.Time{}
+	}
+	active := !from.IsZero() || !to.IsZero()
+	if active == d.previewOn && from.Equal(d.previewFrom) && to.Equal(d.previewTo) {
+		return
+	}
+	d.previewOn = active
+	d.previewFrom, d.previewTo = from, to
+	if !active {
+		d.previewFrom, d.previewTo = time.Time{}, time.Time{}
+	}
+	if d.Element != nil {
+		d.Redraw(false)
+	}
+}
+
+// clearPreview 结束当前悬停预览(关闭弹层 / 打开 / 程序化切换时调用).
+func (d *DatePicker) clearPreview() {
+	if !d.previewOn {
+		return
+	}
+	d.previewOn = false
+	d.previewFrom, d.previewTo = time.Time{}, time.Time{}
+}
+
+// previewDisplay 返回预览时触发区应临时显示的文本; 未在预览 / 可输入形态返回空串.
+// 单选: 悬停单元日期; 范围: 预设一次给出两端直接显示区间, 日期格按当前范围状态推演
+// 点下去会得到的结果(已选起点显示 "起点 - 悬停格" 并按先后归一; 完整区间 / 空范围
+// 显示悬停的单个日期); 锁定端约束拒绝的点选不预览.
+func (d *DatePicker) previewDisplay() string {
+	if !d.previewOn || d.editable {
+		return ""
+	}
+	from, to := d.previewFrom, d.previewTo
+	if !d.rangeMode {
+		if from.IsZero() {
+			return ""
+		}
+		return d.formatValue(calCanonical(from, d.kind))
+	}
+	if !from.IsZero() && !to.IsZero() {
+		from = calCanonical(from, d.kind)
+		to = calCanonical(to, d.kind)
+		from, to = calNormalizeRange(from, to)
+		return d.formatRange(from, to)
+	}
+	if from.IsZero() {
+		return ""
+	}
+	d0 := calCanonical(from, d.kind)
+	cf, ct, end, ok := calRangeAfterClickEx(d.rangeFrom, d.rangeTo, d0, d.rangeLock[0], d.rangeLock[1])
+	if !ok {
+		return ""
+	}
+	if end == calEditTo && !cf.IsZero() {
+		return d.formatRange(cf, ct)
+	}
+	if end == calEditFrom && !ct.IsZero() {
+		return d.formatRange(cf, ct)
+	}
+	return d.formatValue(d0)
 }
 
 // paintClearButton 画清除钮: 幽灵图标钮, 悬停底色同 Input 清除钮.
@@ -1563,12 +1955,7 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	p.Icon(icons.IconCalendar, &icon, fore, 2)
 
-	text := d.Text()
-	col := fore
-	if text == "" {
-		text = d.placeholder
-		col = t.MutedForeground
-	}
+	textCol := fore
 	if f := xui.FontHandle(t.FontDefault); f != 0 {
 		p.Draw.SetFont(f)
 	}
@@ -1576,13 +1963,57 @@ func (d *DatePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if d.clear {
 		right -= datePickerClearArea // 预留清除钮区域, 文字不压在 × 下面
 	}
-	trc := xc.RECT{
-		Left:   icon.Right + 6,
-		Top:    p.Rc.Top,
-		Right:  right,
-		Bottom: p.Rc.Bottom,
+	if preview := d.previewDisplay(); preview != "" && !st.Disabled {
+		// 悬停预览: 淡色显示候选值, 不写 Value / Edit
+		trc := xc.RECT{Left: icon.Right + 6, Top: p.Rc.Top, Right: right, Bottom: p.Rc.Bottom}
+		p.Text(preview, &trc, fore.Mix(bg, 0.55), xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+	} else if lay := d.segLayout(); lay.fromSet || lay.toSet {
+		// 范围空端 / 端点锁定: 分段绘制, 空端用淡色占位词, 允许留空的已填端带小 ×
+		showSeg := d.clear && !st.Disabled && (st.Hover || focused || d.IsOpen() || d.hoverSegClear >= 0)
+		drawSeg := func(s string, rc xc.RECT, muted bool) {
+			if s == "" || rc.Right <= rc.Left {
+				return
+			}
+			c2 := textCol
+			if muted {
+				c2 = t.MutedForeground
+			}
+			rc.Right += p.Rc.Left
+			rc.Left += p.Rc.Left
+			rc.Top, rc.Bottom = p.Rc.Top, p.Rc.Bottom
+			p.Text(s, &rc, c2, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+		}
+		drawSeg(lay.fromText, lay.fromRect, lay.fromMuted)
+		drawSeg(lay.sepText, lay.sepRect, false)
+		drawSeg(lay.toText, lay.toRect, lay.toMuted)
+		if showSeg {
+			for i := 0; i < 2; i++ {
+				if !lay.hasClear[i] {
+					continue
+				}
+				rc := lay.clearRect[i]
+				rc.Left += p.Rc.Left
+				rc.Right += p.Rc.Left
+				rc.Top += p.Rc.Top
+				rc.Bottom += p.Rc.Top
+				d.paintSegClear(p, t, hEle, i, rc)
+			}
+		}
+	} else {
+		text := d.Text()
+		col := textCol
+		if text == "" {
+			text = d.placeholder
+			col = t.MutedForeground
+		}
+		trc := xc.RECT{
+			Left:   icon.Right + 6,
+			Top:    p.Rc.Top,
+			Right:  right,
+			Bottom: p.Rc.Bottom,
+		}
+		p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	}
-	p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	if showClear {
 		d.paintClearButton(p, t, hEle, d.clearButtonRect(), st.Disabled)
 	}

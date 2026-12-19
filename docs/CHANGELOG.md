@@ -5,6 +5,15 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **DatePicker 批次 C: 范围空端 / 端点锁定 / OnCalendarChange、悬停预览、周数列(2026-12-19)**:
+  - **新增**: `WithDatePickerRangeEmpty(from, to)` 允许范围逐端留空 —— 悬停 / 聚焦 / 弹层打开时允许留空且已填的那一端在文字后显示小 ×, 点击只清该端不弹层(回调 `OnRangeChange` + `OnCalendarChange(from, to, end)`, 两端都清空再走 `OnChange(零值)` + `OnRangeChange(零值, 零值)` + `OnClear`); 面板点选只有起点→补终点、只有终点→补起点并归一到 `(所点日期, 终点)`、完整区间→重新开始; 开启后触发区按「起点 分隔符 终点」分段绘制, 空端显示淡色占位词「开始日期 / 结束日期」.
+  - **端点锁定**: `WithDatePickerRangeDisabled(from, to)` 锁定范围起点 / 终点 —— 面板只改另一端, 锁定起点时早于起点的点选忽略、锁定终点时晚于终点的点选忽略、两端都锁定点选不生效(不交换, 锁定端保持原值; 预设 / 今天页脚仍一次给完整区间); `rangeDone` 按可改端判定何时关闭弹层.
+  - **端点回调**: `OnCalendarChange(fn(from, to, end))` 在面板点选 / 键盘选中 / 单端清除时触发, `end`: 0 起点 / 1 终点(预设 / 今天页脚 / 程序化 `SetRange` 不触发); Calendar 新增 `calRangeAfterClickEx` 端点约束状态机与 `lockFrom/lockTo` / `onRangeEdit`.
+  - **悬停预览**: `WithDatePickerPreview(true)`(默认关) + Calendar `WithCalendarOnPreview` —— 悬停日期格 / 粒度单元 / 预设页脚时触发区用淡色临时显示候选值: 单选显示悬停日期; 范围已选起点未选终点显示 `起点 - 悬停格`(自动归一先后), 完整区间 / 空范围显示悬停的单个日期, 悬停预设显示预设区间; 移出 / 关闭恢复; 不写 `Value()` / `Text()`、不回调、不写可输入形态的原生 Edit(可输入形态不预览); 锁定端约束拒绝的点选不预览.
+  - **周数列**: `WithDatePickerShowWeek(on bool)` 透传 Calendar 的 ISO 周数列(周一开头; 未设置时周粒度默认开、其它粒度默认关, `false` 可关掉周粒度的周数列); 弹层宽度 / 页脚换行按带周数列重算; Calendar `WithCalendarWeekNumbers(on ...bool)` 改为可显式开关(周粒度不再强制打开).
+  - **附带**: demo 表单4 第四行新增「范围空端 / 端点锁定」「悬停预览 / 周数列」两张卡片.
+  - **验收**: `go test ./...` / `go vet ./...` 全绿(新增 `TestCalRangeAfterClickEx` / `TestDatePickerRangeOpenText` / `TestDatePickerPreviewDisplay` / `TestDatePickerShowWeekNumbers` / `TestCalendarPreviewInfo` / `TestDatePickerClearRangeEnd` / `TestDatePickerRangeDone`); demo 表单4 亮 / 暗主题实机验证 —— 单端 × 分别清空起点 / 终点与整范围清空回调、空端范围面板补端、锁定起点早于起点的点选被忽略 / 晚于起点落值关闭、单选与范围（含预设）悬停淡色预览且值不变、showWeek 打开的单月周数列与周粒度关闭周数列; `add date-picker` / `add calendar` / `add --all` 闭包编译通过; `registry.json` 未改.
+
 - ✅ **暗色校验失败 InputGroup 整块透红 / Combobox 清除钮点击闪烁(2026-12-19)**:
   - **现象**: ① 暗色表单1「校验失败 / 禁用」里 `WithInputGroupInvalid()` 的 InputGroup 整块底色变成暗红, 只剩四周一圈更深的红边; ② 有值的 Combobox 悬停触发区显示 `×`, 单击触发器的一瞬间变回下拉箭头, 等选项弹层出现后又变回 `×`, 出现闪烁。
   - **根因**: ① `Painter.RingFrameCorners` 先整块填环色再盖内缩 3px 的内芯, 依赖内芯不透明; 上批把暗色 InputGroup 背板改成半透明 `Input.ScaleAlpha(0.30)` 后, 底下的 destructive/40 环色从内芯里透满整块; ② xcgui 原生 Button 按下进入 Down 态时 `st.Hover` 变 false, 清除钮显隐只认 `Hover || hoverClear || focused || IsOpen`, 在按下到弹层 `ShowAt` 之间出现"未悬停 / 未聚焦 / 未打开"的一帧, 画回箭头。

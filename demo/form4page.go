@@ -329,6 +329,109 @@ func buildForm4Page(body *widget.LayoutEle) {
 		ui.WithDatePickerDefaultMonth(time.Date(2025, time.June, 1, 0, 0, 0, 0, time.Local)),
 		ui.WithDatePickerPlaceholder("打开看 2025年6月"))
 	xui.ItemFill(dpDefaultMonth)
+
+	// ---- 第四行: 范围空端 / 端点锁定 / 悬停预览 / 周数列 ----
+	r4 := row(body.Handle, 0, gap)
+	colL4 := xui.VStack(r4.Handle, 1, gap)
+	colR4 := xui.VStack(r4.Handle, 1, gap)
+
+	// ---- 左列: 范围空端 / 端点锁定 / 端点回调 ----
+	_, v14 := autoCard(colL4.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "范围空端 / 端点锁定", v14.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"allowEmpty: 悬停触发区在各端文字后显示小 ×, 点击只清该端; disabled: 锁定一端只改另一端; OnCalendarChange 带改动的端别", v14.Handle))
+
+	xui.ItemFill(hint(v14.Handle, "两端可留空(allowEmpty: [true, true]): 悬停触发区点单端 × 分别清空起点 / 终点"))
+	dpEmpty := ui.NewDatePicker(0, 0, 0, 0, v14.Handle,
+		ui.WithDatePickerRangeValue(rf, rt),
+		ui.WithDatePickerRangeEmpty(true, true),
+		ui.WithDatePickerPlaceholder("选择日期区间"))
+	xui.ItemFill(dpEmpty)
+	endTxt := func(t time.Time) string {
+		if t.IsZero() {
+			return "(空)"
+		}
+		return t.Format("2006年1月2日")
+	}
+	dpEmptyVal := ui.NewLabel(0, 0, 0, 0, "起点: "+endTxt(rf)+" · 终点: "+endTxt(rt), v14.Handle).SetMuted()
+	xui.ItemFill(dpEmptyVal)
+	lastEnd := -1
+	refreshEmpty := func(from, to time.Time) {
+		line := "起点: " + endTxt(from) + " · 终点: " + endTxt(to)
+		if lastEnd >= 0 {
+			line += fmt.Sprintf(" · 上次改动: %d", lastEnd)
+		}
+		dpEmptyVal.SetText(line).Redraw()
+	}
+	dpEmpty.OnRangeChange(func(from, to time.Time) { refreshEmpty(from, to) })
+	dpEmpty.OnCalendarChange(func(from, to time.Time, end int) {
+		lastEnd = end
+		refreshEmpty(from, to)
+	})
+	dpEmpty.OnClear(func() {
+		lastEnd = -1
+		refreshEmpty(time.Time{}, time.Time{})
+	})
+
+	xui.ItemFill(hint(v14.Handle, "锁定起点(disabled: [true, false]): 起点固定, 面板只能改终点(早于起点的点选不生效)"))
+	dpLockFrom := ui.NewDatePicker(0, 0, 0, 0, v14.Handle,
+		ui.WithDatePickerRangeValue(rf, time.Time{}),
+		ui.WithDatePickerRangeDisabled(true, false),
+		ui.WithDatePickerPlaceholder("选择日期区间"))
+	xui.ItemFill(dpLockFrom)
+	dpLockFromVal := ui.NewLabel(0, 0, 0, 0, "范围: "+dpLockFrom.Text(), v14.Handle).SetMuted()
+	xui.ItemFill(dpLockFromVal)
+	dpLockFrom.OnRangeChange(func(from, to time.Time) {
+		dpLockFromVal.SetText("范围: " + dateRangeText(from, to)).Redraw()
+	})
+	dpLockFrom.OnClear(func() {
+		dpLockFromVal.SetText("范围: 已清空").Redraw()
+	})
+
+	// ---- 右列: 悬停预览 / 周数列 ----
+	_, v15 := autoCard(colR4.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "悬停预览 / 周数列", v15.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"previewValue: 悬停日期格 / 预设时触发区淡色临时显示候选值, 移出恢复且不写值; showWeek: 月历左侧 ISO 周数列", v15.Handle))
+
+	xui.ItemFill(hint(v15.Handle, "单选 + 悬停预览 + 周数列(showWeek: true): 悬停日期格触发区淡色预览, 下方当前值不变"))
+	dpPreview := ui.NewDatePicker(0, 0, 0, 0, v15.Handle,
+		ui.WithDatePickerValue(now),
+		ui.WithDatePickerPreview(true),
+		ui.WithDatePickerShowWeek(true),
+		ui.WithDatePickerPlaceholder("悬停日期格预览"))
+	xui.ItemFill(dpPreview)
+	dpPreviewVal := ui.NewLabel(0, 0, 0, 0, "当前值: "+dpPreview.Text(), v15.Handle).SetMuted()
+	xui.ItemFill(dpPreviewVal)
+	dpPreview.OnChange(func(t time.Time) {
+		dpPreviewVal.SetText("当前值: " + t.Format("2006年1月2日")).Redraw()
+	})
+
+	xui.ItemFill(hint(v15.Handle, "范围 + 悬停预览(已选起点时显示 起点 - 悬停格; 悬停预设显示预设区间)"))
+	dpPreviewR := ui.NewDatePicker(0, 0, 0, 0, v15.Handle,
+		ui.WithDatePickerRangeValue(rf, time.Time{}),
+		ui.WithDatePickerPreview(true),
+		ui.WithDatePickerPresets(
+			ui.CalPreset("今天", 0, 0),
+			ui.CalPreset("未来 7 天", 0, 7)))
+	xui.ItemFill(dpPreviewR)
+	dpPreviewRVal := ui.NewLabel(0, 0, 0, 0, "当前范围: "+dpPreviewR.Text(), v15.Handle).SetMuted()
+	xui.ItemFill(dpPreviewRVal)
+	dpPreviewR.OnRangeChange(func(from, to time.Time) {
+		txt := dateRangeText(from, to)
+		if txt == "未选择" {
+			txt = "(空)"
+		}
+		dpPreviewRVal.SetText("当前范围: " + txt).Redraw()
+	})
+
+	xui.ItemFill(hint(v15.Handle, "周粒度默认显示周数列; showWeek: false 可关掉"))
+	dpWeekOff := ui.NewDatePicker(0, 0, 0, 0, v15.Handle,
+		ui.WithDatePickerType(ui.DatePickerWeek),
+		ui.WithDatePickerValue(now),
+		ui.WithDatePickerShowWeek(false),
+		ui.WithDatePickerPlaceholder("周粒度关闭周数列"))
+	xui.ItemFill(dpWeekOff)
 }
 
 // dateRangeText 是 demo 里展示范围用的短文本。
