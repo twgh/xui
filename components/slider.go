@@ -809,9 +809,15 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	p.FillRound(&p.Rc, t.Card, 0)
 
 	disabled := s.disabled || st.Disabled
-	alpha := byte(255)
-	if disabled {
-		alpha = 128 // data-disabled:opacity-50
+	// data-disabled:opacity-50 作用在整个 Control 上: 轨道 / 已选区间 / 滑块叠好之后
+	// 整组再与宿主底色对半合成。逐层各自加 alpha 做不到这个效果 —— 下层的区间会从
+	// 半透明的滑块里透出来, 禁用滑块看起来像一个空心透明圈。这里直接取整组合成的
+	// 结果: 每层都与宿主底色 Card 对半预混成不透明色(同 DESIGN 第八节 61 的合成规则)。
+	blend := func(c xui.Color) xui.Color {
+		if disabled {
+			return c.Mix(t.Card, 0.5)
+		}
+		return c
 	}
 
 	// 轨道几何: 沿轴两端内缩 sliderHalo(与滑块中心的活动范围一致)
@@ -841,7 +847,7 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	// 轨道: h-1 rounded-full bg-muted
-	p.FillRound(&track, t.Muted.WithAlpha(alpha), sliderTrackH/2)
+	p.FillRound(&track, blend(t.Muted), sliderTrackH/2)
 
 	// 已完成区间: 单滑块 = 值域起点到滑块; 多滑块 = 第一个到最后一个(radix 的 Range 语义)。
 	// 起点要用**值域下限的几何位置**, inverted 时它在右端(直接写 0 会把整条点亮)。
@@ -866,7 +872,7 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 				right := track.Left + int32(math.Round(f1*float64(trackLen)))
 				rangeRc = xc.RECT{Left: left, Top: track.Top, Right: right, Bottom: track.Bottom}
 			}
-			p.FillRound(&rangeRc, t.Primary.WithAlpha(alpha), sliderTrackH/2)
+			p.FillRound(&rangeRc, blend(t.Primary), sliderTrackH/2)
 		}
 	}
 
@@ -893,12 +899,11 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			Bottom: center.Y + sliderThumb/2,
 		}
 		p.Draw.SetLineWidth(1)
-		// data-disabled:opacity-50 是组级透明: 滑块也逐层乘 50%(同 Button / Checkbox),
-		// 白底与 border-ring 描边一起变淡 —— 上游是 Control 整体 opacity-50, 只淡轨道
-		// 会让禁用后的滑块比轨道更显眼。
-		p.Draw.SetBrushColor(uint32(xui.RGBA(255, 255, 255, 255).WithAlpha(alpha)))
+		// data-disabled:opacity-50 是组级透明: 白底与 border-ring 描边都随整组与 Card
+		// 对半预混(必须不透明, 否则区间会从滑块里透出来), 与轨道/区间保持同一口径。
+		p.Draw.SetBrushColor(uint32(blend(xui.RGBA(255, 255, 255, 255))))
 		p.Draw.FillEllipse(&thumb)
-		p.Draw.SetBrushColor(uint32(t.Ring.WithAlpha(alpha)))
+		p.Draw.SetBrushColor(uint32(blend(t.Ring)))
 		p.Draw.DrawEllipse(&thumb)
 	}
 	return 0
