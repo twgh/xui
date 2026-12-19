@@ -756,3 +756,93 @@ func TestDatePickerRangeDone(t *testing.T) {
 		t.Error("lockTo rangeDone should depend on start")
 	}
 }
+
+func TestCalIndexAtGapSnap(t *testing.T) {
+	loc := time.Local
+	c := &Calendar{kind: DatePickerDate, view: time.Date(2026, 2, 1, 0, 0, 0, 0, loc), months: 1, weekStart: time.Monday}
+	g := c.geom()
+	mx := g.monthsLeft
+	row0Y := g.gridTop + g.cell/2
+	x3 := mx + g.weekW + 3*g.cell + g.cell/2
+	if got := c.indexAt(x3, row0Y); got != 3 {
+		t.Errorf("cell (row0,col3) = %d, want 3", got)
+	}
+	// 行间隙中点 → 归下一行(等距归后一行), 不返回 -1
+	if g.rowGap > 0 {
+		yMid := g.gridTop + g.cell + g.rowGap/2
+		if got := c.indexAt(x3, yMid); got != 7+3 {
+			t.Errorf("row gap = %d, want %d", got, 7+3)
+		}
+		if got := c.indexAt(x3, g.gridTop+g.cell); got != 3 {
+			t.Errorf("row0 bottom edge = %d, want 3", got)
+		}
+	}
+	// 网格上下边界之外 → -1
+	if got := c.indexAt(x3, g.gridTop-1); got != -1 {
+		t.Errorf("above grid = %d, want -1", got)
+	}
+	gridH := int32(calRows)*g.cell + int32(calRows-1)*g.rowGap
+	if got := c.indexAt(x3, g.gridTop+gridH); got != -1 {
+		t.Errorf("below grid = %d, want -1", got)
+	}
+	if got := c.indexAt(mx-1, row0Y); got != -1 {
+		t.Errorf("left of grid = %d, want -1", got)
+	}
+	if got := c.indexAt(mx+g.monthW, row0Y); got != -1 {
+		t.Errorf("right of single month = %d, want -1", got)
+	}
+
+	// 周数列列内归到当天第一列(不出现死区)
+	w := &Calendar{kind: DatePickerWeek, view: time.Date(2026, 2, 1, 0, 0, 0, 0, loc), months: 1, weekStart: time.Monday, weekNums: true}
+	wg := w.geom()
+	if got := w.indexAt(wg.monthsLeft+1, wg.gridTop+wg.cell/2); got != 0 {
+		t.Errorf("week number column = %d, want 0", got)
+	}
+
+	// 两个月并排: 月间 gap 归到较近的月块(等距归后一块)
+	m2 := &Calendar{kind: DatePickerDate, view: time.Date(2026, 2, 1, 0, 0, 0, 0, loc), months: 2, weekStart: time.Monday}
+	mg := m2.geom()
+	gapY := mg.gridTop + mg.cell/2
+	if got := m2.indexAt(mg.monthsLeft+mg.monthW+mg.monthGap/2, gapY); got != int32(calRows*7) {
+		t.Errorf("month gap near left = %d, want %d", got, calRows*7)
+	}
+	if got := m2.indexAt(mg.monthsLeft+mg.monthW+mg.monthGap/2-1, gapY); got != 6 {
+		t.Errorf("month gap near left block = %d, want 6", got)
+	}
+}
+
+func TestCalGranCellAtGapSnap(t *testing.T) {
+	loc := time.Local
+	c := &Calendar{kind: DatePickerMonth, view: time.Date(2026, 1, 1, 0, 0, 0, 0, loc), months: 1}
+	g := c.geom()
+	x0, y0, cellW, cellH, gap, cols, rows, _ := c.granLayout(g)
+	cx := x0 + cellW/2 + 2*(cellW+gap)
+	cy := y0 + cellH/2
+	if got := c.granCellAt(cx, cy, g); got != 2 {
+		t.Errorf("grid cell 2 center = %d, want 2", got)
+	}
+	if gap > 0 {
+		if got := c.granCellAt(x0+cellW+gap/2, cy, g); got != 1 {
+			t.Errorf("grid column gap = %d, want 1", got)
+		}
+		if got := c.granCellAt(x0+cellW/2, y0+cellH+gap/2, g); got != cols {
+			t.Errorf("grid row gap = %d, want %d", got, cols)
+		}
+	}
+	totalH := int32(rows)*cellH + int32(rows-1)*gap
+	if got := c.granCellAt(x0-1, cy, g); got != -1 {
+		t.Errorf("left of grid = %d, want -1", got)
+	}
+	if got := c.granCellAt(cx, y0+totalH, g); got != -1 {
+		t.Errorf("below grid = %d, want -1", got)
+	}
+
+	qc := &Calendar{kind: DatePickerQuarter, view: time.Date(2026, 1, 1, 0, 0, 0, 0, loc), months: 1}
+	qg := qc.geom()
+	qx0, qy0, qcw, qch, qgap, _, _, _ := qc.granLayout(qg)
+	if qgap > 0 {
+		if got := qc.granCellAt(qx0+qcw+qgap/2, qy0+qch/2, qg); got != 1 {
+			t.Errorf("quarter col gap = %d, want 1", got)
+		}
+	}
+}

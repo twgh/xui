@@ -1599,34 +1599,54 @@ func (c *Calendar) dateAtMonth(monthIdx int, idx int32) time.Time {
 // dateAt 返回第一个月第 idx 个格子对应的日期(保留旧接口)。
 func (c *Calendar) dateAt(idx int32) time.Time { return c.dateAtMonth(0, idx) }
 
-// indexAt 把元素客户区坐标换算成格子索引(块*42 + 0..41), 不在格子上时返回 -1。
+// indexAt 把元素客户区坐标换算成格子索引(块*42 + 0..41), 不在网格区域时返回 -1。
+// 日期格之间没有可停留的"死区": 行间隙 / 月块间隙 / 周数列都归到最近的一格
+// (antd 的日期表格子之间没有缝隙, 指针在格间移动时始终有一个格子处于悬停态),
+// 否则悬停高亮与悬停预览会在两格之间反复熄灭, 表现为移动中闪烁.
 func (c *Calendar) indexAt(x, y int32) int32 {
 	g := c.geom()
-	if y < g.gridTop {
+	gridH := int32(calRows)*g.cell + int32(calRows-1)*g.rowGap
+	if y < g.gridTop || y >= g.gridTop+gridH {
 		return -1
 	}
-	row := (y - g.gridTop) / (g.cell + g.rowGap)
-	if (y-g.gridTop)-row*(g.cell+g.rowGap) >= g.cell { // 落在行间隙
+	if c.months <= 0 || g.monthsW <= 0 || x < g.monthsLeft || x >= g.monthsLeft+g.monthsW {
 		return -1
 	}
-	if row < 0 || row >= int32(calRows) {
-		return -1
+	row := int(math.Round((float64(y-g.gridTop) - float64(g.cell)/2) / float64(g.cell+g.rowGap)))
+	if row < 0 {
+		row = 0
 	}
-	for i := 0; i < c.months; i++ {
-		mx := g.monthsLeft + int32(i)*(g.monthW+g.monthGap)
-		if x < mx || x >= mx+g.monthW {
-			continue
-		}
-		if c.weekNums && x < mx+g.weekW {
-			return -1
-		}
-		col := (x - mx - g.weekW) / g.cell
-		if col < 0 || col >= 7 {
-			return -1
-		}
-		return int32(i)*int32(calRows*7) + row*7 + col
+	if row >= calRows {
+		row = calRows - 1
 	}
-	return -1
+	step := g.monthW + g.monthGap
+	block := int((x - g.monthsLeft) / step)
+	if block < 0 {
+		block = 0
+	}
+	if block >= c.months {
+		block = c.months - 1
+	}
+	mx := g.monthsLeft + int32(block)*step
+	// 落在两个月块之间的 gap: 归到较近的那一块(等距归后一块)
+	if x >= mx+g.monthW && block+1 < c.months {
+		if x-(mx+g.monthW) >= (mx+g.monthW+g.monthGap)-x {
+			block++
+			mx = g.monthsLeft + int32(block)*step
+		}
+	}
+	dx := x - mx - g.weekW
+	if dx < 0 {
+		dx = 0 // 周数列(或月块间隙一侧)归到第一列
+	}
+	col := dx / g.cell
+	if col < 0 {
+		col = 0
+	}
+	if col > 6 {
+		col = 6
+	}
+	return int32(block)*int32(calRows*7) + int32(row)*7 + col
 }
 
 // calGranSpec 返回月 / 季 / 年网格的列数、行数、单元数。
@@ -1686,15 +1706,37 @@ func (c *Calendar) granRect(idx int, g calGeom) xc.RECT {
 	return xc.RECT{Left: left, Top: top, Right: left + cellW, Bottom: top + cellH}
 }
 
-// granCellAt 把坐标换算成网格单元索引, 不在任何单元上返回 -1。
+// granCellAt 把坐标换算成网格单元索引, 不在网格区域返回 -1。
+// 单元之间的间隙归到最近一格(与 indexAt 同口径, 指针在格间移动时不丢失悬停/预览).
 func (c *Calendar) granCellAt(x, y int32, g calGeom) int {
-	_, _, _, _, _, _, _, count := c.granLayout(g)
-	for i := 0; i < count; i++ {
-		if calInRect(c.granRect(i, g), x, y) {
-			return i
-		}
+	x0, y0, cellW, cellH, gap, cols, rows, count := c.granLayout(g)
+	if cols <= 0 || rows <= 0 || cellW <= 0 || cellH <= 0 {
+		return -1
 	}
-	return -1
+	totalW := int32(cols)*cellW + int32(cols-1)*gap
+	totalH := int32(rows)*cellH + int32(rows-1)*gap
+	if x < x0 || y < y0 || x >= x0+totalW || y >= y0+totalH {
+		return -1
+	}
+	col := int(math.Round((float64(x-x0) - float64(cellW)/2) / float64(cellW+gap)))
+	row := int(math.Round((float64(y-y0) - float64(cellH)/2) / float64(cellH+gap)))
+	if col < 0 {
+		col = 0
+	}
+	if col >= cols {
+		col = cols - 1
+	}
+	if row < 0 {
+		row = 0
+	}
+	if row >= rows {
+		row = rows - 1
+	}
+	idx := row*cols + col
+	if idx < 0 || idx >= count {
+		return -1
+	}
+	return idx
 }
 
 // granUnitAt 返回网格第 idx 个单元对应的规范日期。
