@@ -8,8 +8,8 @@
 - ✅ **暗色校验失败 InputGroup 整块透红 / Combobox 清除钮点击闪烁(2026-12-19)**:
   - **现象**: ① 暗色表单1「校验失败 / 禁用」里 `WithInputGroupInvalid()` 的 InputGroup 整块底色变成暗红, 只剩四周一圈更深的红边; ② 有值的 Combobox 悬停触发区显示 `×`, 单击触发器的一瞬间变回下拉箭头, 等选项弹层出现后又变回 `×`, 出现闪烁。
   - **根因**: ① `Painter.RingFrameCorners` 先整块填环色再盖内缩 3px 的内芯, 依赖内芯不透明; 上批把暗色 InputGroup 背板改成半透明 `Input.ScaleAlpha(0.30)` 后, 底下的 destructive/40 环色从内芯里透满整块; ② xcgui 原生 Button 按下进入 Down 态时 `st.Hover` 变 false, 清除钮显隐只认 `Hover || hoverClear || focused || IsOpen`, 在按下到弹层 `ShowAt` 之间出现"未悬停 / 未聚焦 / 未打开"的一帧, 画回箭头。
-  - **修法**: ① `RingFrameCorners` 改为先画内芯, 再用 D2D 路径几何(外圆角矩形顺时针 + 内圆角矩形逆时针, WINDING 挖洞)只填充 [0,3] 的 3px 环带(`fillRingSmooth`, 带 DPI 变换与元素 alpha 乘法), 非 D2D 环境保留覆盖式回落; ② `clearVisible` 把 `st.Pressed` 与 `st.Hover` 一视同仁(输入框形态先合入 `Edit` 的 `Pressed`), 与 onPaint 的悬停口径一致。
-  - **验收**: `go build ./...` / `go vet ./...` / `go test ./...` 全绿; demo 实机验证 —— 暗色表单1 校验失败 InputGroup 内部为深色卡片底(`#212121` 左右)、仅外圈 3px 红环 + 内缘 1px 红边, 同页聚焦 InputGroup 焦点环四边等高且内部无蓝色透底; 表单2 悬停有值 Combobox 出现 `×`, 按住鼠标不放截图仍为 `×`, 松开后弹层打开、搜索框聚焦且右侧保持 `×`; 文档 DESIGN-PITFALLS 232 / 233 与 DESIGN 索引同步.
+  - **修法**: ① `RingFrameCorners` 改为先画内芯, 再用 D2D 路径几何(外圆角矩形顺时针 + 内圆角矩形逆时针, WINDING 挖洞)只填充 [0,3] 的 3px 环带(`fillRingSmooth`, 带 DPI 变换与元素 alpha 乘法), 环带内边界按物理像素取整对齐 XDraw 的内芯 / 内边框(150% DPI 下 3 逻辑 = 4.5 物理, XDraw 取整到 5px; 不取整会在环与边框之间露出 0.5px 暗缝), 非 D2D 环境保留覆盖式回落; ② `clearVisible` 把 `st.Pressed` 与 `st.Hover` 一视同仁(输入框形态先合入 `Edit` 的 `Pressed`), 与 onPaint 的悬停口径一致。
+  - **验收**: `go build ./...` / `go vet ./...` / `go test ./...` 全绿; demo 实机验证 —— 暗色表单1 校验失败 InputGroup 内部为深色卡片底(`#212121` 左右)、仅外圈 3px 红环 + 内缘 1px 红边, 150% DPI 物理像素剖面外环 5px 紧贴内边框无暗缝(与旧实现一致), 同页聚焦 InputGroup 焦点环四边等高且内部无蓝色透底; 表单2 悬停有值 Combobox 出现 `×`, 按住鼠标不放截图仍为 `×`, 松开后弹层打开、搜索框聚焦且右侧保持 `×`; 文档 DESIGN-PITFALLS 232 / 233 与 DESIGN 索引同步.
 
 - ✅ **弹层跟宿主滚动分离 / 清除钮口径统一 / InputGroup 暗色底板(2026-12-19)**:
   - **现象**: ① DatePicker 弹层打开时滚一下背后的页面, 宿主内容滚走、弹层停在原地与触发区分离; ② AutoComplete / Combobox 选中条目后输入框里的 `×` 一直不消失, 而 Input 有内容就常显清除钮, Cascader 只在指针压进右侧箭头区才变 `×`, 几处口径不一致; ③ 暗色表单页里 InputGroup 的输入组底板明显发灰发亮, 与同页普通输入框不一致。

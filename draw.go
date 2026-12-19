@@ -169,7 +169,10 @@ func (p *Painter) FocusFrameCorners(ring Color, fill Color, c Corners) {
 //     透满整个内部, 暗色校验失败的 InputGroup 会整块发红(见第八节 232);
 //  2. 环带用 D2D 路径几何(外圆角矩形 + 反向内圆角矩形, WINDING 挖洞)一次填充, 直边与
 //     圆角都精确落在 [0,3]; 不用描边: 描边居中会在圆角处向外鼓出, 贴边的一半在直边被
-//     裁掉而在圆角处可见, 外轮廓会变成"方角鼓包"。
+//     裁掉而在圆角处可见, 外轮廓会变成"方角鼓包";
+//  3. 环带内边界必须按 **物理像素取整** 对齐 XDraw 画的内芯 / 内边框(150% DPI 下
+//     inset 3 逻辑 = 4.5 物理, XDraw 取整到 5px; D2D 若仍停在 4.5px, 环与边框之间就
+//     会露出一条 0.5px 的暗缝, 实测可见, 见第八节 232)。
 func (p *Painter) RingFrameCorners(ring Color, fill Color, c Corners) {
 	if ring.IsNone() {
 		return
@@ -204,17 +207,6 @@ func (p *Painter) fillRingSmooth(rc *xc.RECT, c Corners, inset int32, col Color)
 	if p == nil || p.Draw == nil || p.Draw.Handle <= 0 || rc == nil {
 		return false
 	}
-	outer := roundRectPoly(*rc, c, false)
-	innerRc := xc.RECT{
-		Left:   rc.Left + inset,
-		Top:    rc.Top + inset,
-		Right:  rc.Right - inset,
-		Bottom: rc.Bottom - inset,
-	}
-	inner := roundRectPoly(innerRc, c.Inset(inset), true)
-	if len(outer) < 6 || len(inner) < 6 {
-		return false
-	}
 	rt := d2d.NewRenderTargetByHandle(xc.XDraw_GetD2dRenderTarget(p.Draw.Handle))
 	factory := d2d.NewFactoryByHandle(xc.XC_GetD2dFactory())
 	if rt == nil || factory == nil {
@@ -230,6 +222,17 @@ func (p *Painter) fillRingSmooth(rc *xc.RECT, c Corners, inset int32, col Color)
 	sx := float64(canvas.Right-canvas.Left) / w0
 	sy := float64(canvas.Bottom-canvas.Top) / h0
 	if sx <= 0 || sy <= 0 {
+		return false
+	}
+	// 内边界对齐 XDraw 的物理像素取整: 150% 下 3 逻辑 = 4.5 物理, 内芯/边框从第 5 个
+	// 物理像素起画, 环带也必须铺满这 5px(否则 4.5~5 之间漏出底色成一条暗缝)。
+	insetX := float32(math.Round(float64(inset)*sx) / sx)
+	insetY := float32(math.Round(float64(inset)*sy) / sy)
+	l, t := float32(rc.Left), float32(rc.Top)
+	r, b := float32(rc.Right), float32(rc.Bottom)
+	outer := roundRectPolyF(l, t, r, b, c, false)
+	inner := roundRectPolyF(l+insetX, t+insetY, r-insetX, b-insetY, c.Inset(inset), true)
+	if len(outer) < 6 || len(inner) < 6 {
 		return false
 	}
 	prev, err := rt.GetTransform()
@@ -253,20 +256,20 @@ func (p *Painter) fillRingSmooth(rc *xc.RECT, c Corners, inset int32, col Color)
 		return false
 	}
 	defer g.Release()
-	r, gg, b, a := col.RGBA()
+	r_, gg, bl, a := col.RGBA()
 	if p.hEle > 0 && xc.XObj_GetType(p.hEle) != xcc.XC_WINDOW {
 		if ea := xc.XEle_GetAlpha(p.hEle); ea != 255 {
 			a = byte(uint32(a) * uint32(ea) / 255)
 		}
 	}
-	return rt.FillGeometryColor(g.Base(), d2d.NewColorF(r, gg, b, a)) == nil
+	return rt.FillGeometryColor(g.Base(), d2d.NewColorF(r_, gg, bl, a)) == nil
 }
 
-// roundRectPoly 把圆角矩形采样成闭合折线(扁平 x,y 点对); ccw=true 时点序反向。
-// 逆时针形状用作环带的内轮廓(与外轮廓方向相反 → WINDING 挖洞)。
-func roundRectPoly(rc xc.RECT, c Corners, ccw bool) []float32 {
-	w := float32(rc.Right - rc.Left)
-	h := float32(rc.Bottom - rc.Top)
+// roundRectPolyF 把圆角矩形(浮点边界)采样成闭合折线(扁平 x,y 点对); ccw=true 时点序
+// 反向 —— 逆时针形状用作环带的内轮廓(与外轮廓方向相反 → WINDING 挖洞)。
+func roundRectPolyF(l, t, r, b float32, c Corners, ccw bool) []float32 {
+	w := r - l
+	h := b - t
 	if w <= 0 || h <= 0 {
 		return nil
 	}
@@ -275,8 +278,8 @@ func roundRectPoly(rc xc.RECT, c Corners, ccw bool) []float32 {
 		maxR = h
 	}
 	maxR /= 2
-	clamp := func(r int32) float32 {
-		f := float32(r)
+	clamp := func(rad int32) float32 {
+		f := float32(rad)
 		if f < 0 {
 			f = 0
 		}
@@ -285,8 +288,6 @@ func roundRectPoly(rc xc.RECT, c Corners, ccw bool) []float32 {
 		}
 		return f
 	}
-	l, t := float32(rc.Left), float32(rc.Top)
-	r, b := float32(rc.Right), float32(rc.Bottom)
 	tl, tr := clamp(c.TopLeft), clamp(c.TopRight)
 	br, bl := clamp(c.BottomRight), clamp(c.BottomLeft)
 
