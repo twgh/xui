@@ -241,6 +241,47 @@ func TestSliderTickRectTouchesRail(t *testing.T) {
 	}
 }
 
+func TestSliderTrackDrawRectExtendsToTickEdge(t *testing.T) {
+	s := &Slider{min: 0, max: 100}
+	track := xc.RECT{Left: 9, Top: 100, Right: 209, Bottom: 104}
+	// 无刻度: 绘制矩形 = 值轴矩形
+	if got := s.trackDrawRect(track); got != track {
+		t.Fatalf("no marks draw rect = %v, want %v", got, track)
+	}
+	// 只给一端刻度: 只扩那一端(刻度短线半宽 1px), 轨道端 = 刻度线外缘
+	s.marks = []SliderMark{{Value: 0, Label: "0"}}
+	got := s.trackDrawRect(track)
+	if got.Left != track.Left-1 || got.Right != track.Right {
+		t.Fatalf("min mark draw rect = %v, want left extended 1px only", got)
+	}
+	s.marks = []SliderMark{{Value: 100, Label: "100"}}
+	got = s.trackDrawRect(track)
+	if got.Left != track.Left || got.Right != track.Right+1 {
+		t.Fatalf("max mark draw rect = %v, want right extended 1px only", got)
+	}
+	// 两端都有刻度: 两端各扩 1px
+	s.marks = []SliderMark{{Value: 0}, {Value: 100}}
+	got = s.trackDrawRect(track)
+	if got.Left != track.Left-1 || got.Right != track.Right+1 {
+		t.Fatalf("both-end draw rect = %v, want both ends extended 1px", got)
+	}
+	// 垂直: min 在几何起点(下, 扩 Bottom), max 在上(扩 Top)
+	s.vertical = true
+	vtrack := xc.RECT{Left: 100, Top: 9, Right: 104, Bottom: 209}
+	got = s.trackDrawRect(vtrack)
+	if got.Top != vtrack.Top-1 || got.Bottom != vtrack.Bottom+1 {
+		t.Fatalf("vertical both-end draw rect = %v, want top-1 / bottom+1", got)
+	}
+	// inverted: 几何起点(水平左)对应 max
+	s.vertical = false
+	s.inverted = true
+	s.marks = []SliderMark{{Value: 100}}
+	got = s.trackDrawRect(track)
+	if got.Left != track.Left-1 || got.Right != track.Right {
+		t.Fatalf("inverted max mark draw rect = %v, want left extended", got)
+	}
+}
+
 func TestSliderLargeStep(t *testing.T) {
 	// 未显式设置: 大步进 = step×10(旧行为); 连续模式为值域的一半
 	s := &Slider{min: 0, max: 100, step: 2}

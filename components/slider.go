@@ -33,6 +33,7 @@ const (
 	sliderMarkH      int32 = 16  // 刻度标签行高(text-xs 12px)
 	sliderMarkGap    int32 = 4   // 刻度标签与轨道区之间的间隙
 	sliderMarkW      int32 = 6   // 刻度短线伸出轨道的长度(其中 2px 被 8px 步进点盖住, 露出 4px)
+	sliderTickW      int32 = 2   // 刻度短线宽度(以刻度值为中心, 与步进点 / 滑块同心)
 	sliderDotSize    int32 = 8   // 步进点直径(同 antd dot: 8px 圆 + 2px 描边)
 	sliderDotBorder  int32 = 2   // 步进点描边宽度
 	sliderDotMinGap  int32 = 12  // 步进点过密时的最小像素间距(抽稀; 8px 点之间留 4px)
@@ -1690,6 +1691,44 @@ func (s *Slider) trackRect(rc xc.RECT) (track xc.RECT, trackLen int32) {
 	return track, trackLen
 }
 
+// hasMarkAt 报告 marks 里是否有值等于 v 的刻度。
+func (s *Slider) hasMarkAt(v float64) bool {
+	for _, m := range s.marks {
+		if math.Abs(m.Value-v) < 1e-9 {
+			return true
+		}
+	}
+	return false
+}
+
+// trackDrawRect 返回**绘制轨道**用的矩形: 有刻度短线的端点沿轴外扩半个短线宽(1px),
+// 让轨道两端落在刻度线的**外缘**而不是中心线(刻度短线、步进点与滑块中心仍以
+// valueAxisPos 为准, 不随之移动; 无刻度的端点不动)。只外扩轨道与已选区间, 不改
+// trackRect —— 它是值轴口径, 区间比例、步进点间距与刻度定位都按它算。
+func (s *Slider) trackDrawRect(track xc.RECT) xc.RECT {
+	half := sliderTickW / 2
+	// 几何起点(水平左 / 垂直下)对应 f=0, inverted 时对应 max。
+	startVal, endVal := s.min, s.max
+	if s.inverted {
+		startVal, endVal = s.max, s.min
+	}
+	if s.hasMarkAt(startVal) {
+		if s.vertical {
+			track.Bottom += half
+		} else {
+			track.Left -= half
+		}
+	}
+	if s.hasMarkAt(endVal) {
+		if s.vertical {
+			track.Top -= half
+		} else {
+			track.Right += half
+		}
+	}
+	return track
+}
+
 // activeInterval 返回已选区间在轨道上的几何比例范围(已排序 f0 <= f1)。
 // included=false 或没有滑块时不激活; 单值模式起点取 startPoint(默认 min), 多滑块取首尾滑块。
 func (s *Slider) activeInterval() (f0, f1 float64, ok bool) {
@@ -1900,7 +1939,7 @@ func sliderTickRect(track xc.RECT, pos int32, vertical bool) xc.RECT {
 		if y < track.Top {
 			y = track.Top
 		}
-		return xc.RECT{Left: track.Left - sliderMarkW, Top: y - 1, Right: track.Left + sliderTrackH/2, Bottom: y + 1}
+		return xc.RECT{Left: track.Left - sliderMarkW, Top: y - sliderTickW/2, Right: track.Left + sliderTrackH/2, Bottom: y + sliderTickW/2}
 	}
 	x := pos
 	if x > track.Right {
@@ -1909,7 +1948,7 @@ func sliderTickRect(track xc.RECT, pos int32, vertical bool) xc.RECT {
 	if x < track.Left {
 		x = track.Left
 	}
-	return xc.RECT{Left: x - 1, Top: track.Top + sliderTrackH/2, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
+	return xc.RECT{Left: x - sliderTickW/2, Top: track.Top + sliderTrackH/2, Right: x + sliderTickW/2, Bottom: track.Bottom + sliderMarkW}
 }
 
 // markGeoms 计算全部刻度的绘制几何与命中矩形; 相邻标签重叠时跳过靠后的标签(短线保留)。
@@ -2052,6 +2091,7 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	track, trackLen := s.trackRect(p.Rc)
+	rail := s.trackDrawRect(track)
 
 	// 刻度标记(marks): 先于轨道画 —— 刻度短线从轨道外侧一直伸到轨道中线, 后画的
 	// 轨道会盖住落在轨道内的部分, 端点刻度能顶进胶囊圆角里不露缝(见 DESIGN 第八节 238)。
@@ -2059,8 +2099,9 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		s.paintMarks(p, t, blend)
 	}
 
-	// 轨道: h-1 rounded-full bg-muted
-	p.FillRound(&track, blend(t.Muted), sliderTrackH/2)
+	// 轨道: h-1 rounded-full bg-muted; 端点有刻度短线时 rail 外扩 1px, 让轨道两端
+	// 落在刻度线的外缘而不是中心线(见 DESIGN 第八节 238)。
+	p.FillRound(&rail, blend(t.Muted), sliderTrackH/2)
 
 	// 已完成区间: 单滑块 = 起点(startPoint 或 min)到滑块; 多滑块 = 第一个到最后一个
 	// (radix 的 Range 语义); included=false 时不画。端点按**轨道**比例定位:
@@ -2073,11 +2114,24 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		if s.vertical {
 			top := track.Bottom - int32(math.Round(f1*float64(trackLen)))
 			bottom := track.Bottom - int32(math.Round(f0*float64(trackLen)))
-			rangeRc = xc.RECT{Left: track.Left, Top: top, Right: track.Right, Bottom: bottom}
+			// 区间够到值轴端点且该端有刻度短线时, 跟随轨道外扩到短线外缘。
+			if f1 >= 1-1e-9 && rail.Top < track.Top {
+				top = rail.Top
+			}
+			if f0 <= 1e-9 && rail.Bottom > track.Bottom {
+				bottom = rail.Bottom
+			}
+			rangeRc = xc.RECT{Left: rail.Left, Top: top, Right: rail.Right, Bottom: bottom}
 		} else {
 			left := track.Left + int32(math.Round(f0*float64(trackLen)))
 			right := track.Left + int32(math.Round(f1*float64(trackLen)))
-			rangeRc = xc.RECT{Left: left, Top: track.Top, Right: right, Bottom: track.Bottom}
+			if f0 <= 1e-9 && rail.Left < track.Left {
+				left = rail.Left
+			}
+			if f1 >= 1-1e-9 && rail.Right > track.Right {
+				right = rail.Right
+			}
+			rangeRc = xc.RECT{Left: left, Top: rail.Top, Right: right, Bottom: rail.Bottom}
 		}
 		p.FillRound(&rangeRc, blend(t.Primary), sliderTrackH/2)
 	}
