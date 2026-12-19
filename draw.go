@@ -1,7 +1,10 @@
 package xui
 
 import (
+	"math"
+
 	"github.com/twgh/xcgui/drawx"
+	"github.com/twgh/xcgui/wapi/d2d"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
 )
@@ -159,12 +162,16 @@ func (p *Painter) FocusFrameCorners(ring Color, fill Color, c Corners) {
 }
 
 // RingFrameCorners 是四角独立的 RingFrame。
+//
+// 环带只涂元素边缘 [0,3] 的 3px 带, 内芯(inset 3)用 fill 填充。两件事必须按这个顺序:
+//  1. 内芯可能是**半透明**的(暗色 InputGroup 的 bg-input/30、禁用底色等), 必须让内芯
+//     下面只透出页面/卡片, 不能先整块铺环色再把内芯盖上去 —— 那样环色会从半透明内芯里
+//     透满整个内部, 暗色校验失败的 InputGroup 会整块发红(见第八节 232);
+//  2. 环带用 D2D 路径几何(外圆角矩形 + 反向内圆角矩形, WINDING 挖洞)一次填充, 直边与
+//     圆角都精确落在 [0,3]; 不用描边: 描边居中会在圆角处向外鼓出, 贴边的一半在直边被
+//     裁掉而在圆角处可见, 外轮廓会变成"方角鼓包"。
 func (p *Painter) RingFrameCorners(ring Color, fill Color, c Corners) {
 	if ring.IsNone() {
-		return
-	}
-	p.FillRoundCorners(&p.Rc, ring, c)
-	if fill.IsNone() {
 		return
 	}
 	const inset = int32(3)
@@ -175,9 +182,147 @@ func (p *Painter) RingFrameCorners(ring Color, fill Color, c Corners) {
 		Bottom: p.Rc.Bottom - inset,
 	}
 	if inner.Right-inner.Left < 4 || inner.Bottom-inner.Top < 4 {
+		p.FillRoundCorners(&p.Rc, ring, c)
 		return
 	}
-	p.FillRoundCorners(&inner, fill, c.Inset(inset))
+	if !fill.IsNone() {
+		p.FillRoundCorners(&inner, fill, c.Inset(inset))
+	}
+	if p.fillRingSmooth(&p.Rc, c, inset, ring) {
+		return
+	}
+	// 非 D2D 回落: 覆盖式铺底, 只有内芯不透明时才正确(应用固定 D2D, 正常不会走到这里)。
+	p.FillRoundCorners(&p.Rc, ring, c)
+	if !fill.IsNone() {
+		p.FillRoundCorners(&inner, fill, c.Inset(inset))
+	}
+}
+
+// fillRingSmooth 用 D2D 几何填充圆角矩形环带 [0,inset]: 外轮廓顺时针、内轮廓逆时针,
+// WINDING 填充模式下内轮廓被挖成洞。返回 false 表示当前环境不可用(调用方回落)。
+func (p *Painter) fillRingSmooth(rc *xc.RECT, c Corners, inset int32, col Color) bool {
+	if p == nil || p.Draw == nil || p.Draw.Handle <= 0 || rc == nil {
+		return false
+	}
+	outer := roundRectPoly(*rc, c, false)
+	innerRc := xc.RECT{
+		Left:   rc.Left + inset,
+		Top:    rc.Top + inset,
+		Right:  rc.Right - inset,
+		Bottom: rc.Bottom - inset,
+	}
+	inner := roundRectPoly(innerRc, c.Inset(inset), true)
+	if len(outer) < 6 || len(inner) < 6 {
+		return false
+	}
+	rt := d2d.NewRenderTargetByHandle(xc.XDraw_GetD2dRenderTarget(p.Draw.Handle))
+	factory := d2d.NewFactoryByHandle(xc.XC_GetD2dFactory())
+	if rt == nil || factory == nil {
+		return false
+	}
+	w0 := float64(p.Rc.Right - p.Rc.Left)
+	h0 := float64(p.Rc.Bottom - p.Rc.Top)
+	if w0 <= 0 || h0 <= 0 {
+		return false
+	}
+	canvas := p.Rc
+	xc.XDraw_ConvRect(p.Draw.Handle, &canvas)
+	sx := float64(canvas.Right-canvas.Left) / w0
+	sy := float64(canvas.Bottom-canvas.Top) / h0
+	if sx <= 0 || sy <= 0 {
+		return false
+	}
+	prev, err := rt.GetTransform()
+	if err != nil {
+		return false
+	}
+	tm := d2d.D2D1_MATRIX_3X2_F{
+		M11: float32(sx),
+		M22: float32(sy),
+		DX:  float32(float64(canvas.Left) - float64(p.Rc.Left)*sx),
+		DY:  float32(float64(canvas.Top) - float64(p.Rc.Top)*sy),
+	}
+	rt.SetTransform(&tm)
+	defer rt.SetTransform(&prev)
+
+	g, err := factory.NewGeometryFigures([]d2d.GeometryFigure{
+		{Points: outer, Closed: true},
+		{Points: inner, Closed: true},
+	})
+	if err != nil || g == nil {
+		return false
+	}
+	defer g.Release()
+	r, gg, b, a := col.RGBA()
+	if p.hEle > 0 && xc.XObj_GetType(p.hEle) != xcc.XC_WINDOW {
+		if ea := xc.XEle_GetAlpha(p.hEle); ea != 255 {
+			a = byte(uint32(a) * uint32(ea) / 255)
+		}
+	}
+	return rt.FillGeometryColor(g.Base(), d2d.NewColorF(r, gg, b, a)) == nil
+}
+
+// roundRectPoly 把圆角矩形采样成闭合折线(扁平 x,y 点对); ccw=true 时点序反向。
+// 逆时针形状用作环带的内轮廓(与外轮廓方向相反 → WINDING 挖洞)。
+func roundRectPoly(rc xc.RECT, c Corners, ccw bool) []float32 {
+	w := float32(rc.Right - rc.Left)
+	h := float32(rc.Bottom - rc.Top)
+	if w <= 0 || h <= 0 {
+		return nil
+	}
+	maxR := w
+	if h < maxR {
+		maxR = h
+	}
+	maxR /= 2
+	clamp := func(r int32) float32 {
+		f := float32(r)
+		if f < 0 {
+			f = 0
+		}
+		if f > maxR {
+			f = maxR
+		}
+		return f
+	}
+	l, t := float32(rc.Left), float32(rc.Top)
+	r, b := float32(rc.Right), float32(rc.Bottom)
+	tl, tr := clamp(c.TopLeft), clamp(c.TopRight)
+	br, bl := clamp(c.BottomRight), clamp(c.BottomLeft)
+
+	pts := make([]float32, 0, 72)
+	add := func(x, y float32) {
+		if n := len(pts); n >= 2 && pts[n-2] == x && pts[n-1] == y {
+			return
+		}
+		pts = append(pts, x, y)
+	}
+	arc := func(cx, cy, rad, from, to float32) {
+		if rad <= 0 {
+			add(cx, cy)
+			return
+		}
+		steps := int(math.Ceil(float64(rad) * math.Abs(float64(to-from)) * 0.5))
+		if steps < 2 {
+			steps = 2
+		}
+		for i := 0; i <= steps; i++ {
+			a := from + (to-from)*float32(i)/float32(steps)
+			add(cx+rad*float32(math.Cos(float64(a))), cy+rad*float32(math.Sin(float64(a))))
+		}
+	}
+	// 顺时针: 左上弧(左→上) → 右上弧(上→右) → 右下弧(右→下) → 左下弧(下→左)
+	arc(l+tl, t+tl, tl, float32(math.Pi), float32(1.5*math.Pi))
+	arc(r-tr, t+tr, tr, float32(1.5*math.Pi), float32(2*math.Pi))
+	arc(r-br, b-br, br, 0, float32(0.5*math.Pi))
+	arc(l+bl, b-bl, bl, float32(0.5*math.Pi), float32(math.Pi))
+	if ccw {
+		for i, j := 0, len(pts)-2; i < j; i, j = i+2, j-2 {
+			pts[i], pts[j] = pts[j], pts[i]
+			pts[i+1], pts[j+1] = pts[j+1], pts[i+1]
+		}
+	}
+	return pts
 }
 
 // Line 绘制一条线段。

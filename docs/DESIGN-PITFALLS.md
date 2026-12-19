@@ -1749,3 +1749,15 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 暗色背板直接 `t.Input.ScaleAlpha(0.30)`, 让底下的卡片 / 页面透上来; 与 35 里 tabs / switch / checkbox 的暗色 `bg-input/30` 同一口径。
      - **实测**: demo 表单1 切暗色后 InputGroup 各行底板只比卡片略亮一档, 不再是一块灰底。
 
+232. **焦点 / 校验环不能先整块铺环色再盖半透明内芯: 环色会透满整个内部**(`draw.go` 的 `RingFrameCorners` / `fillRingSmooth` + `inputgroup.go`):
+     - **现象**: 暗色表单1 里带 `WithInputGroupInvalid()` 的 InputGroup 整块底色变成暗红色, 只剩一圈更深的红边; 把暗色背板改成半透明的 `bg-input/30`(见 231)后立刻出现。
+     - **根因**: `RingFrameCorners` 先 `FillRoundCorners(整块, 环色)`, 再把内缩 3px 的内芯用 `fill` 盖上去 —— 这个做法默认内芯不透明。InputGroup 暗色背板是 `Input.ScaleAlpha(0.3)`(白 4.5% 半透明), 盖不住底下整块铺的 halo(暗色 destructive/40), 于是环色从内芯里透满整块。
+     - **修法**: 先画内芯(只让下面透出页面 / 卡片), 环带只涂 [0,3] 的 3px 带: 用 D2D 路径几何 "外圆角矩形(顺时针) + 内圆角矩形(逆时针)" 在 WINDING 填充模式下挖洞一次填充(`fillRingSmooth`, 变换矩阵与元素 alpha 同 d2dfill / 图标直通); 不要用描边代替 —— 描边居中, 直边外半被元素裁掉、圆角处外半落在元素矩形内, 会鼓出一圈方角。非 D2D 环境保留覆盖式回落(仅内芯不透明时正确)。
+     - **实测**: demo 表单1 暗色切到「校验失败 / 禁用」—— 修前整块暗红, 修后 `必填项` 内部为 `#212121` 左右(白 4.5% 叠在暗卡片上), 仅外圈 3px 红色环带 + 内缘 1px 红边; 同页聚焦的 InputGroup 焦点环四边等高且内部无蓝色透底。
+
+233. **原生 Button 按下时 Hover 状态会掉: 按焦点 / 悬停显隐的附加钮要在 `Hover || Pressed` 下保持**(`combobox_search.go` 的 `clearVisible`):
+     - **现象**: Combobox 有值时悬停触发区右侧显示 `×`; 单击触发区的一瞬间 `×` 变回下拉箭头, 等选项弹层出现后又变回 `×`, 看起来闪了一下。
+     - **根因**: xcgui 原生 Button 的鼠标状态是单一态: 按下后进入 Down(`st.Pressed=true`), `st.Hover` 随之变 false; 清除钮显隐只认 `st.Hover || c.hoverClear || focused || c.IsOpen()`, 在按下到弹层真正 `ShowAt`(IsOpen 变 true)之间出现一帧"不悬停 / 未聚焦 / 未打开", 于是画回箭头。输入框形态的按下发生在叠着的 Edit 上, 同样要把 `es.Pressed` 合进 Button 状态。
+     - **修法**: `clearVisible` 把 `st.Pressed` 与 `st.Hover` 一视同仁(输入框形态先合 `es.Pressed`), 与 onPaint 里 `st.Hover || st.Pressed` 的悬停口径一致。
+     - **实测**: demo 表单2 悬停有值的 Combobox(`SvelteKit`)出现 `×`, 按住鼠标不放截图仍为 `×`; 松开后弹层打开、搜索框聚焦, 右侧保持 `×` 不再闪回箭头。
+

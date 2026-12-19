@@ -2559,16 +2559,19 @@ func (c *Combobox) clearVisible() bool {
 	}
 	st := xui.StateOf(c.Handle)
 	if c.input && c.inputEdit != nil {
-		// 输入框形态叠在按钮上层: 焦点 / 悬停都发生在 Edit 上, 与 onPaint 同口径合并
+		// 输入框形态叠在按钮上层: 焦点 / 悬停 / 按下都发生在 Edit 上, 与 onPaint 同口径合并
 		es := xui.StateOf(c.inputEdit.Handle)
 		st.Focused = es.Focused
 		st.Hover = st.Hover || es.Hover
+		st.Pressed = st.Pressed || es.Pressed
 		st.Disabled = st.Disabled || es.Disabled
 	}
 	if st.Disabled {
 		return false
 	}
-	return st.Hover || (st.Focused && (c.input || xui.FocusedByKeyboard()))
+	// 按下也算悬停: 原生 Button 进入 Down 态时 Hover 会掉, 只认 Hover 会让 "悬停显示 × →
+	// 点下去的一瞬 × 消失变箭头 → 弹层打开又变回 ×", 表现为闪烁(见第八节 233).
+	return st.Hover || st.Pressed || (st.Focused && (c.input || xui.FocusedByKeyboard()))
 }
 
 // clearHitAt 返回是否命中**当前可见的**清除钮。
