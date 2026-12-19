@@ -107,6 +107,14 @@
   - **验收**: demo 表单2 新增 AutoComplete 卡片(基本过滤 / 分组图标禁用 + 固定宽 / backfill / 动态 OnSearch + SetItems / sm·invalid·disabled) —— 真实点击输入 `sh` 过滤出 2 条并默认高亮首项, Enter 回填 `shanghai` 弹层关闭且状态 `值: "shanghai" · 搜索: 2 次 · 选中: 1 次`, 清除后不弹层、焦点保留可继续输入, Esc 保留文本、再点开显示全部候选, 动态候选输入 `api` 出现 2 条、删空自动收起; demo 表单5 新增批量 options 含禁用项 + 横向排列 + 焦点回调卡 —— 初始 `a,b` 选中且父项选中(禁用 C 未勾不影响三态), 取消 A 后父项变半选减号, 点父项恢复选中, 「聚焦并失焦」后状态从"未聚焦"变"已失焦"; `go test ./...` / `go vet ./...` 全绿; 逐组件单独安装 `add autocomplete` / `add checkbox` / `add --all` + `go build ./ui`(本地 replace)全部通过.
 
 
+- ✅ **v0.17.0 发布(2026-12-19)**: 新增 AutoComplete 自动完成输入框; Slider 补齐刻度 marks / 步进点 dots / 数值气泡 / 逐滑块禁用 / 整段拖拽 / 动态增减节点 / 键盘焦点; DatePicker 与 Calendar 补齐粒度(日/周/月/季/年)、格式、清除钮、min/max、页脚透传、面板控制与范围空端 / 端点锁定 / 悬停预览 / 周数列; CheckboxGroup 补齐批量条目 / 横向排列 / 焦点回调; 以及弹层滚动收起、清除钮口径统一、焦点环 D2D 挖洞与 Slider 刻度/步进点系列修复。组件 / API 变更走 minor; **破坏性改名**: DatePicker 的 `WithDatePickerDisabled(fn)` 更名为 `WithDatePickerDisabledDate(fn)`、空参 `WithDatePickerDisabled()` 改为整控件禁用。本周期 CLI 未改, `cliChange` 保持 v0.16.1, `runtime` 抬到 v0.17.0。
+  - **顺序**: 组件与文档提交(`894f7c6` 等)→ 版本示例 + `fallbackXuiVersion` 提交(`d64c09c`)→ 轻量 tag `v0.17.0`(指向 `d64c09c`)→ `runtime` 抬到 v0.17.0(`5fa6a2f`, tag 之后)。
+  - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool); `git push origin main` 在 GitHub 连接失败后中止(Gitee 已成功), 按远端 URL 逐个补推 GitHub / GitCode / cnb.cool 成功; tag 四远端一次成功。
+  - **Release**: https://github.com/twgh/xui/releases/tag/v0.17.0 , 名称 `v0.17.0 — AutoComplete / Slider 刻度与数值气泡 / DatePicker 粒度与范围增强`; name/body 从 `.verify/v0.17.0.name.txt` / `.verify/v0.17.0.md` 以 UTF-8 读入后 POST, 线上逐字校验一致(4880 字符), `draft=false / prerelease=false`。
+  - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.17.0"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 首次拉新 tag 报 stream INTERNAL_ERROR, 重试后拉到并编译通过)。
+  - **CI**: `5fa6a2f` 的 CI #43 两个 job 全 success。
+  - **线上校验**: GitHub `main` = `5fa6a2f`, `registry.json` 为 `runtime=v0.17.0 / cliChange=v0.16.1`; README 两处版本示例与 `fallbackXuiVersion` 已指向 v0.17.0; tag `refs/tags/v0.17.0` = `d64c09c`。
+
 - ✅ **v0.16.1 发布(2026-12-17)**: 修复 v0.16.0 升级问题 —— `xui update` 刷新已装组件时不补装它跨版本新增的依赖(data-table → rating), 更新完编译不过。只改 CLI, 组件源码与 v0.16.0 相同; `cliChange` 与 `runtime` 同步抬到 v0.16.1。
   - **顺序**: 修复 + 测试 + 文档(`d1e4bee`)→ 版本示例 + `fallbackXuiVersion` 提交(`296349b`)→ 轻量 tag `v0.16.1`(指向 `296349b`)→ `runtime` / `cliChange` 同批抬到 v0.16.1(`087e602`)。
   - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)全部成功。
