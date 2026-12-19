@@ -910,6 +910,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **235** 鼠标捕获(capture)期间窗口级 `MouseMove` 静默、最后一段位移可能只随 mouseup 到达: 拖出阈值判定在 `LButtonUp` 还要用释放点再判一次, 拖出元素后的更新以元素级回调为准
 - **236** 刻度 / 步进点 / 轨道 / 滑块中心必须共用同一套沿轴坐标: 有 marks / dots 时按"滑块中心贴轨道两端"定位(`useEdgeAlignment` 不内缩, `valueAxisPos` 与 `thumbAxis` 共用 axisSpan), 轨道端点与首尾刻度重合、滑块中心压在点上; 只把刻度移到内缩的滑块中心会让轨道两端多出半个滑块(已选区间例外, 仍按轨道比例画)
 - **237** 刻度短线要夹进轨道两端并向轨道内叠 1px、与轨道同走 XDraw `FillRound`(`sliderTickRect`): 值在 min / max 的刻度 `[pos, pos+1]` 会整条落在轨道端点外, 胶囊轨道的圆角又向内收, 不处理就会悬空留楔形白缝; D2D `FillRectColorF` 与 XDraw `FillRound` 在非整数 DPI 下取整不同, 混用会出现 1~2px 错位
+- **238** 刻度短线要以步进点中心为轴对称画 2px、先于轨道画并伸到轨道中线, 步进点按 antd 的 8px 描边圆点画且后画(`sliderTickRect` / `paintDots` / `onPaint`): 1px 宽的 `[pos, pos+1]` 中心偏右半逻辑像素, 150% DPI 取整后压在圆点右缘, 2px 宽 `[pos-1, pos+1]` 才在任意 DPI 下同心; 短线只叠 1px 够不到胶囊圆角(端点刻度悬空留白缝), 画到中线并让轨道盖住落在轨道内的部分; 圆点 = 8px 描边色实心圆 + 4px 内芯(Card 填充, 激活 Ring / 未激活 Border 描边), 圆点在轨道之后画, 盖住短线靠近圆点的一段
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

@@ -32,9 +32,10 @@ const (
 	// 刻度 / 步进点 / 数值气泡的几何(逻辑像素)。
 	sliderMarkH      int32 = 16  // 刻度标签行高(text-xs 12px)
 	sliderMarkGap    int32 = 4   // 刻度标签与轨道区之间的间隙
-	sliderMarkW      int32 = 4   // 刻度短线长度
-	sliderDotSize    int32 = 4   // 步进点直径
-	sliderDotMinGap  int32 = 6   // 步进点过密时的最小像素间距(抽稀)
+	sliderMarkW      int32 = 6   // 刻度短线伸出轨道的长度(其中 2px 被 8px 步进点盖住, 露出 4px)
+	sliderDotSize    int32 = 8   // 步进点直径(同 antd dot: 8px 圆 + 2px 描边)
+	sliderDotBorder  int32 = 2   // 步进点描边宽度
+	sliderDotMinGap  int32 = 12  // 步进点过密时的最小像素间距(抽稀; 8px 点之间留 4px)
 	sliderTipOffset  int32 = 4   // 数值气泡与滑块之间的间距(shadcn tooltip sideOffset)
 	sliderDeleteDist int32 = 130 // editable: 垂直拖出轨道这么远进入删除态(同 antd/rc 的 REMOVE_DIST)
 )
@@ -1880,31 +1881,35 @@ type sliderMarkGeom struct {
 }
 
 // sliderTickRect 是刻度短线几何的纯计算部分(track = 轨道矩形, pos = 值对应的滑块
-// 中心沿轴坐标)。两条规则保证刻度与轨道贴合:
-//  1. 沿轴位置夹进轨道 [起点, 终点-1]: 值在 min / max 时 pos 正好是轨道端点,
-//     短线 [pos, pos+1] 会整条掉到轨道外面, 悬在胶囊形轨道的圆角外;
-//  2. 横向上向轨道内叠 1px(垂直: Right = track.Left+1; 水平: Top = track.Bottom-1):
-//     刻度落在端点时正对圆角, 端点处轨道边界向内缩, 不叠进这一像素就会在圆角外
-//     留楔形白缝(150% DPI 下肉眼可见, 见 DESIGN 第八节 237)。
+// 中心沿轴坐标)。三条规则保证刻度与轨道 / 步进点贴合:
+//  1. 短线以 pos 为**中心**画 2px 宽: 滑块中心与步进点中心都落在整数 pos 上,
+//     1px 宽的 [pos, pos+1] 中心偏右半像素, 150% DPI 下取整后看起来压在圆点右缘
+//     (见 DESIGN 第八节 238); 2px 宽的 [pos-1, pos+1] 在任意 DPI 下都与圆点同心;
+//  2. 沿轴位置夹进轨道 [起点, 终点]: 值在 min / max 时 pos 正好是轨道端点,
+//     短线仍以端点为中心, 不会整条掉到轨道外面;
+//  3. 横向一直画到轨道**中线**(垂直: Right = track.Left+2; 水平: Top = track.Top+2),
+//     且刻度先画、轨道后画: 落在轨道内的部分被轨道盖住(不切进轨道), 端点刻度落在
+//     胶囊圆角处时能顶进圆角里 —— 只叠 1px 够不到圆角向内收的弧线, 会在圆角外留缝
+//     (垂直刻度顶部"高"的短线悬空就是这条, 见 DESIGN 第八节 237/238)。
 func sliderTickRect(track xc.RECT, pos int32, vertical bool) xc.RECT {
 	if vertical {
 		y := pos
-		if y > track.Bottom-1 {
-			y = track.Bottom - 1
+		if y > track.Bottom {
+			y = track.Bottom
 		}
 		if y < track.Top {
 			y = track.Top
 		}
-		return xc.RECT{Left: track.Left - sliderMarkW, Top: y, Right: track.Left + 1, Bottom: y + 1}
+		return xc.RECT{Left: track.Left - sliderMarkW, Top: y - 1, Right: track.Left + sliderTrackH/2, Bottom: y + 1}
 	}
 	x := pos
-	if x > track.Right-1 {
-		x = track.Right - 1
+	if x > track.Right {
+		x = track.Right
 	}
 	if x < track.Left {
 		x = track.Left
 	}
-	return xc.RECT{Left: x, Top: track.Bottom - 1, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
+	return xc.RECT{Left: x - 1, Top: track.Top + sliderTrackH/2, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
 }
 
 // markGeoms 计算全部刻度的绘制几何与命中矩形; 相邻标签重叠时跳过靠后的标签(短线保留)。
@@ -2048,6 +2053,12 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 	track, trackLen := s.trackRect(p.Rc)
 
+	// 刻度标记(marks): 先于轨道画 —— 刻度短线从轨道外侧一直伸到轨道中线, 后画的
+	// 轨道会盖住落在轨道内的部分, 端点刻度能顶进胶囊圆角里不露缝(见 DESIGN 第八节 238)。
+	if len(s.marks) > 0 {
+		s.paintMarks(p, t, blend)
+	}
+
 	// 轨道: h-1 rounded-full bg-muted
 	p.FillRound(&track, blend(t.Muted), sliderTrackH/2)
 
@@ -2072,13 +2083,9 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	// 步进点(dots): 仅刻度吸附模式下由 marks 承担刻度, 不再按 step 画点。
+	// 在轨道 / 区间之后画, 盖住刻度短线靠近轨道的一段(见 DESIGN 第八节 238)。
 	if s.dots && s.step > 0 && !(s.snapMarks && len(s.marks) > 0) && trackLen > 0 {
 		s.paintDots(p, t, track, trackLen, f0, f1, hasActive, blend)
-	}
-
-	// 刻度标记(marks)
-	if len(s.marks) > 0 {
-		s.paintMarks(p, t, blend)
 	}
 
 	// 逐滑块绘制(hover / 拖动 / 键盘焦点各自带 ring, 过渡走运行时 HoverItem)
@@ -2124,8 +2131,10 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	return 0
 }
 
-// paintDots 在轨道上按步进画圆点(对应 antd dots): 落在已选区间内用激活色,
-// 点过密时按最小像素间距抽稀。
+// paintDots 在轨道上按步进画圆点(对应 antd dots): 直径 8px、2px 描边, 内芯用宿主
+// 表面色(Card)填充 —— 已选区间内描边取 Ring(primary 的中间色, 与滑块描边同色),
+// 区间外取 Border(淡灰), 与 antd 的"白底 + 激活 primaryBorder / 未激活 borderSecondary"
+// 同构(见 DESIGN 第八节 238)。点过密时按最小像素间距抽稀。
 func (s *Slider) paintDots(p *xui.Painter, t *xui.Theme, track xc.RECT, trackLen int32, f0, f1 float64, hasActive bool, blend func(xui.Color) xui.Color) {
 	span := s.max - s.min
 	if span <= 0 || s.step <= 0 {
@@ -2140,10 +2149,11 @@ func (s *Slider) paintDots(p *xui.Painter, t *xui.Theme, track xc.RECT, trackLen
 	if gapPx > 0 && gapPx < float64(sliderDotMinGap) {
 		stride = int(math.Ceil(float64(sliderDotMinGap) / gapPx))
 	}
-	inactive := blend(t.MutedForeground.ScaleAlpha(0.4))
-	// 激活点用反色(primary-foreground): 已选轨道本身就是 primary, 同色点会隐形。
-	active := blend(t.PrimaryForeground)
+	ringIdle := blend(t.Border)
+	ringActive := blend(t.Ring)
+	fill := blend(t.Card)
 	half := sliderDotSize / 2
+	innerHalf := half - sliderDotBorder
 	cx0 := (track.Left + track.Right) / 2
 	cy0 := (track.Top + track.Bottom) / 2
 	for k := 0; k <= nSteps; k += stride {
@@ -2160,12 +2170,19 @@ func (s *Slider) paintDots(p *xui.Painter, t *xui.Theme, track xc.RECT, trackLen
 		} else {
 			cx, cy = s.valueAxisPos(vn), cy0
 		}
-		rc := xc.RECT{Left: cx - half, Top: cy - half, Right: cx + half, Bottom: cy + half}
-		col := inactive
+		ring := ringIdle
 		if hasActive && f >= f0-1e-9 && f <= f1+1e-9 {
-			col = active
+			ring = ringActive
 		}
-		p.FillRound(&rc, col, half)
+		// 圆点 = 8px 描边色实心圆 + 内缩 2px 的 4px 填充圆(描边在圆内, 同 CSS border-box)。
+		outer := xc.RECT{Left: cx - half, Top: cy - half, Right: cx + half, Bottom: cy + half}
+		p.Draw.SetBrushColor(uint32(ring))
+		p.Draw.FillEllipse(&outer)
+		if innerHalf > 0 {
+			inner := xc.RECT{Left: cx - innerHalf, Top: cy - innerHalf, Right: cx + innerHalf, Bottom: cy + innerHalf}
+			p.Draw.SetBrushColor(uint32(fill))
+			p.Draw.FillEllipse(&inner)
+		}
 	}
 }
 
