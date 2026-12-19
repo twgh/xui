@@ -171,7 +171,7 @@ demo 的标题栏调色板与「基础1 → 主题色」卡片演示了这套做
 | Checkbox / Radio | 自绘指示器 + 原生状态管理:Checkbox 三态(不确定态画减号、点击落到选中);只读 `WithCheckboxReadOnly`(仍可聚焦/键盘可达,用户不能改选)、可否决的 `OnCheckedChange(返回 false 取消切换)`;纯指示器默认 40×32 点击热区,有文字时自动量宽;两者都有校验态、空格切换与键盘焦点环;Checkbox 另有 `OnFocus` / `OnBlur` 焦点回调与 `Blur()`(焦点归还宿主窗口);"整块区域可点"时用 `Checkbox.Toggle()` / `Radio.Select()`(走与点击指示器相同的路径,`SetSelected` 是不触发回调的静默版),放进非 Card 底色容器时用 `SetBackdrop` 跟随宿主底色;`SetFocusRingProxy` 把焦点环交给外层卡片 |
 | CheckboxGroup | 复选组:`Add(value, text)` / `Attach(c, value)` + `SetParent(parentCheckbox)`;父项三态(全选 / 部分选中 / 未选)与子项双向联动,且只统计可切换条目(禁用子项不参与);批量条目 `WithCheckboxGroupItems(CheckboxItem...)` / `AddItems(...)`(Text 空回落 Value、Disabled 等价单条禁用)、横向排列 `WithCheckboxGroupHorizontal()` / `SetHorizontal(bool)` / `Horizontal()`;组值 `Values` / `SetValues` / `OnChange` 只在集合变化时通知;组级禁用 / 校验 / 间距 / 焦点环代理级联到条目 |
 | RadioGroup | 单选组:`AddItem(value, text)` 或 `Attach(radio, value)` 收编放在 Field 等子容器里的条目(跨父级互斥);↑↓←→ 循环移动并选中、Home/End 首末 |
-| Switch / Progress / Slider | 开关 / 进度条 / 滑块:都有禁用与校验态;Progress 可 indeterminate 短条往返与 `ui.NewProgressField`(标题 + 百分比 + 条);Slider 支持值域/步进、范围与多滑块、垂直、反向 |
+| Switch / Progress / Slider | 开关 / 进度条 / 滑块:都有禁用与校验态;Progress 可 indeterminate 短条往返与 `ui.NewProgressField`(标题 + 百分比 + 条);Slider 支持值域/步进、范围与多滑块、垂直、反向,以及刻度 `WithSliderMarks` / 步进点 `WithSliderDots` / `WithSliderIncluded` / `WithSliderStartPoint` / 仅刻度吸附 `WithSliderSnapMarks`、数值气泡 `WithSliderTooltipFormatter` / `Hide` / `Open` / `Side`、逐滑块禁用 `WithSliderDisabledThumbs`、范围整体拖拽 `WithSliderDraggableTrack`、动态增减节点 `WithSliderEditable`、`WithSliderKeyboard` / `OnFocus` / `OnBlur` / `Focus` / `Blur` |
 | Rating | 星级评分(纯自绘):整星 / 半星、悬停预览、只读与禁用;点击提交(再点当前星清零)、聚焦后 ←/↓ 减一档、→/↑ 加一档、Home/End 两端;`WithRatingSize` 三档尺寸、`WithRatingLabels` 文案展现、`WithRatingIcons` 自定义图标、`OnHoverChange` 预览回调、`WithRatingKeyboard(false)` 关闭键盘;`OnFocus`/`OnBlur`/`OnKeyDown` 焦点与按键回调、`Blur()` 移除焦点 |
 | Calendar | 月历(全自绘):6×7 网格、范围选择(两次点击落区间)、多月并排、ISO 周数列、禁用与预订划线、年月可下拉或纯文字标题、可隐藏越界日期、页脚/预设;键盘方向键移动(自动翻月)、PageUp/Down 换月、Enter 选中;格子大小 `WithCalendarCellSize`,尺寸有 helper 算宽 |
 | DatePicker | 日期框:outline 触发区 + 弹层内放 Calendar,下方放不下自动翻到上方;粒度支持日 / 周 / 月 / 季 / 年(`WithDatePickerType`),范围模式日 / 周并排两个月、月 / 季 / 年单网格两次点击;预设(相对今天 / 具体日期 `CalendarPreset{At,AtTo}` / 函数式 `Fn`)与 `WithDatePickerFooter` 页脚透传;禁用日期 `WithDatePickerDisabledDate`、整控件禁用 `WithDatePickerDisabled` / `SetDisabled`、`WithDatePickerMinDate` / `MaxDate` 限制选日与翻页;`WithDatePickerFormat` / `FormatFunc` / `Separator` 自定义显示与解析;`WithDatePickerClear`(默认开, 有值且悬停 / 可见焦点 / 弹层打开显示)+ `OnClear` 清除钮;`WithDatePickerTodayHighlight` 控制今天 / 当前单元高亮(月 / 季 / 年网格默认关闭, 日 / 周默认开启);可输入形态(键入日期 / `今天` / `3天后` 等,输入即解析)、`WithDatePickerDefaultMonth` / `SetPickerValue` / `OnPanelChange` 面板控制、`WithDatePickerDefaultOpen` / `Side` / `Align` 定位、`OnFocus` / `OnBlur` / `Focus` / `Blur`;触发区 Enter / 空格 / ↓ 开层 + 日历键盘网格;`WithDatePickerSize(sm)` 28 高;弹层月历大小用 `WithDatePickerCellSize(px)` 放大(默认 28);范围空端 `WithDatePickerRangeEmpty(from,to)`(悬停 / 聚焦 / 弹层打开时单端 × 只清该端)、端点锁定 `WithDatePickerRangeDisabled(from,to)`(只改另一端)、端点回调 `OnCalendarChange(from,to,end)`;悬停预览 `WithDatePickerPreview(true)`;周数列 `WithDatePickerShowWeek(on bool)`(周粒度默认开) |
@@ -258,7 +258,7 @@ go install github.com/twgh/xui/cmd/xui@latest
 二进制在 `$(go env GOPATH)/bin` (Windows 默认 `%USERPROFILE%\go\bin\xui.exe`), 该目录不在 `PATH` 时把它加进去。
 
 升级重跑同一条命令, 或者用 CLI 自己: `xui self-update` (加 `--check` 报"当前版本 / 最新 tag / CLI 最后改动的 tag", 不安装)。`@latest` 偶尔被
-模块代理缓存拖旧, 想立刻用某个版本就直接写 tag (`xui self-update v0.16.1`, 也支持 `main` / commit 短哈希)。
+模块代理缓存拖旧, 想立刻用某个版本就直接写 tag (`xui self-update v0.17.0`, 也支持 `main` / commit 短哈希)。
 
 **什么时候真的需要升级 CLI**: 组件与设计文档(`DESIGN.md` / `DESIGN-PITFALLS.md`)都随数据源下发, 发了新 tag 不等于 CLI 有变化 —— 提示与 `--check` 的依据是 `registry.json` 里 `cliChange`(CLI 最后一次改动在哪个 tag), 只有它高于你装的版本才会提示你升级。落后于最新 tag 但 `cliChange` 没变时, 不升级照样拿到最新组件与说明。
 
@@ -363,7 +363,7 @@ xui self-update --check # 报当前版本 / 最新 tag / CLI 最后改动的 tag
 
 ```bash
 XUI_REGISTRY=D:\path\to\xui xui add dialog                    # 本地目录(离线)
-XUI_REGISTRY=https://raw.githubusercontent.com/twgh/xui/v0.16.1 xui add dialog  # 锁组件版本(换成实际 tag)
+XUI_REGISTRY=https://raw.githubusercontent.com/twgh/xui/v0.17.0 xui add dialog  # 锁组件版本(换成实际 tag)
 XUI_REGISTRY=https://raw.githubusercontent.com/twgh/xui/main xui add dialog     # 只走直连(跳过镜像与代理)
 XUI_REGISTRY=https://gitee.com/twgh/xui/raw/main xui add dialog                # 只走 Gitee 镜像
 XUI_REGISTRY=https://api.gitcode.com/api/v5/repos/twgh/xui/contents xui add dialog  # 只走 GitCode 镜像
