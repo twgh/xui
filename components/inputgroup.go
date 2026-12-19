@@ -475,10 +475,12 @@ func (g *InputGroup) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	*pbHandled = true
 	t := xui.Current()
-	// 背板: 亮色 bg-transparent(等价卡片/页面底色), 暗色 bg-input/30
+	// 背板: 亮色 bg-transparent(等价卡片/页面底色), 暗色 bg-input/30.
+	// 暗色 input 令牌自带透明度(白 15%), 必须 ScaleAlpha(0.30) 叠成 4.5% 白;
+	// 用 Mix 会把 alpha 通道也插值成不透明灰, 整块发亮成明显偏灰的底(见第八节 35).
 	bg, border := t.Background, t.Input
 	if t.IsDark() {
-		bg = t.Background.Mix(t.Input, 0.3)
+		bg = t.Input.ScaleAlpha(0.30)
 	}
 	if g.disabled {
 		// disabled:bg-input/50(暗色 /80) + 组级 opacity-50, 与 Input 同款叠法

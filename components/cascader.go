@@ -292,7 +292,8 @@ func WithCascaderExpandOnHover() CascaderOption {
 	return func(c *Cascader) { c.expandOnHover = true }
 }
 
-// WithCascaderClear 是否在有值时显示清除钮(默认 true, 对应 antd 的 allowClear)。
+// WithCascaderClear 是否在有值时悬停 / 聚焦显示清除钮(默认 true, 对应 antd 的
+// allowClear): 有值时右侧箭头在悬停 / 键盘聚焦时切成 ×, 点击右侧清除区清空.
 func WithCascaderClear(on bool) CascaderOption {
 	return func(c *Cascader) { c.clearOn = on }
 }
@@ -487,8 +488,9 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 		return 0
 	})
 	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-		hover := c.clearOn && !c.readOnly && c.triggerHasValue() &&
-			cascaderInRect(c.triggerClearRect(), pPt.X, pPt.Y)
+		// 与其它输入 / 选择控件统一: 有值时悬停整个触发区就把右侧箭头切成清除钮,
+		// 点击右侧清除区清空、点击其余区域照常展开(antd Select/Cascader 口径).
+		hover := c.clearOn && !c.readOnly && c.IsEnable() && c.triggerHasValue()
 		chip := int32(-1)
 		if c.multiple && !c.readOnly {
 			if i := c.chipRemoveAt(pPt.X, pPt.Y); i >= 0 {
@@ -506,6 +508,14 @@ func NewCascader(x, y, cx, cy int32, hParent int, opts ...CascaderOption) *Casca
 			c.clearHover, c.hoverChip = false, -1
 			c.Redraw(false)
 		}
+		return 0
+	})
+	btn.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
+		return 0
+	})
+	btn.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
 		return 0
 	})
 	btn.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
@@ -3418,9 +3428,10 @@ func (c *Cascader) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		c.paintTriggerPath(p, rc, fore, muted)
 	}
 
-	// 右侧图标: 有值且悬停在清除区时显示 ×, 否则 chevron-down。
+	// 右侧图标: 有值且悬停 / 键盘聚焦时显示 ×, 否则 chevron-down.
 	icon := icons.IconChevronDown
-	if c.clearOn && !c.readOnly && c.triggerHasValue() && c.clearHover {
+	if c.clearOn && !c.readOnly && c.triggerHasValue() &&
+		(c.clearHover || (st.Focused && xui.FocusedByKeyboard())) {
 		icon = icons.IconX
 	}
 	iconCol := t.MutedForeground

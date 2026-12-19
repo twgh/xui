@@ -146,8 +146,11 @@ type Combobox struct {
 	clearHit    xc.RECT
 	hasClearHit bool
 	hoverClear  bool
-	hitsW       int32
-	hitsH       int32
+	// clearSuppress 选中条目 / 建议后先收起清除钮(输入框仍保持焦点), 直到用户再次
+	// 悬停 / 点击 / 输入才重新出现; 避免"选完 × 不消失"的残留观感。
+	clearSuppress bool
+	hitsW         int32
+	hitsH         int32
 
 	changes []func(items []SelectItem)
 }
@@ -234,8 +237,9 @@ func WithComboboxChips() ComboboxOption {
 	return func(c *Combobox) { c.chips = true }
 }
 
-// WithComboboxClear 有选中值时在触发区右侧显示清除钮(替代下拉箭头), 点击清空全部选中值
-// (单选/多选都生效, 触发 OnChange)。没有选中值时仍显示箭头。
+// WithComboboxClear 显示清除钮(替代下拉箭头), 点击清空全部选中值(单选/多选都生效,
+// 触发 OnChange). 与焦点环同口径: 有值且悬停 / 聚焦 / 弹层打开时显示; 选中条目后
+// 先收起清除钮(焦点仍保留), 再次悬停 / 点击 / 输入时出现; 其余时候显示箭头.
 func WithComboboxClear() ComboboxOption {
 	return func(c *Combobox) { c.clear = true }
 }
@@ -359,6 +363,15 @@ func NewCombobox(x, y, cx, cy int32, hParent int, opts ...ComboboxOption) *Combo
 		}
 		return 0
 	})
+	btn.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
+		return 0
+	})
+	btn.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		c.clearSuppress = false
+		c.Redraw(false)
+		return 0
+	})
 	btn.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
 		c.dying = true
 		if c.panel != nil {
@@ -410,6 +423,10 @@ func (c *Combobox) setupInput() {
 	e.AddEvent_KeyDown(c.onInputKeyDown)
 	e.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		xui.NotePointerPress()
+		if c.clearSuppress {
+			c.clearSuppress = false
+			c.Redraw(false)
+		}
 		if c.suggest {
 			// 自由输入建议: 点输入框展开建议, 但保留光标位置(不学 Combobox 全选已选标签)
 			c.suggestSkipRestoreOpen = false
@@ -451,6 +468,7 @@ func (c *Combobox) setupInput() {
 	e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
 		// 输入框形态的弹层不激活(activate=false), 没有自己的失焦关闭信号 ——
 		// 关层由触发区输入框失焦驱动: 点窗口内其它控件 / 切到别的应用都走这里。
+		c.clearSuppress = false
 		if c.suggest {
 			// 失焦: 还原 backfill 临时文字并收起弹层, 已输入文本保留为值。
 			if c.IsOpen() || c.suggestInBackfill {
@@ -475,6 +493,9 @@ func (c *Combobox) setupInput() {
 		return 0
 	})
 	e.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if c.clearSuppress {
+			c.clearSuppress = false
+		}
 		c.Redraw(false) // 让按钮的暗色悬停底色跟上 Edit 的 hover
 		return 0
 	})
@@ -643,6 +664,7 @@ func (c *Combobox) suggestApplyValue(text string) {
 		return
 	}
 	c.suggestInBackfill, c.suggestBackfillOrig = false, ""
+	c.clearSuppress = false
 	c.suggestValue = text
 	c.query = text
 	c.suggestSetEditText(text)
@@ -668,6 +690,7 @@ func (c *Combobox) suggestClear() {
 	c.suggestValue = ""
 	c.query = ""
 	c.suggestSetEditText("")
+	c.clearSuppress = false
 	c.hoverChip, c.hoverClear = -1, false
 	c.invalidateTriggerHits()
 	c.Redraw(false)
@@ -783,6 +806,9 @@ func (c *Combobox) onInputChanged() {
 	if c.editable {
 		return
 	}
+	if c.clearSuppress {
+		c.clearSuppress = false
+	}
 	if c.suggest {
 		// 自由输入建议: 输入文字即值。用户编辑即退出 backfill 临时态;
 		// 先通知值变化 / 搜索词, 再按回调可能替换后的数据源重算 / 展开弹层。
@@ -855,6 +881,10 @@ func (c *Combobox) clearIfInputEmpty() {
 // Home/End 与退格都不抢 —— 上游输入框里它们是光标/删除操作; 自动补全的"删空文字 =
 // 清值"由 onInputChanged 处理, 在这里拦退格反而会吃掉原生删除、让 Changed 不触发。
 func (c *Combobox) onInputKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	if c.clearSuppress {
+		c.clearSuppress = false
+		c.Redraw(false)
+	}
 	if c.suggest {
 		switch int(wParam) {
 		case xcc.VK_Down:
@@ -1877,6 +1907,7 @@ func (c *Combobox) chooseRow(r *comboboxRow) {
 		// 自由输入建议: 选中建议 = 把 item.Value 回填输入框并落值, 关层留焦点;
 		// OnSelect 每次选中触发, OnChange 只在文本实际变化时触发; 不触发 OnSearch。
 		prev := c.suggestValue
+		c.clearSuppress = true
 		c.suggestInBackfill, c.suggestBackfillOrig = false, ""
 		c.suggestValue = r.item.Value
 		c.query = r.item.Value
@@ -1911,6 +1942,7 @@ func (c *Combobox) chooseRow(r *comboboxRow) {
 	} else {
 		c.picked = map[string]bool{r.item.Value: true}
 		c.hasCustom, c.custom = false, SelectItem{}
+		c.clearSuppress = true
 	}
 	c.hoverChip = -1
 	c.invalidateTriggerHits()
@@ -1972,6 +2004,7 @@ func (c *Combobox) clearPicked() {
 	}
 	c.picked = map[string]bool{}
 	c.hasCustom, c.custom = false, SelectItem{}
+	c.clearSuppress = false
 	c.hoverChip = -1
 	c.invalidateTriggerHits()
 	c.Redraw(false)
@@ -2284,18 +2317,10 @@ func (c *Combobox) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
 		}
 	}
-	// 右侧: 有选中值且开了 WithComboboxClear 时画清除钮(上游 base combobox 的
-	// ComboboxClear, 只在该有值时渲染), 并让位隐藏下拉箭头; 否则画 chevrons-up-down。
-	// 自由输入建议: 有文字且悬停 / 聚焦才显示清除钮, 且不画下拉箭头。
-	showClear := false
-	if c.clear {
-		if c.suggest {
-			showClear = c.suggestValue != "" && (st.Focused || st.Hover || c.hoverClear) && !st.Disabled
-		} else {
-			showClear = len(picked) > 0
-		}
-	}
-	if showClear {
+	// 右侧: 清除钮与焦点环/悬停同口径 —— 有值且悬停 / 聚焦 / 弹层打开时显示, 替代箭头;
+	// 选中条目后先收起(clearSuppress), 直到再次悬停 / 点击 / 输入; 其余时候画 chevrons.
+	// 自由输入建议形态不画下拉箭头。
+	if c.clearVisible() {
 		rc := comboboxClearRect(p.Rc)
 		c.clearHit, c.hasClearHit = rc, true
 		hv := xui.HoverItem(hEle, comboboxClearHoverKey, !st.Disabled && c.hoverClear)
@@ -2522,9 +2547,43 @@ func (c *Combobox) clearAvailable() bool {
 	return len(c.picked) > 0
 }
 
-// clearHitAt 返回是否命中清除钮。
+// clearVisible 报告清除钮当前是否画出来: 有可清内容、未禁用, 且悬停 / 聚焦 / 弹层
+// 打开; 选中条目后的 clearSuppress 期间收起(焦点还在输入框上). 绘制与命中共用,
+// 避免隐藏的清除钮占着命中块把点击吞掉(点它应当照常开弹层).
+func (c *Combobox) clearVisible() bool {
+	if c == nil || c.disabled || c.clearSuppress || !c.clearAvailable() {
+		return false
+	}
+	if c.hoverClear || c.IsOpen() {
+		return true
+	}
+	st := xui.StateOf(c.Handle)
+	if c.input && c.inputEdit != nil {
+		// 输入框形态叠在按钮上层: 焦点 / 悬停都发生在 Edit 上, 与 onPaint 同口径合并
+		es := xui.StateOf(c.inputEdit.Handle)
+		st.Focused = es.Focused
+		st.Hover = st.Hover || es.Hover
+		st.Disabled = st.Disabled || es.Disabled
+	}
+	if st.Disabled {
+		return false
+	}
+	return st.Hover || (st.Focused && (c.input || xui.FocusedByKeyboard()))
+}
+
+// clearHitAt 返回是否命中**当前可见的**清除钮。
 func (c *Combobox) clearHitAt(x, y int32) bool {
-	if !c.clearAvailable() {
+	if !c.clearVisible() {
+		return false
+	}
+	c.ensureTriggerHits()
+	return c.hasClearHit && inRect(c.clearHit, x, y)
+}
+
+// clearRectHit 只看命中块是否落在清除钮矩形内(不看显隐): hoverTrigger 先用它判定
+// 指针进入清除钮, 此时新的悬停态还没反映到 xcgui 的 State.Hover 上。
+func (c *Combobox) clearRectHit(x, y int32) bool {
+	if c == nil || c.disabled || !c.clearAvailable() {
 		return false
 	}
 	c.ensureTriggerHits()
@@ -2536,8 +2595,12 @@ func (c *Combobox) hoverTrigger(x, y int32) {
 	if c == nil || !c.IsEnable() {
 		return
 	}
+	if c.clearSuppress {
+		c.clearSuppress = false
+		c.Redraw(false)
+	}
 	idx := int32(-1)
-	clear := c.clearHitAt(x, y)
+	clear := c.clearRectHit(x, y)
 	if !clear && c.multiple && c.chips && len(c.picked) > 0 {
 		c.ensureTriggerHits()
 		for i, hit := range c.chipHits {

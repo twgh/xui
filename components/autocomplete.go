@@ -17,7 +17,7 @@ import (
 //
 // 实现复用 Combobox 的弹层 / 条目 / 滚动 / 裸 Edit 过滤(内部 suggest 分支),
 // 视觉与 Combobox 输入形态 / 弹层一致, 但不画下拉箭头, 清除钮只在有文字且
-// 悬停 / 聚焦时显示。
+// 悬停 / 聚焦时显示; 选中建议后先收起, 再次悬停 / 点击 / 输入时出现.
 //
 // 事件契约:
 //   - 键入: OnChange(value)(文本变化时) + OnSearch(value);
@@ -115,7 +115,8 @@ func WithAutoCompleteBackfill() AutoCompleteOption {
 }
 
 // WithAutoCompleteClear 显示清除钮(对应 allowClear, 默认 false): 有文字且悬停 /
-// 聚焦时显示 ×, 点击清空文字、收起弹层, 焦点留在输入框。
+// 聚焦时显示 ×, 选中建议后先收起直到再次悬停 / 点击 / 输入; 点击清空文字、收起弹层,
+// 焦点留在输入框。
 func WithAutoCompleteClear() AutoCompleteOption {
 	return func(c *autoCompleteConfig) { c.clear = true }
 }

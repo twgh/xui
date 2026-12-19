@@ -113,7 +113,7 @@ func (s *inputStep) format(v float64) string {
 //	WithPrefixText    左侧文字(如 "https://"、"$")
 //	WithSuffixText    右侧文字(如 ".com"、单位)
 //	WithCounter       右侧计数 "n/max", 超出上限变红
-//	WithClearButton   右侧清除按钮(有内容才画)
+//	WithClearButton   右侧清除按钮(有内容且悬停 / 聚焦才画, 其余时候留位)
 //	WithPasswordToggle 右侧密码显隐按钮(眼睛)
 //	WithStepper       右侧 −/+ 步进按钮 + 数字语义
 //
@@ -171,7 +171,7 @@ type Input struct {
 	// undo/redo 由原生 Edit 维护, 这里只透出方法。
 
 	hover      inputPart       // 当前悬停的内嵌件
-	hoverInput bool            // 鼠标是否停在输入框上(stepAuto 用)
+	hoverInput bool            // 鼠标是否停在输入框上(stepAuto / clearBtn 用)
 	pressed    inputPart       // 当前按下的内嵌件(按压反馈"下沉"用; partNone = 无)
 	parts      []inputPartRect // 内嵌件命中区(paint 时重算)
 
@@ -291,8 +291,9 @@ func WithPrefixText(s string) InputOption { return func(i *Input) { i.prefix = s
 // WithSuffixText 在文字区右侧嵌一段弱化文字(如 ".com"、单位), 位于按钮与计数左边。
 func WithSuffixText(s string) InputOption { return func(i *Input) { i.suffix = s } }
 
-// WithClearButton 在右侧嵌一个清除按钮(幽灵图标钮, 内容为空时不画但保留宽度,
-// 避免输入过程中文字区左右跳动)。点击清空内容并触发 OnChange。
+// WithClearButton 在右侧嵌一个清除按钮(幽灵图标钮, 与焦点环同口径: 有内容且
+// 悬停 / 聚焦才画, 其余时候与空内容一样留位不画, 避免输入过程中文字区左右跳动)。
+// 点击清空内容并触发 OnChange。
 func WithClearButton() InputOption { return func(i *Input) { i.clearBtn = true } }
 
 // WithPasswordToggle 启用密码输入 + 右侧眼睛图标切换明/密文。
@@ -446,6 +447,17 @@ func NewInput(x, y, cx, cy int32, hParent int, opts ...InputOption) *Input {
 	if in.clearBtn || in.maxLen > 0 {
 		in.ensureChangeWired()
 	}
+	if in.clearBtn {
+		// 清除钮只在悬停 / 聚焦时显示(与 DatePicker / Combobox 同口径), 焦点变化要重绘
+		in.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+			in.Redraw(false)
+			return 0
+		})
+		in.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+			in.Redraw(false)
+			return 0
+		})
+	}
 	in.trackHover()
 	xui.AttachWindow(in.Handle)
 	return in
@@ -527,7 +539,7 @@ func (i *Input) trailingInset() int32 {
 
 // 文件输入形态的"选择文件"钮: 文字按钮(不是图标钮), 高度比壳体小一档。
 const (
-	inputFileBtnLabel = "选择文件"
+	inputFileBtnLabel       = "选择文件"
 	inputFileBtnH     int32 = 22
 	inputFileBtnPadX  int32 = 8
 )
@@ -675,7 +687,7 @@ func (i *Input) trackHover() {
 			return
 		}
 		i.hoverInput = inside
-		if i.stepAuto {
+		if i.stepAuto || i.clearBtn {
 			i.Redraw(true)
 		}
 	}
@@ -836,8 +848,9 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 		btn(partToggle, icon, false)
 	}
 	if i.clearBtn {
-		if i.IsEmpty() {
-			rx -= inputBtnSz + inputGap // 空内容留位不画, 输入过程中文字区不跳
+		// 与焦点环同口径: 有内容且悬停 / 聚焦才画清除钮, 其余时候留位不画(打字时文字不跳).
+		if i.IsEmpty() || st.Disabled || !(i.hoverInput || st.Focused) {
+			rx -= inputBtnSz + inputGap
 		} else {
 			btn(partClear, icons.IconX, false)
 		}

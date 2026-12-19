@@ -318,6 +318,11 @@ type popoverPanel struct {
 	// 触发区的 LButtonUp 到达, 没有这个时间窗会在关闭后立刻又打开(表现为"关不掉");
 	// 同时它也是"快速重开跳过淡入"的判定依据。
 	lastClose time.Time
+
+	// 宿主窗口(锚点所在窗口)的滚轮监听: 弹层是独立置顶窗口, 滚轮滚动宿主页面时
+	// 它不会跟着锚点移动, 会与触发器分离; 宿主一滚就关闭弹层(同 Tooltip 口径)。
+	hostWindow  int
+	hostWheelID int
 }
 
 // newPopoverPanel 创建弹层(cw/ch 是卡片尺寸, 不含阴影带), 失败返回 nil。
@@ -399,6 +404,19 @@ func newPopoverPanelForWindow(cw, ch int32, hWindow int, layoutBody, activate bo
 	body.EnableBkTransparent(true)
 	p := &popoverPanel{win: win, body: body, bodyLayout: bodyLayout, cw: cw, ch: ch, activate: activate,
 		presenceKey: xui.NextPresenceKey(), shadowRadius: shadowRadius, shadowColor: shadowColor}
+	if activate {
+		// 宿主页面被滚轮滚动时收起弹层: 弹层窗口不在布局里, 不关会停在原地与触发区脱离。
+		// 滚轮在弹层窗口上时走弹层自己的窗口消息(日历年月下拉靠它滚动), 不经过这里。
+		if w := window.NewByHandle(hWindow); w != nil {
+			p.hostWindow = hWindow
+			p.hostWheelID = w.AddEvent_MouseWheel(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+				if p.open {
+					p.Hide()
+				}
+				return 0
+			}, true)
+		}
+	}
 	body.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
 		paint := xui.BeginPaint(hEle, hDraw)
 		if paint == nil {
@@ -965,6 +983,12 @@ func (p *popoverPanel) applyShadowDepth(v float64) {
 
 // Destroy 销毁弹层窗口(触发元素销毁时调用)。
 func (p *popoverPanel) Destroy() {
+	if p.hostWheelID != 0 && p.hostWindow != 0 && xc.XC_IsHXCGUI(p.hostWindow, xcc.XC_WINDOW) {
+		if w := window.NewByHandle(p.hostWindow); w != nil {
+			w.RemoveEvent(xcc.WM_MOUSEWHEEL, p.hostWheelID)
+		}
+	}
+	p.hostWindow, p.hostWheelID = 0, 0
 	if !p.alive() {
 		return
 	}

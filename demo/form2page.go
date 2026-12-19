@@ -303,7 +303,7 @@ func buildForm2Page(body *widget.LayoutEle) {
 	xui.ItemFill(cbChips)
 	cbChips.SetValues("ts", "go", "rs", "py")
 
-	xui.ItemFill(hint(vc.Handle, "清除钮(有值时替代箭头, 点击清空) + autoHighlight"))
+	xui.ItemFill(hint(vc.Handle, "清除钮(悬停 / 聚焦时替代箭头, 点击清空) + autoHighlight"))
 	xui.ItemFill(ui.NewCombobox(0, 0, 0, 0, vc.Handle,
 		ui.WithComboboxClear(), ui.WithComboboxAutoHighlight(true),
 		ui.WithComboboxPlaceholder("Select framework..."),

@@ -1731,3 +1731,21 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: `Open` 在 `panel.Show` 之后补一次 `Redraw(false)`; 关闭路径统一放 `popoverPanel.OnHide` 回调里(`ESC` / 点外部失焦 / 主动 `Hide` 都会走)。hover 过渡会从当前值继续, 不会跳变。
      - **实测**: 点开时间框后放大截图, 触发区立即出现 accent 底色; 选完时间点表格上方空白处关闭弹层, 触发区底色在同一帧内褪回白色, 不再是"关闭后仍高亮"。
 
+229. **独立弹层不跟着宿主滚动: 宿主窗口收到滚轮就收起激活弹层**(`popup.go` 的 `newPopoverPanelForWindow` / `Destroy`):
+     - **现象**: DatePicker 弹层打开时滚一下背后的页面(或页面里的滚动容器), 宿主内容滚走了, 弹层小窗还停在原屏幕坐标, 与触发区彻底分离, 只能点外部才关。
+     - **根因**: 弹层是独立的置顶小窗, 不在宿主流式布局里, 宿主滚动时没有任何"重新定位"或"关闭"信号; 指针压在弹层上时滚轮由弹层窗自己接收(日历年月下拉还要靠它滚动), 弹层不会动。宿主窗口 `AddEvent_MouseWheel` 一响就说明滚的是宿主内容。
+     - **修法**: `activate=true` 的 `popoverPanel` 创建时在宿主窗口注册 `AddEvent_MouseWheel`(记下返回的 id), 弹层打开(`open`)时直接 `Hide()`; `Destroy` 里先 `XC_IsHXCGUI(hostWindow, XC_WINDOW)` 校验再用 `RemoveEvent(xcc.WM_MOUSEWHEEL, id)` 反注册。只挂 `activate` 弹层: `activate=false` 的悬停卡片 / 屏幕弹窗与 Tooltip 各有收起路径, 重复挂会多余。
+     - **实测**: demo 表单4 打开日期弹层 —— 指针在弹层上滚动时弹层保持、宿主页不动; 指针移到宿主空白处滚动时宿主页内容滚下、弹层同帧关闭, 不再停在旧位置。
+
+230. **清除钮的显隐与命中必须同源: 隐藏的 × 仍占命中块会吞掉点击; 输入框形态的焦点 / 悬停还在 Edit 上**(`combobox_search.go` 的 `clearVisible` / `clearHitAt` / `hoverTrigger` + `input.go` + `cascader.go`):
+     - **现象**: 选中建议 / 条目后鼠标已经移开, 输入框里的 × 仍然常亮; 只改绘制条件后, 点隐藏 × 所在的位置却意外清空了值; AutoComplete 悬停输入框时 × 又不出现(明明有焦点 / 悬停)。
+     - **根因**: ① 显隐在 paint 里按状态现算, 命中测试却按缓存矩形或"有没有值"算 —— 两者不同源, 看不见的 × 照样命中, 把"点右侧开弹层"吞成清空; ② Combobox 输入框形态的焦点与悬停发生在叠在 Button 上层的原生 Edit 上, 只读 Button 的 State 永远不成立; ③ 选中条目后焦点仍留在输入框, 只看 `Focused` 会让 × 一直亮着。
+     - **修法**: 统一成 antd / shadcn 的 allowClear 口径 —— 有值且(悬停 / 聚焦 / 弹层打开)才画 ×, 否则留位不画(值变了文字不跳): DatePicker 普通触发区只认键盘焦点, 可输入形态聚焦即认; Combobox / AutoComplete 选中后用 `clearSuppress` 先收起, 直到再次悬停 / 点击 / 输入 / 重新聚焦(在 Edit 的 MouseMove / LButtonDown / KeyDown / 文本变化、按钮 MouseMove、失焦时清掉); 绘制与命中共用 `clearVisible()`, 它按 onPaint 同口径把 inputEdit 的 State 合进 Button 的 State; `hoverTrigger` 先用只判矩形的 `clearRectHit` 判指针是否进清除钮(此刻 State.Hover 尚未更新); Input `WithClearButton` 同样悬停 / 聚焦才画; Cascader 有值时悬停触发区任意位置或键盘聚焦就把右侧箭头切成 ×, 点击仍只在右侧清除区生效。
+     - **实测**: demo 表单2 AutoComplete 选中 `shanghai` 后指针停在别处 × 隐藏, 悬停输入框 × 出现、点击清空且不弹层; 表单1 输入框 `shadcn` 悬停出现 ×、移开隐藏; 表单7 Cascader 悬停触发区文字区右侧就切成 ×。
+
+231. **暗色半透明底板不能用 Mix 叠令牌: alpha 会被一起插值成不透明灰**(`inputgroup.go` 的 `onPaint`):
+     - **现象**: 暗色表单页里 InputGroup 的底板明显发灰发亮, 像一块不透明灰块, 同页普通 Input / Textarea 等却正常。
+     - **根因**: 暗色 `Input` 令牌自带 alpha(白 15%), `bg-input/30` 的语义是 15% × 30% = 4.5%; `t.Background.Mix(t.Input, 0.3)` 把颜色的 alpha 也按 0.3 插值, 结果不是"在白 15% 上叠 30%", 而是一块偏亮的不透明灰(与 35 的 `WithAlpha` 覆盖同源, Mix 也不是叠加)。
+     - **修法**: 暗色背板直接 `t.Input.ScaleAlpha(0.30)`, 让底下的卡片 / 页面透上来; 与 35 里 tabs / switch / checkbox 的暗色 `bg-input/30` 同一口径。
+     - **实测**: demo 表单1 切暗色后 InputGroup 各行底板只比卡片略亮一档, 不再是一块灰底。
+

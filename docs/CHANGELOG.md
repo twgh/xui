@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **弹层跟宿主滚动分离 / 清除钮口径统一 / InputGroup 暗色底板(2026-12-19)**:
+  - **现象**: ① DatePicker 弹层打开时滚一下背后的页面, 宿主内容滚走、弹层停在原地与触发区分离; ② AutoComplete / Combobox 选中条目后输入框里的 `×` 一直不消失, 而 Input 有内容就常显清除钮, Cascader 只在指针压进右侧箭头区才变 `×`, 几处口径不一致; ③ 暗色表单页里 InputGroup 的输入组底板明显发灰发亮, 与同页普通输入框不一致。
+  - **根因**: ① 弹层是独立置顶小窗, 不进宿主流式布局, 宿主收到滚轮滚动内容时没有任何关闭/重定位信号; ② 清除钮显隐在 paint 里按焦点现算, 选中条目后焦点仍在输入框, 隐藏后的命中测试还沿旧矩形把点击吞成清空; 输入框形态的焦点 / 悬停又发生在叠着的原生 Edit 上, 只看 Button 状态不成立; ③ 暗色 `Input` 令牌自带 15% alpha, `Mix(Background, Input, 0.3)` 把 alpha 一起插值成了不透明灰(同 DESIGN 第八节 35 的 alpha 乘法)。
+  - **修法**: ① `popoverPanel` 在 activate 弹层创建时给宿主窗口挂 `AddEvent_MouseWheel`, 弹层打开时一滚就 `Hide`, `Destroy` 校验后反注册(非激活弹层 / Tooltip 保持原有路径); ② 统一清除钮口径为"有值且悬停 / 聚焦 / 弹层打开才显示, 否则留位" —— Input / Combobox / AutoComplete / DatePicker / Cascader 全部对齐, Combobox / AutoComplete 选中后 `clearSuppress` 先收起直到再次悬停 / 点击 / 输入, 绘制与命中共用 `clearVisible()`(按 onPaint 同口径合并 Edit 状态), Cascader 悬停触发区任意位置或键盘聚焦即切成 `×`; ③ InputGroup 暗色底板改 `t.Input.ScaleAlpha(0.30)`.
+  - **验收**: `go build ./...` / `go vet ./...` / `go test ./components ./cmd/xui` 全绿; demo 实机验证 —— 表单4 日期弹层: 滚轮在弹层上时弹层保持、宿主不动, 滚轮在宿主空白处时宿主滚动且弹层同帧关闭; 表单2 AutoComplete 选中 `shanghai` 后指针在别处 `×` 隐藏、悬停输入框出现 `×`、点击清空不弹层, Combobox 悬停有值触发区显示 `×`; 表单1 Input `shadcn` 悬停显 `×`、移开隐藏, 暗色 InputGroup 底板回到 4.5% 白叠加的轻微提亮; 表单7 Cascader 悬停触发区文字区右侧即切成 `×`; 文档 README / DESIGN / DESIGN-PITFALLS 229~231 同步; `registry.json` 未改.
+
 - ✅ **DatePicker: 清除钮选完不消失 / 可输入形态按钮压焦点环 / 当前月高亮可关(2026-12-18)**:
   - **现象**: ① 选择日期关闭弹层后 `×` 仍显示, 鼠标早已离开触发区, 直到点击其它元素才消失; ② 可输入形态(sm 28 高)聚焦后悬停右侧 × / 日历按钮, 悬停底色压到焦点环; ③ 月份 / 季度 / 年份网格还高亮当前 12 月等当前单元, 与选中 / 范围色带混在一起.
   - **根因**: ① 普通触发区鼠标点选后仍保留系统焦点, 原清除钮只看 `st.Focused`, 而焦点环只在键盘焦点画 —— 两者口径不一致; 另外普通 Element 不维护可用 Stay 状态且状态变化不自动重绘, 悬停本来也不会刷新 ×; ② 按钮固定 24px 居中, sm 28 高时上下只留 2px, `FocusFrame` 的 3px 环带画在元素内侧, 悬停底色覆盖环带(与 DESIGN 第八节 85 同源); ③ 月 / 季 / 年网格复用日期格的"今天"判定, 把当前粒度单元画成 accent 底.
