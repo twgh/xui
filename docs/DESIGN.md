@@ -908,6 +908,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **233** 原生 Button 按下时 `Hover` 会掉(`Pressed` 置位): 按悬停显隐的清除钮等要在 `Hover || Pressed` 下保持, 否则点击瞬间闪回箭头
 - **234** 要跟随动态位置 / 同时显示多条的气泡, 复用 Tooltip 要走"手动锚点"(`withTipManual`): 每个气泡一个透明锚点子元素 + 独立 Tooltip 实例, 否则窗口级 hitTest 会关掉常显气泡、单实例后显示的顶掉前一个
 - **235** 鼠标捕获(capture)期间窗口级 `MouseMove` 静默、最后一段位移可能只随 mouseup 到达: 拖出阈值判定在 `LButtonUp` 还要用释放点再判一次, 拖出元素后的更新以元素级回调为准
+- **236** 刻度 / 步进点 / 轨道 / 滑块中心必须共用同一套沿轴坐标: 有 marks / dots 时按"滑块中心贴轨道两端"定位(`useEdgeAlignment` 不内缩, `valueAxisPos` 与 `thumbAxis` 共用 axisSpan), 轨道端点与首尾刻度重合、滑块中心压在点上; 只把刻度移到内缩的滑块中心会让轨道两端多出半个滑块(已选区间例外, 仍按轨道比例画)
+- **237** 刻度短线要夹进轨道两端并向轨道内叠 1px、与轨道同走 XDraw `FillRound`(`sliderTickRect`): 值在 min / max 的刻度 `[pos, pos+1]` 会整条落在轨道端点外, 胶囊轨道的圆角又向内收, 不处理就会悬空留楔形白缝; D2D `FillRectColorF` 与 XDraw `FillRound` 在非整数 DPI 下取整不同, 混用会出现 1~2px 错位
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

@@ -1773,3 +1773,15 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 拖出阈值状态不要只靠 MouseMove 维护 —— `onLButtonUp` 用释放点坐标再判一次(`dragDeleteAt(x,y) || dragDelete`)再决定是否删除; 拖出元素后继续更新滑块值的逻辑以元素级 MouseMove 为准(坐标不夹取), 窗口级 MouseMove 只做非拖动时的悬停兜底(补 ScrollArea 收不到元素 MouseMove 的场景)。
      - **实测**: demo 表单1 可编辑滑动条点击新增第三个滑块后垂直拖出松手, 值从 `25/45/75` 回到 `25/75`。
 
+236. **刻度 / 步进点 / 轨道 / 滑块中心必须共用同一套沿轴坐标: 有 marks / dots 时按轨道两端对齐, 不能对内缩的滑块中心画刻度**(`slider.go` 的 `useEdgeAlignment` / `sliderAxisPos` / `valueAxisPos`):
+     - **现象**: 带 `marks` / `dots` 的滑动条值设为 10 时, 滑块看起来总落不到步进点上(10 的圆点被滑块盖住, 旁边最近的可见圆点是 20 的, 像停在 0 与 20 之间); 把刻度 / 点改到滑块中心位置后, 轨道又比首尾刻度各多出半个滑块(轨道两端伸到 极慢 / 极快 刻度外面), 看起来像整条轨道挪了位。
+     - **根因**: shadcn slider 的 `thumbAlignment="edge"` 让滑块中心只在 `[halo+thumb/2, W-halo-thumb/2]` 之间移动(两端各内缩半个滑块 6px); marks / dots 若按轨道端点算百分比(`track.Left + f*trackLen`)会与滑块中心差最多 6px(中点重合、越靠两端越偏); 反过来只把 marks / dots 画到内缩的滑块中心上, 轨道自身仍跨满 `halo..W-halo`, 于是两端各多出 6px。
+     - **修法**: 抽出 `useEdgeAlignment()` —— 无 marks / dots 时保持默认 edge 对齐(与 shadcn 一致); 有 marks 或 dots 时改为"滑块中心贴轨道两端"(span = 整条轨道): 轨道端点 = min / max 的刻度与步进点位置, 滑块中心正好压在刻度 / 步进点上, 端点滑块溢出的半身在元素预留的 halo 里不被裁剪; 刻度短线、标签、步进点、气泡锚点与命中统一走 `sliderAxisPos` / `valueAxisPos`(与 `thumbAxis` 同一 axisSpan)。**例外**: 已选区间(高亮)在无 marks / dots 的 edge 滑块上仍按**轨道**比例画 —— 按滑块中心口径定位会让区间起点比轨道端点靠里半个滑块, 滑块之外露出一截灰轨道(见 237)。
+     - **实测**: demo 表单1 刻度 + 步进点滑动条方向键从 0 到 10, 滑块中心压在 10 的步进点上、轨道两端贴 0°C / 100°C 刻度; 仅刻度吸附滑动条值在 快 时轨道左端贴 极慢 刻度、右端贴 极快 刻度, 无外伸; 单测 `TestSliderAxisPosAlignedWithThumbCenter` / `TestSliderMarksUseRailEndAlignment`。
+
+237. **刻度短线必须夹进轨道两端并向轨道内叠 1px, 且与轨道走同一条绘制路径**(`slider.go` 的 `sliderTickRect` / `paintMarks` / `onPaint` 的高亮区间):
+     - **现象**: 水平滑块右端的轨道看起来"没到"最右刻度; 垂直滑块上 / 下两端的刻度短线悬在轨道圆角外, 与轨道之间有一条白缝; 150% DPI 下部分刻度与轨道端点还会差 1~2px; 普通滑块已选区间左端与滑块之间露出一截灰色轨道。
+     - **根因**: ① 值在 min / max 的刻度 `valueAxisPos` 正好落在轨道端点上, 按 `[pos, pos+1]` 画的短线整条落在轨道矩形之外; 胶囊形轨道(`FillRound` 半径 = 轨道高度一半)在端点处向内收圆角, 圆角与短线之间留下楔形白缝, 150% DPI 放大后肉眼可见。② `FillRectColorF` 走 D2D、`FillRound` 走 XDraw, 两者在非整数缩放(150% DPI)下取整不同, 刻度用 D2D 画时端点处会再多出 1~2px 错位。③ 高亮区间若按滑块中心口径(`axisPosByFrac`)定位, edge 对齐滑块的区间起点会比轨道端点靠里半个滑块, 滑块外露出一截灰轨道。
+     - **修法**: 刻度短线几何统一走 `sliderTickRect(track, pos, vertical)`: 沿轴位置夹进 `[track 起点, 终点-1]`(min / max 端刻度不再掉到轨道外), 横向再向轨道内叠 1px(垂直 `Right = track.Left+1`、水平 `Top = track.Bottom-1`)贴住圆角; 刻度与轨道都用 XDraw 的 `FillRound` 画; 高亮区间按**轨道**比例定位(`track.Left + round(f*trackLen)`, 区间终点落在滑块中心附近被滑块盖住), 有 marks / dots 时轨道比例与滑块中心同口径。
+     - **实测**: 150% DPI 下 PrintWindow 抓物理像素逐列比对: 垂直刻度滑块 高 / 低 两端短线与轨道圆角之间无白缝(短线末列与轨道首列相邻或重叠), 仅刻度吸附轨道右端贴 极快 刻度, 普通滑块区间从轨道左端起无灰轨道; 单测 `TestSliderTickRectTouchesRail`。
+

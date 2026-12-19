@@ -5,6 +5,18 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **轨道两端与首尾刻度之间留缝 / 已选区间左端露一截灰轨道(2026-12-19)**:
+  - **现象**: 普通滑块的已选区间左端与滑块之间露出一截灰色轨道; 仅刻度吸附滑块右端的轨道看起来"没到" 极快 刻度; 垂直刻度滑块上 / 下两端的刻度短线悬在轨道圆角外, 与轨道之间有一条白缝(150% DPI 缩放下肉眼可见)。
+  - **根因**: 三个叠加的绘制口径问题 —— ① 高亮区间端点按滑块中心口径(`axisPosByFrac`)定位, 而 edge 对齐的滑块中心两端内缩半个滑块, 区间起点比轨道端点靠里 6px, 滑块之外露出一截灰轨道; ② 刻度短线用 D2D 的 `FillRectColorF` 画、轨道用 XDraw 的 `FillRound` 画, 两者在 150% DPI 下取整不同, 端点处会差 1~2px; ③ 值在 min / max 的刻度 `valueAxisPos` 正好落在轨道端点上, 按 `[pos, pos+1]` 画的短线整条掉到轨道矩形外, 胶囊形轨道端点又向内收圆角, 圆角与短线之间留下楔形白缝。
+  - **修法**: ① 高亮区间改回**轨道**比例定位(`track.Left + round(f*trackLen)`): 无 marks / dots 的 edge 滑块区间起点 = 轨道端点、终点落在滑块中心附近被滑块盖住; 有 marks / dots 时轨道比例与滑块中心同口径, 两种情况区间都从轨道端点起画; ② 刻度短线与轨道统一走 XDraw `FillRound`, 不混用 D2D `FillRectColorF`; ③ 抽出 `sliderTickRect(track, pos, vertical)`: 短线沿轴夹进轨道 `[起点, 终点-1]`(min / max 端刻度不再掉到轨道外), 横向再向轨道内叠 1px(垂直 `Right = track.Left+1`、水平 `Top = track.Bottom-1`)贴住圆角(见 DESIGN 第八节 237)。
+  - **验收**: 150% DPI 下 PrintWindow 抓物理像素逐列比对: 普通滑块区间从轨道左端起、左侧无灰轨道; 仅刻度吸附轨道两端贴 极慢 / 极快 刻度; 刻度 + dots 轨道两端贴 0°C / 100°C 刻度; 垂直刻度滑块 高 / 低 两端短线与轨道圆角之间无白缝; 新增 `TestSliderTickRectTouchesRail`; `go build ./...` / `go vet ./...` / `go test ./...` 全绿。
+
+- ✅ **滑块/刻度/步进点对不齐, 值落不到步进点上; 轨道比首尾刻度外伸(2026-12-19)**:
+  - **现象**: 刻度 + 步进点滑动条的值设为 10 时, 10 的圆点被滑块盖住, 滑块看起来停在 0 与 20 之间(最近的可见圆点是 20 的); 只把刻度 / 点移到滑块中心后, 轨道两端又比首尾刻度各多出半个滑块(仅刻度吸附滑动条的轨道左 / 右端伸到 极慢 / 极快 刻度外面)。
+  - **根因**: shadcn slider 的 `thumbAlignment="edge"` 让滑块中心只在 `[halo+thumb/2, W-halo-thumb/2]` 间移动(两端内缩半个滑块 6px), 而 marks / dots 按轨道端点百分比定位, 与滑块中心最多差 6px(中点重合、越靠两端越偏); 反过来把 marks / dots 移到内缩的滑块中心上时, 轨道仍跨满 `halo..W-halo`, 两端就会多出 6px。
+  - **修法**: `components/slider.go` 抽出 `useEdgeAlignment()` —— 无 marks / dots 时保持默认 edge 对齐(shadcn 一致), 有 marks 或 dots 时改为"滑块中心贴轨道两端"(span = 整条轨道), 轨道端点 = 首尾刻度 / 步进点位置、滑块中心正好压在点上; 刻度、标签、步进点、气泡锚点统一走 `sliderAxisPos` / `valueAxisPos`(与 `thumbAxis` 同一 axisSpan), 已选区间(高亮)例外按**轨道**比例定位(按滑块中心口径画会让区间起点比轨道端点靠里半个滑块, 滑块外露一截灰轨道, 见上一条)。
+  - **验收**: demo 表单1 刻度 + 步进点滑动条方向键从 0 到 10, 滑块中心压在 10 的步进点上、轨道两端贴 0°C / 100°C 刻度; 仅刻度吸附滑动条值在 快 时轨道左端贴 极慢、右端贴 极快、无外伸; 新增 `TestSliderAxisPosAlignedWithThumbCenter` / `TestSliderMarksUseRailEndAlignment`; `go build ./...` / `go vet ./...` / `go test ./...` 全绿; DESIGN-PITFALLS 236 与 DESIGN.md 第八节索引同步。
+
 - ✅ **Slider 补齐刻度 / 数值气泡 / 逐滑块禁用 / 整段拖拽 / 动态增减节点与焦点(2026-12-19)**:
   - **新增 API**: 刻度 `SliderMark` + `WithSliderMarks` / `SetMarks` / `Marks` / `WithSliderDots` / `WithSliderIncluded` / `WithSliderStartPoint` / `WithSliderSnapMarks`; 数值气泡 `WithSliderTooltipFormatter` / `WithSliderTooltipHide` / `WithSliderTooltipOpen` / `WithSliderTooltipSide`; 键盘与焦点 `WithSliderKeyboard` / `OnFocus` / `OnBlur` / `Focus` / `Blur`; 逐滑块禁用 `WithSliderDisabledThumbs` / `SetThumbDisabled` / `ThumbDisabled`; 范围高级交互 `WithSliderDraggableTrack` / `WithSliderEditable(minCount, maxCount)`.
   - **实现**: marks 标签在水平滑块下方 / 垂直滑块左侧自动留白并避让重叠, 点击标签把最近可用滑块移到该刻度, 仅刻度吸附模式下拖动 / 点击 / 方向键只落 `marks / min / max`; dots 按 step 画点(过密按 6px 抽稀, 激活点用反色 `primary-foreground`); `included=false` 不画已选区间且 marks / dots 不着激活色; `startPoint` 只改单值模式高亮区间与激活范围。数值气泡复用运行时 Tooltip, 加内部手动锚点模式 `withTipManual()`: 每个滑块一个透明 MouseThrough 锚点子元素 + 独立 Tooltip 实例, 悬停 / 拖动 / 键盘焦点显示当前滑块(默认数值文本保留两位小数), 常显模式同时显示全部可用滑块, 拖整段 / 待删除 / 禁用时收起。`WithSliderKeyboard(false)` 保留聚焦但不响应键盘调值 / 删除。逐滑块禁用按索引作为固定边界, 拖动 / 键盘 / 点击跳转都不越过它, 有禁用滑块时 editable 自动关闭, 全部禁用等价整体禁用。整段拖拽按住首尾滑块之间的已选区间平移(按 step 对齐、两端夹进值域、保持跨度), 与 editable 互斥、仅刻度吸附与禁用滑块下不生效。动态增减节点点击轨道空白插入滑块并直接进入拖动(达 maxCount 后回落到移动最近滑块), 垂直拖出超过 130 逻辑像素或 Delete/Backspace 删除(受 minKeep 限制、删除后焦点落到前一个), 松手与删除各走 `OnValuesChange` / `OnValuesCommit`。另加宿主窗口级 MouseMove 作为悬停兜底(ScrollArea 里的元素收不到元素级 MouseMove), 拖出元素后仍以元素级回调为准并在 `LButtonUp` 用释放点再判一次删除阈值(见 DESIGN-PITFALLS 234 / 235)。

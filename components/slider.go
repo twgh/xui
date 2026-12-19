@@ -219,6 +219,8 @@ func WithSliderLargeStep(step float64) SliderOption {
 // WithSliderThumbAlignment 设置滑块在值域两端时的对齐方式(对应 Base UI 的
 // thumbAlignment)。默认 SliderThumbEdge(shadcn tsx 的 thumbAlignment="edge"),
 // 传 SliderThumbCenter 回到"滑块中心贴轨道端点"的旧语义。
+// 显示刻度 marks 或步进点 dots 时强制按"滑块中心贴轨道两端"定位(见 DESIGN 第八节 236):
+// 轨道端点必须与首尾刻度重合, 滑块中心也正好落在刻度 / 步进点上。
 func WithSliderThumbAlignment(a SliderThumbAlignment) SliderOption {
 	return func(s *Slider) { s.thumbAlign = a }
 }
@@ -1603,16 +1605,27 @@ func (s *Slider) trackLen() int32 {
 	return s.GetWidth() - sliderHalo*2
 }
 
-// alignEdge 报告是否按"滑块整体落在轨道内"对齐(默认)。
+// alignEdge 报告 thumbAlign 是否选择了"滑块整体落在轨道内"的 edge 语义(默认)。
 func (s *Slider) alignEdge() bool { return s.thumbAlign != SliderThumbCenter }
+
+// useEdgeAlignment 报告沿轴定位是否内缩半个滑块: 无刻度 / 步进点时跟随 thumbAlign
+// (默认 edge, 对齐 shadcn); 显示 marks / dots 时改用"滑块中心贴轨道两端"的口径 ——
+// 此时轨道端点就是 min / max 的刻度与步进点位置, 滑块中心也正好落在上面, 轨道不会
+// 比首尾刻度多出半个滑块(见 DESIGN 第八节 236)。
+func (s *Slider) useEdgeAlignment() bool {
+	if len(s.marks) > 0 || s.dots {
+		return false
+	}
+	return s.alignEdge()
+}
 
 // axisSpan 返回滑块中心的取值区间(元素坐标, 沿轴): start = 值域下限对应的中心坐标,
 // length = 从下限到上限的位移。
 func (s *Slider) axisSpan() (start, length int32) {
 	if s.vertical {
-		return sliderAxisSpan(s.GetHeight(), true, s.alignEdge())
+		return sliderAxisSpan(s.GetHeight(), true, s.useEdgeAlignment())
 	}
-	return sliderAxisSpan(s.GetWidth(), false, s.alignEdge())
+	return sliderAxisSpan(s.GetWidth(), false, s.useEdgeAlignment())
 }
 
 // sliderAxisSpan 是轴区间的纯计算部分(total = 元素沿轴长度, 便于单元测试)。
@@ -1751,17 +1764,37 @@ func (s *Slider) inRailBand(px, py int32) bool {
 	return py >= cy-sliderHalo && py <= cy+sliderHalo
 }
 
-// thumbAxis 返回第 i 个滑块中心沿轴的坐标(水平 = x, 垂直 = y)。
-func (s *Slider) thumbAxis(i int) int32 {
-	start, length := s.axisSpan()
-	var f float64
-	if i >= 0 && i < len(s.values) {
-		f = s.geoFrac(s.values[i])
-	}
-	if s.vertical {
+// sliderAxisPos 是沿轴坐标的纯计算部分: f 为几何比例(0 = 轴起点, 水平左 / 垂直下),
+// 返回对应滑块中心沿轴的像素坐标(元素坐标)。
+func sliderAxisPos(total int32, vertical, edge bool, f float64) int32 {
+	start, length := sliderAxisSpan(total, vertical, edge)
+	if vertical {
 		return start - int32(math.Round(f*float64(length)))
 	}
 	return start + int32(math.Round(f*float64(length)))
+}
+
+// axisPosByFrac 返回几何比例 f 对应的沿轴坐标(元素坐标), 与滑块中心同口径。
+func (s *Slider) axisPosByFrac(f float64) int32 {
+	if s.vertical {
+		return sliderAxisPos(s.GetHeight(), true, s.useEdgeAlignment(), f)
+	}
+	return sliderAxisPos(s.GetWidth(), false, s.useEdgeAlignment(), f)
+}
+
+// valueAxisPos 返回值 v 对应的滑块中心沿轴坐标(元素坐标)。刻度 / 步进点 / 高亮区间
+// 都用它定位: 必须与滑块真的能停的位置一致, 否则值 10 的滑块会落在 10 的刻度点旁边
+// (edge 对齐下 edge 两端内缩半个滑块, 轨道百分比位置与滑块中心位置最多差半个滑块)。
+func (s *Slider) valueAxisPos(v float64) int32 {
+	return s.axisPosByFrac(s.geoFrac(v))
+}
+
+// thumbAxis 返回第 i 个滑块中心沿轴的坐标(水平 = x, 垂直 = y)。
+func (s *Slider) thumbAxis(i int) int32 {
+	if i < 0 || i >= len(s.values) {
+		return s.valueAxisPos(s.min)
+	}
+	return s.valueAxisPos(s.values[i])
 }
 
 // thumbAt 返回指针命中的滑块索引(-1 = 未命中)。热区是滑块中心 ± (半径 + 2px) 的方形,
@@ -1846,12 +1879,40 @@ type sliderMarkGeom struct {
 	active    bool
 }
 
+// sliderTickRect 是刻度短线几何的纯计算部分(track = 轨道矩形, pos = 值对应的滑块
+// 中心沿轴坐标)。两条规则保证刻度与轨道贴合:
+//  1. 沿轴位置夹进轨道 [起点, 终点-1]: 值在 min / max 时 pos 正好是轨道端点,
+//     短线 [pos, pos+1] 会整条掉到轨道外面, 悬在胶囊形轨道的圆角外;
+//  2. 横向上向轨道内叠 1px(垂直: Right = track.Left+1; 水平: Top = track.Bottom-1):
+//     刻度落在端点时正对圆角, 端点处轨道边界向内缩, 不叠进这一像素就会在圆角外
+//     留楔形白缝(150% DPI 下肉眼可见, 见 DESIGN 第八节 237)。
+func sliderTickRect(track xc.RECT, pos int32, vertical bool) xc.RECT {
+	if vertical {
+		y := pos
+		if y > track.Bottom-1 {
+			y = track.Bottom - 1
+		}
+		if y < track.Top {
+			y = track.Top
+		}
+		return xc.RECT{Left: track.Left - sliderMarkW, Top: y, Right: track.Left + 1, Bottom: y + 1}
+	}
+	x := pos
+	if x > track.Right-1 {
+		x = track.Right - 1
+	}
+	if x < track.Left {
+		x = track.Left
+	}
+	return xc.RECT{Left: x, Top: track.Bottom - 1, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
+}
+
 // markGeoms 计算全部刻度的绘制几何与命中矩形; 相邻标签重叠时跳过靠后的标签(短线保留)。
 func (s *Slider) markGeoms(rc xc.RECT, t *xui.Theme) []sliderMarkGeom {
 	if len(s.marks) == 0 {
 		return nil
 	}
-	track, trackLen := s.trackRect(rc)
+	track, _ := s.trackRect(rc)
 	f0, f1, hasActive := s.activeInterval()
 	font := sliderMarkFont(t)
 	out := make([]sliderMarkGeom, 0, len(s.marks))
@@ -1860,8 +1921,8 @@ func (s *Slider) markGeoms(rc xc.RECT, t *xui.Theme) []sliderMarkGeom {
 		g := sliderMarkGeom{value: m.Value, labelText: m.Label}
 		g.active = hasActive && f >= f0-1e-9 && f <= f1+1e-9
 		if s.vertical {
-			y := track.Bottom - int32(math.Round(f*float64(trackLen)))
-			g.tick = xc.RECT{Left: track.Left - sliderMarkW - 1, Top: y, Right: track.Left - 1, Bottom: y + 1}
+			pos := s.valueAxisPos(m.Value)
+			g.tick = sliderTickRect(track, pos, true)
 			if m.Label != "" {
 				lw := xui.TextWidth(m.Label, font)
 				right := rc.Left + s.markExtraL - sliderMarkGap
@@ -1872,7 +1933,7 @@ func (s *Slider) markGeoms(rc xc.RECT, t *xui.Theme) []sliderMarkGeom {
 				if left < rc.Left {
 					left = rc.Left
 				}
-				top := y - sliderMarkH/2
+				top := pos - sliderMarkH/2
 				if top < rc.Top+1 {
 					top = rc.Top + 1
 				}
@@ -1883,12 +1944,12 @@ func (s *Slider) markGeoms(rc xc.RECT, t *xui.Theme) []sliderMarkGeom {
 				g.hasLabel = right > left
 			}
 		} else {
-			x := track.Left + int32(math.Round(f*float64(trackLen)))
-			g.tick = xc.RECT{Left: x, Top: track.Bottom, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
+			pos := s.valueAxisPos(m.Value)
+			g.tick = sliderTickRect(track, pos, false)
 			if m.Label != "" {
 				lw := xui.TextWidth(m.Label, font)
 				top := rc.Bottom - s.markExtraB + sliderMarkGap
-				left := x - lw/2
+				left := pos - lw/2
 				if left < rc.Left {
 					left = rc.Left
 				}
@@ -1991,8 +2052,10 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	p.FillRound(&track, blend(t.Muted), sliderTrackH/2)
 
 	// 已完成区间: 单滑块 = 起点(startPoint 或 min)到滑块; 多滑块 = 第一个到最后一个
-	// (radix 的 Range 语义); included=false 时不画。起点用**几何比例**换算, inverted 时
-	// 起点在右端也不会把整条点亮。
+	// (radix 的 Range 语义); included=false 时不画。端点按**轨道**比例定位:
+	// 无刻度 / 步进点的普通滑块保留 shadcn edge 对齐(滑块中心两端内缩半个滑块),
+	// 区间起点必须从轨道左 / 下端画起, 否则滑块之外会露出一截灰色轨道(见 236);
+	// 区间终点落在滑块中心附近, 由滑块盖住; 有 marks / dots 时轨道比例与滑块中心同口径。
 	f0, f1, hasActive := s.activeInterval()
 	if hasActive && len(s.values) > 0 && trackLen > 0 && f1 > f0 {
 		var rangeRc xc.RECT
@@ -2088,14 +2151,14 @@ func (s *Slider) paintDots(p *xui.Painter, t *xui.Theme, track xc.RECT, trackLen
 		if v > s.max+1e-9 {
 			break
 		}
-		f := s.geoFrac(s.clampRange(v))
+		vn := s.clampRange(v)
+		f := s.geoFrac(vn)
 		var cx, cy int32
+		// 与滑块中心同口径: 已选点上滑块中心正好压在圆点上。
 		if s.vertical {
-			cx = cx0
-			cy = track.Bottom - int32(math.Round(f*float64(trackLen)))
+			cx, cy = cx0, s.valueAxisPos(vn)
 		} else {
-			cx = track.Left + int32(math.Round(f*float64(trackLen)))
-			cy = cy0
+			cx, cy = s.valueAxisPos(vn), cy0
 		}
 		rc := xc.RECT{Left: cx - half, Top: cy - half, Right: cx + half, Bottom: cy + half}
 		col := inactive
@@ -2124,7 +2187,9 @@ func (s *Slider) paintMarks(p *xui.Painter, t *xui.Theme, blend func(xui.Color) 
 		if g.active {
 			tc = tickActive
 		}
-		sliderFillRect(p, g.tick, tc)
+		// 刻度短线与轨道同走 XDraw 的 FillRound(整逻辑像素取整), 不要用 D2D 的
+		// FillRectColorF: 两者在 150% DPI 下取整不同, 轨道端点与刻度之间会露出 1~2px 缝。
+		p.FillRound(&g.tick, tc, 0)
 		if !g.hasLabel || g.labelText == "" {
 			continue
 		}
@@ -2140,14 +2205,6 @@ func (s *Slider) paintMarks(p *xui.Painter, t *xui.Theme, blend func(xui.Color) 
 	}
 }
 
-func sliderFillRect(p *xui.Painter, rc xc.RECT, color xui.Color) {
-	if color.IsNone() || rc.Right <= rc.Left || rc.Bottom <= rc.Top {
-		return
-	}
-	rf := xc.RECTF{Left: float32(rc.Left), Top: float32(rc.Top), Right: float32(rc.Right), Bottom: float32(rc.Bottom)}
-	p.Draw.FillRectColorF(&rf, uint32(color))
-}
-
 // thumbPoint 返回第 i 个滑块中心的元素坐标(水平 = 轨道中线, 垂直 = 轨道中线)。
 // 轴上的活动区间与 axisSpan 同口径(edge 对齐时两端内缩半个滑块)。
 func (s *Slider) thumbPoint(rc xc.RECT, i int) xc.POINT {
@@ -2158,7 +2215,7 @@ func (s *Slider) thumbPoint(rc xc.RECT, i int) xc.POINT {
 	if s.vertical {
 		length := (rc.Bottom - rc.Top) - sliderHalo*2
 		start := rc.Bottom - sliderHalo
-		if s.alignEdge() {
+		if s.useEdgeAlignment() {
 			start -= sliderThumb / 2
 			length -= sliderThumb
 		}
@@ -2172,7 +2229,7 @@ func (s *Slider) thumbPoint(rc xc.RECT, i int) xc.POINT {
 	}
 	length := (rc.Right - rc.Left) - sliderHalo*2
 	start := rc.Left + sliderHalo
-	if s.alignEdge() {
+	if s.useEdgeAlignment() {
 		start += sliderThumb / 2
 		length -= sliderThumb
 	}

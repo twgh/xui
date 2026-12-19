@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xui"
 )
 
@@ -128,6 +129,111 @@ func TestSliderEdgeAlignment(t *testing.T) {
 	// 退化尺寸不产生负长度
 	if _, l := sliderAxisSpan(4, false, true); l != 0 {
 		t.Fatalf("过短元素 length = %d, want 0", l)
+	}
+}
+
+func TestSliderAxisPosAlignedWithThumbCenter(t *testing.T) {
+	// 刻度 / 步进点 / 高亮区间必须落在滑块中心能停的位置上:
+	// 水平 200 宽 edge 对齐时滑块中心范围 15..185, 不是轨道端点的 9..191。
+	if got := sliderAxisPos(200, false, true, 0); got != 15 {
+		t.Fatalf("horizontal edge f=0 pos = %d, want 15", got)
+	}
+	// 轨道 10% 位置是 9+20=29, 滑块中心 10% 是 15+17=32: 步进点要跟滑块走
+	if got := sliderAxisPos(200, false, true, 0.1); got != 32 {
+		t.Fatalf("horizontal edge f=0.1 pos = %d, want 32 (滑块中心位置, 不是轨道 10%% 的 29)", got)
+	}
+	if got := sliderAxisPos(200, false, true, 1); got != 185 {
+		t.Fatalf("horizontal edge f=1 pos = %d, want 185", got)
+	}
+	// 垂直: f=0 在底部(185), f=1 在顶部(15)
+	if got := sliderAxisPos(200, true, true, 0); got != 185 {
+		t.Fatalf("vertical edge f=0 pos = %d, want 185", got)
+	}
+	if got := sliderAxisPos(200, true, true, 0.5); got != 100 {
+		t.Fatalf("vertical edge f=0.5 pos = %d, want 100", got)
+	}
+	if got := sliderAxisPos(200, true, true, 1); got != 15 {
+		t.Fatalf("vertical edge f=1 pos = %d, want 15", got)
+	}
+	// center 对齐时退化为轨道端点(9..191)
+	if got := sliderAxisPos(200, false, false, 0); got != 9 {
+		t.Fatalf("horizontal center f=0 pos = %d, want 9", got)
+	}
+	if got := sliderAxisPos(200, false, false, 0.1); got != 27 {
+		t.Fatalf("horizontal center f=0.1 pos = %d, want 27", got)
+	}
+	// 有刻度 / 步进点时改用"滑块中心贴轨道两端": 218 宽元素(= 200 轨道 + 两侧 halo 9)
+	// 时 f=0 在轨道左端 9, f=1 在轨道右端 209, 10% 在 29(轨道端点就是首尾刻度)
+	if got := sliderAxisPos(218, false, false, 0); got != 9 {
+		t.Fatalf("horizontal rail f=0 pos = %d, want 9", got)
+	}
+	if got := sliderAxisPos(218, false, false, 0.1); got != 29 {
+		t.Fatalf("horizontal rail f=0.1 pos = %d, want 29", got)
+	}
+	if got := sliderAxisPos(218, false, false, 1); got != 209 {
+		t.Fatalf("horizontal rail f=1 pos = %d, want 209", got)
+	}
+}
+
+func TestSliderMarksUseRailEndAlignment(t *testing.T) {
+	s := &Slider{}
+	if !s.useEdgeAlignment() {
+		t.Fatal("plain slider should keep edge alignment by default")
+	}
+	s.marks = []SliderMark{{Value: 0, Label: "0"}}
+	if s.useEdgeAlignment() {
+		t.Fatal("marks must use rail-end alignment so rail ends equal outer ticks")
+	}
+	s.marks = nil
+	s.dots = true
+	if s.useEdgeAlignment() {
+		t.Fatal("dots must use rail-end alignment so dots are not offset from the rail")
+	}
+	s.dots = false
+	s.thumbAlign = SliderThumbCenter
+	if s.useEdgeAlignment() {
+		t.Fatal("center alignment should not use edge inset")
+	}
+}
+
+func TestSliderTickRectTouchesRail(t *testing.T) {
+	// 水平轨道 [9,209]: 值在 min / max 时 valueAxisPos 正好是轨道端点,
+	// 短线必须夹进轨道内并向上叠 1px, 否则会悬在胶囊形轨道的圆角外。
+	track := xc.RECT{Left: 9, Top: 100, Right: 209, Bottom: 104}
+	got := sliderTickRect(track, track.Left, false) // min
+	if got.Left != 9 || got.Right != 10 {
+		t.Fatalf("horizontal min tick = %v, want x 9..10", got)
+	}
+	if got.Top != track.Bottom-1 || got.Bottom != track.Bottom+sliderMarkW {
+		t.Fatalf("horizontal min tick y = %v, want top = track.Bottom-1", got)
+	}
+	got = sliderTickRect(track, track.Right, false) // max: pos 正好是 track.Right
+	if got.Left != track.Right-1 || got.Right != track.Right {
+		t.Fatalf("horizontal max tick = %v, want x 208..209(夹进轨道右端)", got)
+	}
+	got = sliderTickRect(track, 109, false) // 中间刻度不移动
+	if got.Left != 109 || got.Right != 110 {
+		t.Fatalf("horizontal mid tick = %v, want x 109..110", got)
+	}
+
+	// 垂直轨道 [9,209]: min 在底部(209), max 在顶部(9), 向轨道右缘叠 1px。
+	vtrack := xc.RECT{Left: 100, Top: 9, Right: 104, Bottom: 209}
+	got = sliderTickRect(vtrack, vtrack.Bottom, true) // min
+	if got.Top != vtrack.Bottom-1 || got.Bottom != vtrack.Bottom {
+		t.Fatalf("vertical min tick y = %v, want 208..209(夹进轨道底端)", got)
+	}
+	if got.Left != vtrack.Left-sliderMarkW || got.Right != vtrack.Left+1 {
+		t.Fatalf("vertical min tick x = %v, want 左侧短线 + 右缘叠 1px", got)
+	}
+	got = sliderTickRect(vtrack, vtrack.Top, true) // max
+	if got.Top != vtrack.Top || got.Bottom != vtrack.Top+1 {
+		t.Fatalf("vertical max tick y = %v, want 9..10", got)
+	}
+
+	// 值超出值域的刻度也不会把短线画到轨道外
+	got = sliderTickRect(track, track.Left-5, false)
+	if got.Left < track.Left {
+		t.Fatalf("out-of-range tick = %v, want clamp to track.Left", got)
 	}
 }
 
