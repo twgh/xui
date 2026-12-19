@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/twgh/xui/main/registry.schema.json",
-  "runtime": "v0.16.1",
+  "runtime": "v0.17.0",
   "cliChange": "v0.16.1",
   "components": {
     "button": {
