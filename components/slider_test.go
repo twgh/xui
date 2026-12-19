@@ -3,6 +3,8 @@ package ui
 import (
 	"math"
 	"testing"
+
+	"github.com/twgh/xui"
 )
 
 // 这些测试只覆盖不依赖元素句柄的纯数值逻辑(值域换算 / 步进吸附 / 滑块间距)。
@@ -164,5 +166,215 @@ func TestSliderValuesAccessors(t *testing.T) {
 	vals[0] = 999
 	if !almost(s.values[0], 10) {
 		t.Fatal("Values() must return a copy")
+	}
+}
+
+func TestSliderMarksNormalize(t *testing.T) {
+	s := &Slider{min: 0, max: 100, marks: []SliderMark{
+		{Value: 75, Label: "75"}, {Value: -5, Label: "越界"}, {Value: 25, Label: "25"},
+		{Value: 75, Label: "重复"}, {Value: 125, Label: "越界2"},
+	}}
+	s.normalizeMarks()
+	if len(s.marks) != 2 || !almost(s.marks[0].Value, 25) || !almost(s.marks[1].Value, 75) {
+		t.Fatalf("normalizeMarks = %+v, want [25, 75]", s.marks)
+	}
+	if s.marks[1].Label != "75" {
+		t.Fatalf("duplicate mark should keep the first, got %q", s.marks[1].Label)
+	}
+}
+
+func TestSliderSnapMarks(t *testing.T) {
+	s := &Slider{min: 0, max: 100, snapMarks: true, marks: []SliderMark{
+		{Value: 0}, {Value: 25}, {Value: 50}, {Value: 75}, {Value: 100},
+	}}
+	cases := map[float64]float64{42: 50, 10: 0, 62: 50, 63: 75, 120: 100, -5: 0}
+	for in, want := range cases {
+		if got := s.snap(in); !almost(got, want) {
+			t.Fatalf("snap(%v) = %v, want %v", in, got, want)
+		}
+	}
+	// 候选值还受相邻滑块 / 间距夹出的边界约束
+	if v, ok := s.nextSnapValue(44, 1, 0, 100); !ok || !almost(v, 50) {
+		t.Fatalf("nextSnapValue up = (%v,%v), want 50", v, ok)
+	}
+	if _, ok := s.nextSnapValue(44, 1, 0, 45); ok {
+		t.Fatal("nextSnapValue should respect upper bound")
+	}
+	if v, ok := s.nextSnapValue(50, -1, 0, 100); !ok || !almost(v, 25) {
+		t.Fatalf("nextSnapValue down = (%v,%v), want 25", v, ok)
+	}
+	if v, ok := s.nextSnapValue(50, 1, 0, 100); !ok || !almost(v, 75) {
+		t.Fatalf("nextSnapValue up = (%v,%v), want 75", v, ok)
+	}
+}
+
+func TestSliderActiveInterval(t *testing.T) {
+	s := &Slider{min: 0, max: 100, included: true, values: []float64{70}, hasStartPoint: true, startPoint: 50}
+	f0, f1, ok := s.activeInterval()
+	if !ok || !almost(f0, 0.5) || !almost(f1, 0.7) {
+		t.Fatalf("startPoint interval = (%v,%v,%v), want (0.5,0.7,true)", f0, f1, ok)
+	}
+	s.inverted = true
+	f0, f1, ok = s.activeInterval()
+	if !ok || !almost(f0, 0.3) || !almost(f1, 0.5) {
+		t.Fatalf("inverted interval = (%v,%v,%v), want (0.3,0.5,true)", f0, f1, ok)
+	}
+	s.inverted = false
+	s.included = false
+	if _, _, ok := s.activeInterval(); ok {
+		t.Fatal("included=false must disable active interval")
+	}
+	s.included = true
+	s.values = []float64{20, 80}
+	s.hasStartPoint = true
+	f0, f1, ok = s.activeInterval()
+	if !ok || !almost(f0, 0.2) || !almost(f1, 0.8) {
+		t.Fatalf("multi interval = (%v,%v,%v), want (0.2,0.8,true) ignoring startPoint", f0, f1, ok)
+	}
+}
+
+func TestSliderDisabledThumbBoundary(t *testing.T) {
+	s := &Slider{min: 0, max: 100, values: []float64{20, 50, 80}, disabledThumbs: []bool{false, true, false}}
+	cases := map[float64]int{0: 0, 10: 0, 30: 0, 40: 0, 60: 2, 90: 2, 100: 2}
+	for in, want := range cases {
+		if got := s.nearestMovableThumb(in); got != want {
+			t.Fatalf("nearestMovableThumb(%v) = %d, want %d", in, got, want)
+		}
+	}
+	if s.movableActive() != 0 {
+		t.Fatalf("movableActive = %d, want 0", s.movableActive())
+	}
+	s.active = 1
+	if s.movableActive() == 1 {
+		t.Fatal("movableActive must skip disabled thumb")
+	}
+	all := &Slider{min: 0, max: 100, values: []float64{20, 80}, disabledThumbs: []bool{true, true}}
+	if got := all.nearestMovableThumb(50); got != -1 {
+		t.Fatalf("all disabled nearestMovableThumb = %d, want -1", got)
+	}
+	if all.movableActive() != -1 {
+		t.Fatalf("all disabled movableActive = %d, want -1", all.movableActive())
+	}
+}
+
+func TestSliderEditableInsert(t *testing.T) {
+	s := &Slider{min: 0, max: 100, step: 10, minSteps: 2, editable: true, maxCount: 3, values: []float64{20, 80}}
+	if !s.effectiveEditable() {
+		t.Fatal("editable should be effective without disabled thumbs")
+	}
+	if !s.tryInsertThumb(50) {
+		t.Fatal("tryInsertThumb(50) should succeed")
+	}
+	if len(s.values) != 3 || !almost(s.values[0], 20) || !almost(s.values[1], 50) || !almost(s.values[2], 80) || s.active != 1 {
+		t.Fatalf("after insert: values=%v active=%d", s.values, s.active)
+	}
+	if s.tryInsertThumb(35) {
+		t.Fatal("tryInsertThumb must fail at maxCount")
+	}
+
+	// 间距不足 / 与已有值重合时拒绝
+	s2 := &Slider{min: 0, max: 100, step: 10, minSteps: 2, editable: true, values: []float64{20, 80}}
+	if s2.tryInsertThumb(20) {
+		t.Fatal("duplicate value must be rejected")
+	}
+	if s2.tryInsertThumb(30) {
+		t.Fatal("too close to neighbor must be rejected")
+	}
+	if !s2.tryInsertThumb(40) {
+		t.Fatal("tryInsertThumb(40) should succeed at exact minGap boundary")
+	}
+	if !almost(s2.values[0], 20) || !almost(s2.values[1], 40) || !almost(s2.values[2], 80) {
+		t.Fatalf("values after insert = %v, want [20 40 80]", s2.values)
+	}
+
+	// 存在禁用滑块时 editable 整体失效
+	s2.disabledThumbs = []bool{false, true, false}
+	if s2.effectiveEditable() {
+		t.Fatal("editable must be disabled when any thumb is disabled")
+	}
+	if s2.tryInsertThumb(60) {
+		t.Fatal("tryInsertThumb must fail when editable is disabled")
+	}
+	if s2.minKeepThumbs() != 1 {
+		t.Fatalf("default minKeepThumbs = %d, want 1", s2.minKeepThumbs())
+	}
+	s3 := &Slider{editable: true, minCount: 3}
+	if s3.minKeepThumbs() != 3 {
+		t.Fatalf("minKeepThumbs = %d, want 3", s3.minKeepThumbs())
+	}
+}
+
+func TestSliderDraggableTrackGate(t *testing.T) {
+	s := &Slider{min: 0, max: 100, draggableTrack: true, values: []float64{20, 70}}
+	if !s.effectiveDraggableTrack() {
+		t.Fatal("range with draggableTrack should be effective")
+	}
+	s.editable = true
+	if s.effectiveDraggableTrack() {
+		t.Fatal("editable must take precedence over draggableTrack")
+	}
+	s.editable = false
+	s.snapMarks = true
+	s.marks = []SliderMark{{Value: 0}, {Value: 100}}
+	if s.effectiveDraggableTrack() {
+		t.Fatal("snapMarks must disable draggableTrack")
+	}
+	s.snapMarks = false
+	s.disabledThumbs = []bool{false, true}
+	if s.effectiveDraggableTrack() {
+		t.Fatal("disabled thumb must disable draggableTrack")
+	}
+}
+
+func TestSliderShiftRange(t *testing.T) {
+	// step 对齐: 20 + 15 = 35 → 对齐到 40, 整体 +20
+	got := sliderShiftRange([]float64{20, 50}, 15, 0, 100, 10)
+	if !almost(got[0], 40) || !almost(got[1], 70) {
+		t.Fatalf("shift +15 step10 = %v, want [40 70]", got)
+	}
+	// 起点夹在 min
+	got = sliderShiftRange([]float64{20, 50}, -30, 0, 100, 10)
+	if !almost(got[0], 0) || !almost(got[1], 30) {
+		t.Fatalf("shift -30 = %v, want [0 30]", got)
+	}
+	// 终点夹在 max(跨度保持 30)
+	got = sliderShiftRange([]float64{20, 50}, 100, 0, 100, 10)
+	if !almost(got[0], 70) || !almost(got[1], 100) {
+		t.Fatalf("shift +100 = %v, want [70 100]", got)
+	}
+	// 连续模式不对齐
+	got = sliderShiftRange([]float64{20, 50}, 12.5, 0, 100, 0)
+	if !almost(got[0], 32.5) || !almost(got[1], 62.5) {
+		t.Fatalf("continuous shift = %v, want [32.5 62.5]", got)
+	}
+}
+
+func TestSliderTooltipDesired(t *testing.T) {
+	s := &Slider{min: 0, max: 100, values: []float64{10, 40, 80}, drag: -1}
+	s.hoverThumb = 1
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("auto hover desired = %v, want [1]", got)
+	}
+	s.drag = 2
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 1 || got[0] != 2 {
+		t.Fatalf("auto drag desired = %v, want [2]", got)
+	}
+	s.trackDrag = true
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 0 {
+		t.Fatalf("track drag desired = %v, want none", got)
+	}
+	s.trackDrag = false
+	s.drag = -1
+	s.tipOpenSet, s.tipOpen = true, true
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 3 {
+		t.Fatalf("open=true desired = %v, want all 3", got)
+	}
+	s.disabledThumbs = []bool{false, true, false}
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 2 || got[0] != 0 || got[1] != 2 {
+		t.Fatalf("open=true with disabled thumb desired = %v, want [0 2]", got)
+	}
+	s.tipOpen = false
+	if got := s.desiredTooltipThumbs(xui.State{}); len(got) != 0 {
+		t.Fatalf("open=false desired = %v, want none", got)
 	}
 }

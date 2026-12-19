@@ -18,7 +18,7 @@
 | 2 | AutoComplete 自动完成 | [auto-complete-cn](https://ant.design/components/auto-complete-cn) | `autocomplete`(新建，复用 `combobox` 弹层 / 过滤) | 已落地 | 见第三节; 自由文本 + 实时建议 + 选中回填; AC1–AC12 全部落地 |
 | 3 | Checkbox 多选框 | [checkbox-cn](https://ant.design/components/checkbox-cn) | `checkbox`(已有 Checkbox / CheckboxGroup) | 已落地 | 见第四节; 核心三态 + 组联动已有，补齐批量选项 / 横向布局 / 禁用计数 / 焦点回调 |
 | 4 | DatePicker 日期选择框 | [date-picker-cn](https://ant.design/components/date-picker-cn) | `date-picker`(已有 DatePicker / Calendar / TimePicker) | 已落地 | 见第五节; 批次 A/B/C 全部落地(粒度 / 格式 / 清除 / 边界 / 尺寸 / 页脚 / 面板控制 / 焦点 / 键盘 / 空端与端点锁定 / 悬停预览 / 周数列) |
-| 5 | Slider 滑动输入条 | [slider-cn](https://ant.design/components/slider-cn) | `slider`(已有 Slider) | 待评估 | 见第六节; 单值 / 范围 / 多滑块 / 垂直 / 反向 / 禁用 / 步进 / 键盘已有; 缺口集中在刻度 marks·dots·included / 数值 Tooltip / startPoint / 逐 handle 禁用 / 整体拖拽 / 动态增减节点 |
+| 5 | Slider 滑动输入条 | [slider-cn](https://ant.design/components/slider-cn) | `slider`(已有 Slider) | 已落地 | 见第六节; 批次 A–D 全部落地(刻度 marks·dots·included / startPoint / 数值 Tooltip / keyboard 开关 / 逐 handle 禁用 / 整段拖拽 / 动态增减节点 / 焦点回调) |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -666,17 +666,17 @@ antd Slider 的价值在**刻度体系与范围交互的完整语义**: `marks` 
 | SL2 | 值域与步进 | `min` / `max` / `step`(默认 1); 取值吸附到 `min + n×step` 并夹取值域 | 已落地: `WithSliderRange` / `WithSliderStep`(step=0 为连续, 对齐 Base UI / shadcn); `step=null`(仅 marks / min / max 可选)归 SL7 | P0 | 已落地 |
 | SL3 | 垂直 / 反向坐标轴 | `vertical`、`orientation`(同时给时 orientation 优先)、`reverse` | 已落地: `WithSliderVertical` / `WithSliderInverted`; 反向同时翻转视觉与方向键走向; 不另开 orientation 同义项 | P0 | 已落地 |
 | SL4 | 整体禁用 | `disabled=true` 整体失效 | 已落地: `WithSliderDisabled` / `SetDisabled`, 不可点 / 不可聚焦 / 50% 组级透明预混(滑块不透出下层区间) | P0 | 已落地 |
-| SL5 | 禁用指定 handle | `disabled` 可传 `boolean[]`, 按索引禁用对应 handle; 禁用 handle 作为移动边界, 其他 handle 无法越过; 禁用 handle 不可拖 / 不可键盘; 任一 handle 禁用时 `editable` 自动关闭; 全部禁用等价整体禁用 | 缺口: 现有仅整体禁用; 需新增与 `values` 对齐的逐 thumb 禁用标志, 接入拖动 / 键盘 / 点击跳转(相邻可用 thumb 被夹在禁用 thumb 之间), 组级禁用解除后保留各 thumb 自身状态 | P1 | 待评估 |
-| SL6 | 键盘与 keyboard 开关 | `keyboard` 默认 true; `←↓` / `→↑` 一个步进、`Home` / `End` 到 min / max、`PageUp` / `PageDown` 两次单步(±2 步); `keyup` 触发 `onChangeComplete` | 部分落地: 方向键(step, 连续时 ±5%)、`Shift+方向` 与 `PageUp` / `PageDown` 走 `largeStep`(默认 step×10, 可 `WithSliderLargeStep` 覆盖)、`Home` / `End`、inverted 反向、focus-visible 环已有; 缺口: 无 `keyboard` 关闭开关(只能整体禁用); 保留现有 `largeStep` 步幅与每次按键触发 `OnValuesCommit` 的口径, 不改成 antd 的 ±2 步 / keyup | P1 | 部分落地 |
-| SL7 | marks 刻度标记 | `marks` 以数值为键标注刻度(可为 `{label, style}`), 位置在轨道旁; 可点击标签把最近 handle 移到该刻度; `step=null` 时可选值仅有 marks、`min`、`max` | 缺口: 需 `SliderMark{Value, Label}` + `WithSliderMarks`; 越界刻度忽略; 水平在轨道下方 / 垂直在左侧排布, 相邻标签重叠时避让; 点击标签移动最近可用 thumb; 新增 marks 吸附模式(拖动 / 点击 / 键盘都在 marks、min、max 中取最近值) | P1 | 待评估 |
-| SL8 | dots 步进点 | `dots` 在每个有效步进位置画圆点, 落在已选区间内为激活态 | 缺口: `WithSliderDots`, 按 step 在轨道上画等距小圆点, 区间内用激活色; 点过密时按最小像素间距抽稀; 纯展示, 不参与命中 | P2 | 待评估 |
-| SL9 | included 包含关系 | `included` 默认 true: marks 场景下已选区间连续高亮; false 表示并列, 不画连续已选轨道(marks / dots 也不着激活色) | 缺口: `WithSliderIncluded(false)` 不画已选区间、marks / dots 不着激活色; 不影响取值与交互 | P1 | 待评估 |
-| SL10 | startPoint 单值高亮起点 | 单滑块模式高亮轨道的起始值, 默认 `min`; 用于以中点 / 任意值为原点的双向填充 | 缺口: `WithSliderStartPoint`, 只改单值模式下已选区间与 marks / dots 激活区间的几何起点(水平 / 垂直 / inverted 统一走 `geoFrac`); 多滑块忽略 | P2 | 待评估 |
-| SL11 | 数值 Tooltip | 悬停 / 聚焦 / 拖动 handle 时显示当前值; `formatter` 自定义内容、`null` 隐藏; `open=true` 常显 / `false` 常隐; `placement` 默认水平 `top`、垂直 `right`; 自动避让工作区; 自动模式多滑块只显示活动 handle 一个气泡; 拖整段轨道不显示 | 缺口: `WithSliderTooltipFormatter` / `WithSliderTooltipHide` / `WithSliderTooltipOpen` / `WithSliderTooltipSide`; 气泡复用运行时 Tooltip 的 shadcn 视觉, 跟随 thumb 中心并夹进工作区, 非激活窗不抢焦点 | P1 | 待评估 |
-| SL12 | 范围整体拖拽 | `range.draggableTrack`: 拖已选区间整体平移, 保持跨度、按 step 吸附、两端夹进 `[min, max]`; `step=null` 时不支持; 有禁用 handle 时不生效; 拖动整段不显示 Tooltip | 缺口: `WithSliderDraggableTrack`; 按下点落在首尾已选区间内部且不是 thumb 时进入整体平移, 以按下快照为基准偏移, 松手 commit; 与 editable 互斥 | P2 | 待评估 |
-| SL13 | 动态增减节点 | `range.editable` + `minCount` / `maxCount`: 点击轨道空白新增节点(达 `maxCount` 后改为移动最近 handle), 新节点立即聚焦可拖; 拖 handle 垂直离开轨道 >130px 松手删除; `Delete` / `Backspace` 删除当前节点; 数量受 `minCount` / `maxCount` 限制; 与 `draggableTrack` 互斥; 任一 handle 禁用时整体关闭 | 缺口: `WithSliderEditable(minCount, maxCount)`; 点击轨道空白在命中值处插入 thumb(按 step / marks 吸附、不与已有值重合), `Delete` / `Backspace` 删除活动 thumb, 拖出阈值用逻辑像素; 删除后焦点前移; 值顺序与索引联动(禁用标志 / 回调值) | P2 | 待评估 |
+| SL5 | 禁用指定 handle | `disabled` 可传 `boolean[]`, 按索引禁用对应 handle; 禁用 handle 作为移动边界, 其他 handle 无法越过; 禁用 handle 不可拖 / 不可键盘; 任一 handle 禁用时 `editable` 自动关闭; 全部禁用等价整体禁用 | 缺口: 现有仅整体禁用; 需新增与 `values` 对齐的逐 thumb 禁用标志, 接入拖动 / 键盘 / 点击跳转(相邻可用 thumb 被夹在禁用 thumb 之间), 组级禁用解除后保留各 thumb 自身状态 | P1 | 已落地 |
+| SL6 | 键盘与 keyboard 开关 | `keyboard` 默认 true; `←↓` / `→↑` 一个步进、`Home` / `End` 到 min / max、`PageUp` / `PageDown` 两次单步(±2 步); `keyup` 触发 `onChangeComplete` | 部分落地: 方向键(step, 连续时 ±5%)、`Shift+方向` 与 `PageUp` / `PageDown` 走 `largeStep`(默认 step×10, 可 `WithSliderLargeStep` 覆盖)、`Home` / `End`、inverted 反向、focus-visible 环已有; 缺口: 无 `keyboard` 关闭开关(只能整体禁用); 保留现有 `largeStep` 步幅与每次按键触发 `OnValuesCommit` 的口径, 不改成 antd 的 ±2 步 / keyup | P1 | 已落地 |
+| SL7 | marks 刻度标记 | `marks` 以数值为键标注刻度(可为 `{label, style}`), 位置在轨道旁; 可点击标签把最近 handle 移到该刻度; `step=null` 时可选值仅有 marks、`min`、`max` | 缺口: 需 `SliderMark{Value, Label}` + `WithSliderMarks`; 越界刻度忽略; 水平在轨道下方 / 垂直在左侧排布, 相邻标签重叠时避让; 点击标签移动最近可用 thumb; 新增 marks 吸附模式(拖动 / 点击 / 键盘都在 marks、min、max 中取最近值) | P1 | 已落地 |
+| SL8 | dots 步进点 | `dots` 在每个有效步进位置画圆点, 落在已选区间内为激活态 | 缺口: `WithSliderDots`, 按 step 在轨道上画等距小圆点, 区间内用反色(primary-foreground, 与已选轨道 primary 对衬); 点过密时按最小像素间距抽稀; 纯展示, 不参与命中 | P2 | 已落地 |
+| SL9 | included 包含关系 | `included` 默认 true: marks 场景下已选区间连续高亮; false 表示并列, 不画连续已选轨道(marks / dots 也不着激活色) | 缺口: `WithSliderIncluded(false)` 不画已选区间、marks / dots 不着激活色; 不影响取值与交互 | P1 | 已落地 |
+| SL10 | startPoint 单值高亮起点 | 单滑块模式高亮轨道的起始值, 默认 `min`; 用于以中点 / 任意值为原点的双向填充 | 缺口: `WithSliderStartPoint`, 只改单值模式下已选区间与 marks / dots 激活区间的几何起点(水平 / 垂直 / inverted 统一走 `geoFrac`); 多滑块忽略 | P2 | 已落地 |
+| SL11 | 数值 Tooltip | 悬停 / 聚焦 / 拖动 handle 时显示当前值; `formatter` 自定义内容、`null` 隐藏; `open=true` 常显 / `false` 常隐; `placement` 默认水平 `top`、垂直 `right`; 自动避让工作区; 自动模式多滑块只显示活动 handle 一个气泡; 拖整段轨道不显示 | 缺口: `WithSliderTooltipFormatter` / `WithSliderTooltipHide` / `WithSliderTooltipOpen` / `WithSliderTooltipSide`; 气泡复用运行时 Tooltip 的 shadcn 视觉(手动锚点模式), 跟随 thumb 中心并夹进工作区, 非激活窗不抢焦点; 默认数值文本四舍五入到两位小数 | P1 | 已落地 |
+| SL12 | 范围整体拖拽 | `range.draggableTrack`: 拖已选区间整体平移, 保持跨度、按 step 吸附、两端夹进 `[min, max]`; `step=null` 时不支持; 有禁用 handle 时不生效; 拖动整段不显示 Tooltip | 缺口: `WithSliderDraggableTrack`; 按下点落在首尾已选区间内部且不是 thumb 时进入整体平移, 以按下快照为基准偏移, 松手 commit; 与 editable 互斥 | P2 | 已落地 |
+| SL13 | 动态增减节点 | `range.editable` + `minCount` / `maxCount`: 点击轨道空白新增节点(达 `maxCount` 后改为移动最近 handle), 新节点立即聚焦可拖; 拖 handle 垂直离开轨道 >130px 松手删除; `Delete` / `Backspace` 删除当前节点; 数量受 `minCount` / `maxCount` 限制; 与 `draggableTrack` 互斥; 任一 handle 禁用时整体关闭 | 缺口: `WithSliderEditable(minCount, maxCount)`; 点击轨道空白在命中值处插入 thumb(按 step / marks 吸附、不与已有值重合), `Delete` / `Backspace` 删除活动 thumb, 拖出阈值用逻辑像素; 删除后焦点前移; 值顺序与索引联动(禁用标志 / 回调值) | P2 | 已落地 |
 | SL14 | 变更 / 完成事件 | `onChange` 值变化时连续触发; `onChangeComplete` 在 `mouseup` / `keyup` 触发(`onAfterChange` 已废弃) | 已落地: `OnChange(func(float64))`(单值兼容) / `OnValuesChange(func([]float64))` / `OnValuesCommit(func([]float64))`(拖动松手与键盘调整时) | P0 | 已落地 |
-| SL15 | focus() / blur() 与焦点回调 | 方法 `focus()` / `blur()`; `onFocus` / `onBlur` | 缺口: 现有只在点击时内部 `SetFocus`, 未导出 Focus / Blur / OnFocus / OnBlur; 参考 Checkbox / DatePicker 口径: `OnFocus` / `OnBlur` 挂 SetFocus / KillFocus 成对触发、禁用不触发, `Blur()` 归还宿主窗口焦点 | P2 | 待评估 |
+| SL15 | focus() / blur() 与焦点回调 | 方法 `focus()` / `blur()`; `onFocus` / `onBlur` | 缺口: 现有只在点击时内部 `SetFocus`, 未导出 Focus / Blur / OnFocus / OnBlur; 参考 Checkbox / DatePicker 口径: `OnFocus` / `OnBlur` 挂 SetFocus / KillFocus 成对触发、禁用不触发, `Blur()` 归还宿主窗口焦点 | P2 | 已落地 |
 | SL16 | Form / Field 集成 | `Form.Item` 直接受控 number / number[] | 已落地: `FieldValue`(值文本) / `SetFieldState`(级联禁用) / `FieldDisabled`; Slider 没有 invalid 红态(antd 也无 status), 不做 | P1 | 已落地 |
 
 ### 6.3 不搬
@@ -704,7 +704,7 @@ antd Slider 的价值在**刻度体系与范围交互的完整语义**: `marks` 
 |---|---|
 | 轨道 / 已选区间 / 滑块 | 沿用现有 shadcn `slider.tsx` 几何与令牌; `included=false` 只画轨道、不画已选区间; `startPoint` 改单值模式已选区间的几何起点; 全部在 Slider 自身 `onPaint` 里绘制, 不建额外子元素 |
 | marks | 刻度标签 12px: 未激活 muted-foreground、落在已选区间内 foreground; 水平在轨道下方 8px 居中, 垂直在轨道左侧右对齐 / 居中; 相邻标签重叠时按量宽避让(跳过或省略号); 轨道上的刻度短线 1px muted-foreground/40; 点击标签的命中由 Slider 的 `LButtonDown` 按标签矩形判定, 纯装饰不建元素、不登记焦点 |
-| dots | 直径 4px 圆点, 按 step 等距排布, 与轨道中线对齐; 未激活 muted-foreground/40、激活 primary; 点过密时按最小 6px 间距抽稀; 不参与命中 |
+| dots | 直径 4px 圆点, 按 step 等距排布, 与轨道中线对齐; 未激活 muted-foreground/40、激活 primary-foreground(反色, 已选轨道本身是 primary, 同色点会隐形); 点过密时按最小 6px 间距抽稀; 不参与命中 |
 | 数值气泡 | 复用运行时 `Tooltip` 的气泡视觉(shadcn 令牌), 跟随 thumb 中心定位(水平默认上方, 垂直默认右侧, 可配), 超出工作区翻转 / 夹取; 拖整段轨道时不显示; 非激活窗不抢焦点 |
 | 禁用 handle | 该 thumb 按组级 50% 与宿主底色预混(同整体禁用口径, 不透明), 无 hover / drag / focus-visible 环; 其他 handle 到它为止被夹住; 点击 / 键盘跳过它 |
 | editable | 新增 thumb 出现即获焦点并可直接拖; 垂直拖出 >130 逻辑像素进入删除态(该 thumb 淡化 / 半透明), 松手移除; 达到 `maxCount` 后点击轨道改为移动最近可用 thumb |
@@ -772,10 +772,10 @@ func WithSliderEditable(minCount, maxCount int) SliderOption // 动态增减节�
 
 ### 6.7 落地批次
 
-1. **批次 A(P1 刻度与提示)** — 待评估: SL7 `marks`(含点标签跳值与 marks 吸附模式)、SL8 `dots`、SL9 `included`、SL10 `startPoint`、SL11 数值 Tooltip(复用运行时 Tooltip 视觉与定位)、SL6 `WithSliderKeyboard(false)` 开关。
-2. **批次 B(P1 逐 handle 禁用)** — 待评估: SL5 禁用边界(拖动 / 键盘 / 点击跳转 / 整体禁用恢复 / 与 editable 联动)。
-3. **批次 C(P2 范围高级交互)** — 待评估: SL12 `draggableTrack` 整段拖拽、SL13 `editable` 动态增减节点(`minCount` / `maxCount`、`Delete` / `Backspace`、拖出 130px 阈值、与 draggableTrack 互斥)。
-4. **批次 D(P2 焦点补齐)** — 待评估: SL15 `Focus()` / `Blur()` / `OnFocus` / `OnBlur`。
+1. **批次 A(P1 刻度与提示)** — 已落地: SL7 `marks`(含点标签跳值与 marks 吸附模式)、SL8 `dots`、SL9 `included`、SL10 `startPoint`、SL11 数值 Tooltip(复用运行时 Tooltip 视觉与定位, `withTipManual` 手动锚点)、SL6 `WithSliderKeyboard(false)` 开关。
+2. **批次 B(P1 逐 handle 禁用)** — 已落地: SL5 禁用边界(拖动 / 键盘 / 点击跳转 / 整体禁用恢复 / 与 editable 联动)。
+3. **批次 C(P2 范围高级交互)** — 已落地: SL12 `draggableTrack` 整段拖拽、SL13 `editable` 动态增减节点(`minCount` / `maxCount`、`Delete` / `Backspace`、拖出 130px 阈值、与 draggableTrack 互斥)。
+4. **批次 D(P2 焦点补齐)** — 已落地: SL15 `Focus()` / `Blur()` / `OnFocus` / `OnBlur`。
 5. 其余按 6.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
 ### 6.8 实现前探针验证
@@ -790,6 +790,8 @@ func WithSliderEditable(minCount, maxCount int) SliderOption // 动态增减节�
 - 焦点 / 键盘开关: `keyboard=false` 时仍可 Tab 聚焦并显示焦点环但按键不改值; `Focus()` / `Blur()` 真正移动焦点(参考 Checkbox / DatePicker 的单测与探针); `OnFocus` / `OnBlur` 成对且禁用不触发。
 - 纯数值逻辑补单测: marks 吸附取最近值、禁用边界夹取、整段偏移夹取、新增 thumb 插入位置、`minCount` / `maxCount` 判定。
 - 分发: 若 SL11 复用运行时 Tooltip 组件, `registry.json` 的 `slider` 闭包要补 `tooltip` 依赖; 逐组件安装 `add slider` 后 `go build ./ui` 通过; demo 表单1 滑动条卡片补刻度 / 提示 / 禁用指定滑块 / 可增减示例卡。
+
+**实测**: 已用 demo 表单1 新卡片(亮 / 暗主题)真实操作验证 —— 刻度 marks + dots: 标签在轨道下方按刻度居中、激活刻度文字提亮、步进点等距且激活点为反色, 点击 `75°C` 标签把滑块跳到 75; 仅刻度吸附: 点击滑块后 → 方向键从 50 连跳两格到 100(标签 `极快`), 中间不落非刻度值; `startPoint=50` 的单值滑块高亮 50→80, `included=false` 只画轨道不填充; 数值气泡: 悬停 / 拖动显示自定义 `30°C` 与默认数值(连续值 55.85), 松手指针离开后收起, 垂直滑块默认显示在右侧, 暗色下气泡随主题反色; 逐滑块禁用: 中间滑块淡化, 点击 60 位置移动的是右侧 80 而非锁定的 50(显示 `20/50/56`), 被禁用边界隔开的段不会被越过; 整段拖拽: 按住 20-70 区间中部右拖 → `35 - 85` 跨度不变且按 step 5 对齐; 动态增减节点: 点击轨道空白新增 45(新滑块带 focus 环与气泡并可直接拖), 向下垂直拖出超过 130px(逻辑像素)松手删除回到 `25/75`; 垂直刻度标签 `高/中/低` 在轨道左侧对齐、数值气泡在右侧; `go test ./...` / `go vet ./...` / `GOARCH=386 go build ./...` 全绿(新增 marks 归一 / 刻度吸附 / 单值起点区间 / 禁用边界 / 可编辑插入 / 整段拖拽门槛与位移夹取 / 气泡目标判定 单测); `registry.json` 的 `slider` 闭包补 `tooltip` 依赖并逐组件 `add slider`、`add --all` 编译通过。仍待验收: 150% DPI 像素对照、超长刻度标签在窄容器下的避让省略、常显气泡(`WithSliderTooltipOpen(true)`)多滑块同屏定位。
 
 ### 6.9 验收要点
 

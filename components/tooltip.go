@@ -53,14 +53,17 @@ const (
 
 // tipConfig 是单个绑定的显示配置(每个元素可以有自己的方向/延迟/快捷键)。
 type tipConfig struct {
-	side     TipSide
-	align    TipAlign
-	offset   int32 // 气泡与元素之间的额外间距(sideOffset)
-	delay    int32 // 显示延迟(ms); -1 = 跟随 Tooltip.SetDelay
-	shortcut string
-	maxWidth int32
-	arrowPad int32 // 箭头与气泡两端的最小距离(0 = 保持锐角, 见 clampArrowPad)
-	hoverable bool // 鼠标可移入气泡并保持显示(disableHoverableContent=false)
+	side      TipSide
+	align     TipAlign
+	offset    int32 // 气泡与元素之间的额外间距(sideOffset)
+	delay     int32 // 显示延迟(ms); -1 = 跟随 Tooltip.SetDelay
+	shortcut  string
+	maxWidth  int32
+	arrowPad  int32 // 箭头与气泡两端的最小距离(0 = 保持锐角, 见 clampArrowPad)
+	hoverable bool  // 鼠标可移入气泡并保持显示(disableHoverableContent=false)
+	// manual 表示该锚点由组件自己用 Show / Hide 控制显隐(如 Slider 的数值气泡):
+	// 不参与自动悬停 / 焦点触发, 窗口级命中测试也不会自动关掉它。
+	manual bool
 }
 
 // TipOption 是单条工具提示的配置项。
@@ -105,6 +108,10 @@ func WithTipArrowPadding(px int32) TipOption {
 // 内容只是纯文字/快捷键时不需要它; 只有把气泡当成"可停留的小面板"时才用。
 func WithTipHoverable() TipOption { return func(c *tipConfig) { c.hoverable = true } }
 
+// withTipManual 标记该锚点由组件自己用 Show / Hide 控制显隐(不受悬停 / 焦点 / 窗口级
+// 命中测试影响), 供需要跟随动态位置的组件(如 Slider 的数值气泡)复用气泡外观与定位。
+func withTipManual() TipOption { return func(c *tipConfig) { c.manual = true } }
+
 // Tooltip 提示气泡: 原生控件没有提示部件, 这里自建一个无边框置顶小窗承载。
 //
 // 与 shadcn tooltip.tsx(radix-nova) 对齐:
@@ -133,9 +140,9 @@ type Tooltip struct {
 	// suppressed 是被暂时压制的元素: 按住抓手拖动这类连续交互期间, 元素持续收到
 	// MouseMove, 气泡会在拖动中反复弹出且不再跟随(见 suppress)。
 	suppressed map[int]bool
-	text     string
-	side     TipSide // 当前实际显示方向(翻转后的结果)
-	arrow    int32   // 箭头在贴元素那条边上的中心(窗口内坐标: 上下时是 x, 左右时是 y)
+	text       string
+	side       TipSide // 当前实际显示方向(翻转后的结果)
+	arrow      int32   // 箭头在贴元素那条边上的中心(窗口内坐标: 上下时是 x, 左右时是 y)
 
 	shown bool // 气泡当前是否处于显示(或正在淡出)状态
 	hWnd  int  // 触发元素所在的宿主窗口(进出场过渡挂它上面, 见下)
@@ -232,7 +239,9 @@ func (t *Tooltip) BindTip(hEle int, text string, opts ...TipOption) *Tooltip {
 	// MouseMove/MouseStay, 只靠下面这些回调, 页面里所有提示都不会弹。
 	if hWnd := windowOf(hEle); hWnd != 0 {
 		t.hostOf[hEle] = hWnd
-		t.watchWindow(hWnd)
+		if !cfg.manual {
+			t.watchWindow(hWnd)
+		}
 	}
 	// 元素销毁时清掉登记, 否则句柄被复用后会把提示挂到别的元素上。
 	w.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
@@ -247,6 +256,11 @@ func (t *Tooltip) BindTip(hEle int, text string, opts ...TipOption) *Tooltip {
 		}
 		return 0
 	})
+	if cfg.manual {
+		// 手动锚点: 不挂自动悬停 / 焦点回调, 只保留上面的销毁清理;
+		// 显隐与位置完全由组件通过 Show / Hide 驱动。
+		return t
+	}
 	w.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		t.request(hEle)
 		return 0
@@ -329,7 +343,7 @@ func (t *Tooltip) hitTest(hWnd int, pt *xc.POINT) {
 		return
 	}
 	for hEle := range t.tips {
-		if t.tips[hEle] == "" || t.hostOf[hEle] != hWnd {
+		if t.tips[hEle] == "" || t.hostOf[hEle] != hWnd || t.cfg[hEle].manual {
 			continue
 		}
 		if !xc.XC_IsHXCGUI(hEle, xcc.XC_ELE) {
@@ -357,7 +371,11 @@ func (t *Tooltip) hitTest(hWnd int, pt *xc.POINT) {
 	// 光标不在任何绑定元素上: 该关的就关(拖动/滚动时也能及时消失)。
 	// 可移入的气泡是唯一例外 —— 光标从锚点移向气泡时会跨过中间的缝隙, 那段路属于宿主
 	// 窗口, 这里无条件 Hide 会让气泡"只能从箭头处慢慢挪进去"(实测用户就是这么绕的)。
+	// 手动锚点(manual)的显隐由组件自己控制, 这里也不插手。
 	if t.shownEle != 0 || t.pending != nil {
+		if t.shownEle != 0 && t.cfg[t.shownEle].manual {
+			return
+		}
 		if t.hoverable && t.shown && t.cursorInHoverZone() {
 			return
 		}
@@ -489,7 +507,7 @@ func (t *Tooltip) anchorMoved(hEle int) bool {
 
 // request 是"该显示了"的统一入口: 按配置与 skipDelay 决定立即显示还是排队。
 func (t *Tooltip) request(hEle int) {
-	if t == nil || t.dying[windowOf(hEle)] || t.suppressed[hEle] {
+	if t == nil || t.dying[windowOf(hEle)] || t.suppressed[hEle] || t.cfg[hEle].manual {
 		return
 	}
 	if t.shown && t.shownEle == hEle {
@@ -716,7 +734,9 @@ func (t *Tooltip) showNow(hEle int) {
 	t.watchHost(hWnd)
 	if t.hostOf[hEle] != hWnd { // 绑定时窗口还没就绪(元素刚创建)就在这里补挂
 		t.hostOf[hEle] = hWnd
-		t.watchWindow(hWnd)
+		if !t.cfg[hEle].manual {
+			t.watchWindow(hWnd)
+		}
 	}
 	t.ensure()
 	cfg, ok := t.cfg[hEle]

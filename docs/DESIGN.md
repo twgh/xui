@@ -906,6 +906,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **231** 暗色半透明底板不能用 `Mix` 叠令牌(alpha 会被一起插值成不透明灰), 要用 `ScaleAlpha` 做 alpha 乘法
 - **232** 焦点 / 校验环不能先整块铺环色再盖半透明内芯(环色会透满整个内部, 暗色校验失败 InputGroup 整块发红); 环带要用 D2D 外/内圆角矩形反向路径挖洞
 - **233** 原生 Button 按下时 `Hover` 会掉(`Pressed` 置位): 按悬停显隐的清除钮等要在 `Hover || Pressed` 下保持, 否则点击瞬间闪回箭头
+- **234** 要跟随动态位置 / 同时显示多条的气泡, 复用 Tooltip 要走"手动锚点"(`withTipManual`): 每个气泡一个透明锚点子元素 + 独立 Tooltip 实例, 否则窗口级 hitTest 会关掉常显气泡、单实例后显示的顶掉前一个
+- **235** 鼠标捕获(capture)期间窗口级 `MouseMove` 静默、最后一段位移可能只随 mouseup 到达: 拖出阈值判定在 `LButtonUp` 还要用释放点再判一次, 拖出元素后的更新以元素级回调为准
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

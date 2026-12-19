@@ -1761,3 +1761,15 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: `clearVisible` 把 `st.Pressed` 与 `st.Hover` 一视同仁(输入框形态先合 `es.Pressed`), 与 onPaint 里 `st.Hover || st.Pressed` 的悬停口径一致。
      - **实测**: demo 表单2 悬停有值的 Combobox(`SvelteKit`)出现 `×`, 按住鼠标不放截图仍为 `×`; 松开后弹层打开、搜索框聚焦, 右侧保持 `×` 不再闪回箭头。
 
+234. **需要跟随动态位置 / 同时显示多条的气泡: 复用 Tooltip 要用"手动锚点 + 每气泡一个实例"**(`tooltip.go` 的 `withTipManual` + `slider.go` 的 `ensureTipAnchor` / `syncTooltip`):
+     - **现象**: 给 Slider 多滑块做数值气泡时, 直接把滑块绑定到 Tooltip: 常显(`open=true`)一移动鼠标气泡就消失; 多个滑块想同时显示气泡时只剩最后一个; 气泡只能居中在整条滑轨上而不是某个滑块上方。
+     - **根因**: Tooltip 的自动显隐由元素 MouseLeave / 焦点与**窗口级 hitTest** 共同驱动 —— 窗口级回调发现光标不在任何绑定矩形上就直接 `Hide()`, 不认"常显"; 且一个 Tooltip 实例只有一个气泡窗与 `shownEle`, 后一次 `Show` 会把前一个顶掉; 锚点绑定整元素时位置只能对准整元素中心。
+     - **修法**: 加 `withTipManual()`(内部选项), 手动锚点不挂自动悬停 / 焦点回调, 也不被窗口级 hitTest 隐藏, 显隐完全由组件 `Show/Hide` 控制; Slider 为每个滑块懒建一个透明 MouseThrough 锚点子元素(矩形 = 滑块外接正方形)与一个独立 Tooltip 实例, 值 / 位置变化时 `syncTooltip` 逐条更新并 `Show`(已显示时走 `showNow` 非首次分支只挪窗重画, 不重播进场); 拖整段 / 待删除 / 禁用 / 隐藏时同步收起。
+     - **实测**: Slider 悬停 / 拖动气泡跟随滑块并随值更新, 垂直滑块气泡在右侧, 多滑块常显时各自独立显示; 暗色 / 切主题气泡配色跟上。
+
+235. **鼠标捕获(capture)期间窗口级 MouseMove 静默, 最后一段位移可能只随 mouseup 到达**(`slider.go` 的 `dragDeleteAt` / `onLButtonUp`):
+     - **现象**: 可编辑 Slider 把滑块沿垂直于轨道的方向拖出删除阈值(130 逻辑像素)时, 光标已越过阈值, 松手却没有删除; 调试日志显示拖动中各次 MouseMove 的纵向位移只走到 127, 下一次事件直接是 mouseup(释放点位移 170)。
+     - **根因**: ① `XEle_SetCapture` 之后鼠标消息只派发给捕获元素, 宿主窗口级的 `AddEvent_MouseMove` 不再回调(元素级 MouseMove 仍到达且坐标可越界为负数); ② Windows 会把最后一段移动合并到 mouseup 前的消息里, 不一定再有独立的 MouseMove。
+     - **修法**: 拖出阈值状态不要只靠 MouseMove 维护 —— `onLButtonUp` 用释放点坐标再判一次(`dragDeleteAt(x,y) || dragDelete`)再决定是否删除; 拖出元素后继续更新滑块值的逻辑以元素级 MouseMove 为准(坐标不夹取), 窗口级 MouseMove 只做非拖动时的悬停兜底(补 ScrollArea 收不到元素 MouseMove 的场景)。
+     - **实测**: demo 表单1 可编辑滑动条点击新增第三个滑块后垂直拖出松手, 值从 `25/45/75` 回到 `25/75`。
+

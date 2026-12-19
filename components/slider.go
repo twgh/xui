@@ -5,9 +5,12 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/twgh/xcgui/app"
 	"github.com/twgh/xcgui/wapi"
 	"github.com/twgh/xcgui/widget"
+	"github.com/twgh/xcgui/window"
 	"github.com/twgh/xcgui/xc"
+	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
 )
 
@@ -26,6 +29,14 @@ const (
 	sliderHalo int32 = sliderThumb/2 + sliderRingPad // 9
 	// sliderVerticalDefault 是垂直滑块的默认轨道长度(radix 的 data-vertical:min-h-40 = 160)。
 	sliderVerticalDefault int32 = 160
+	// 刻度 / 步进点 / 数值气泡的几何(逻辑像素)。
+	sliderMarkH      int32 = 16  // 刻度标签行高(text-xs 12px)
+	sliderMarkGap    int32 = 4   // 刻度标签与轨道区之间的间隙
+	sliderMarkW      int32 = 4   // 刻度短线长度
+	sliderDotSize    int32 = 4   // 步进点直径
+	sliderDotMinGap  int32 = 6   // 步进点过密时的最小像素间距(抽稀)
+	sliderTipOffset  int32 = 4   // 数值气泡与滑块之间的间距(shadcn tooltip sideOffset)
+	sliderDeleteDist int32 = 130 // editable: 垂直拖出轨道这么远进入删除态(同 antd/rc 的 REMOVE_DIST)
 )
 
 // SliderThumbAlignment 滑块在值域两端时的对齐方式, 对应 Base UI Slider 的 thumbAlignment。
@@ -78,6 +89,56 @@ type Slider struct {
 	hoverThumb int                  // 指针落在哪个滑块上(热区), -1 = 不在任何滑块上
 	changes    []func([]float64)
 	commits    []func([]float64)
+
+	// ===== 键盘 / 逐滑块禁用 =====
+	keyboard       bool   // keyboard: false 仍可聚焦, 但不响应键盘调值 / 删除
+	disabledThumbs []bool // 逐滑块禁用(与 values 索引对齐), 空 = 无
+
+	// ===== 刻度 / 高亮关系 =====
+	marks         []SliderMark // 已归一并排序的刻度
+	dots          bool         // dots: 每个有效步进位置画点
+	included      bool         // included: false 时不画已选区间, marks/dots 也不着激活色
+	snapMarks     bool         // 仅刻度吸附(antd step=null)
+	startPoint    float64      // startPoint: 单值模式高亮起点
+	hasStartPoint bool
+	markExtraL    int32 // 垂直滑块左侧留给刻度文字的宽度
+	markExtraB    int32 // 水平滑块下方留给刻度文字的高度
+	baseW, baseH  int32 // 不含刻度留白的基础元素尺寸
+
+	// ===== 范围高级交互 =====
+	draggableTrack bool      // 已选区间整体拖拽(与 editable 互斥)
+	editable       bool      // 动态增减节点
+	minCount       int       // editable: 最少保留滑块数(<=1 时至少 1 个)
+	maxCount       int       // editable: 最多滑块数(<=0 不限)
+	trackDrag      bool      // 正在整体平移
+	trackStart     []float64 // 整体平移按下时的值快照
+	trackPressFrac float64   // 整体平移按下时的几何比例
+	trackMoved     bool
+	pressX, pressY int32 // 按下时的元素内坐标(editable 拖出删除阈值)
+	dragDelete     bool  // 拖动中的滑块进入待删除态
+
+	// ===== 数值提示 / 焦点 =====
+	tipFormatter func(float64) string
+	tipHidden    bool
+	tipOpenSet   bool
+	tipOpen      bool
+	tipSide      TipSide
+	tipAnchors   []*widget.Element
+	tips         []*Tooltip
+	tipVisible   []bool
+	focusCbs     []func()
+	blurCbs      []func()
+
+	// 宿主窗口级鼠标移动兜底(ScrollArea 里的普通 Element 收不到元素级 MouseMove)
+	mouseWin int
+	mouseID  int
+}
+
+// SliderMark 是轨道旁的刻度标记(对应 antd marks 的单条)。
+// Value 必须在 [min, max] 内, 越界刻度会被忽略; Label 为空表示只画刻度短线不写文字。
+type SliderMark struct {
+	Value float64
+	Label string
 }
 
 // SliderOption 滑动条配置项。
@@ -162,11 +223,119 @@ func WithSliderThumbAlignment(a SliderThumbAlignment) SliderOption {
 	return func(s *Slider) { s.thumbAlign = a }
 }
 
+// WithSliderKeyboard 开关键盘操作(对应 antd keyboard, 默认开启)。
+// 关闭后仍可获得焦点并显示焦点环, 但不响应方向键 / PageUp·Down / Delete 等键盘调值。
+func WithSliderKeyboard(on bool) SliderOption {
+	return func(s *Slider) { s.keyboard = on }
+}
+
+// WithSliderDisabledThumbs 按滑块索引禁用指定滑块(对应 antd disabled: boolean[])。
+// 禁用滑块作为其他滑块的移动边界; 布尔值与 values 一一对应, 不足部分按 false。
+func WithSliderDisabledThumbs(disabled ...bool) SliderOption {
+	return func(s *Slider) { s.disabledThumbs = append([]bool(nil), disabled...) }
+}
+
+// WithSliderMarks 设置刻度标记(对应 antd marks)。Value 越界会被忽略, 自动按值升序去重;
+// 水平滑块标签画在轨道下方, 垂直滑块标签画在轨道左侧; 点击标签把最近可用滑块移到该刻度。
+func WithSliderMarks(marks ...SliderMark) SliderOption {
+	return func(s *Slider) { s.marks = append([]SliderMark(nil), marks...) }
+}
+
+// WithSliderDots 在每个有效步进位置画刻度圆点(对应 antd dots), 默认开启; 传 false 关闭。
+func WithSliderDots(on ...bool) SliderOption {
+	return func(s *Slider) {
+		v := true
+		if len(on) > 0 {
+			v = on[0]
+		}
+		s.dots = v
+	}
+}
+
+// WithSliderIncluded 设置 marks 的包含关系(对应 antd included, 默认 true):
+// false 表示并列 —— 不画已选区间, marks / dots 也不着激活色(不影响取值与交互)。
+func WithSliderIncluded(on bool) SliderOption {
+	return func(s *Slider) { s.included = on }
+}
+
+// WithSliderStartPoint 设置单滑块模式高亮轨道的起始值(对应 antd startPoint, 默认 min)。
+// 只影响高亮区间与 marks / dots 的激活范围; 多滑块忽略。
+func WithSliderStartPoint(v float64) SliderOption {
+	return func(s *Slider) {
+		s.startPoint = v
+		s.hasStartPoint = true
+	}
+}
+
+// WithSliderSnapMarks 开启"仅刻度吸附"(对应 antd step=null): 可选值只有 marks、min、max,
+// 拖动 / 点击 / 键盘都在这些对齐值中取最近者; 未设置 marks 时无效。
+func WithSliderSnapMarks(on ...bool) SliderOption {
+	return func(s *Slider) {
+		v := true
+		if len(on) > 0 {
+			v = on[0]
+		}
+		s.snapMarks = v
+	}
+}
+
+// WithSliderTooltipFormatter 自定义数值提示文本(对应 antd tooltip.formatter), 参数为滑块值;
+// 返回空串表示该滑块不显示气泡。未设置时显示当前值的数值文本。
+func WithSliderTooltipFormatter(fn func(v float64) string) SliderOption {
+	return func(s *Slider) { s.tipFormatter = fn }
+}
+
+// WithSliderTooltipHide 隐藏数值提示(对应 antd tooltip.formatter=null)。
+func WithSliderTooltipHide() SliderOption {
+	return func(s *Slider) { s.tipHidden = true }
+}
+
+// WithSliderTooltipOpen 强制数值提示常显 / 常隐(对应 antd tooltip.open):
+// true 时所有可用滑块一直显示各自气泡, false 时始终不显示(即使悬停 / 拖动 / 聚焦)。
+func WithSliderTooltipOpen(open bool) SliderOption {
+	return func(s *Slider) {
+		s.tipOpenSet = true
+		s.tipOpen = open
+	}
+}
+
+// WithSliderTooltipSide 设置数值提示相对滑块的方向(对应 antd tooltip.placement);
+// 默认水平滑块在滑轨上方、垂直滑块在右侧。
+func WithSliderTooltipSide(side TipSide) SliderOption {
+	return func(s *Slider) { s.tipSide = side }
+}
+
+// WithSliderDraggableTrack 允许拖动已选区间整体平移(对应 antd range.draggableTrack):
+// 按下点落在首尾滑块之间的已选区间内(不是滑块本身)即可拖动, 保持跨度并夹在值域内;
+// 与 editable 互斥(同时设置时忽略整段拖拽), 仅刻度吸附模式与存在禁用滑块时不生效。
+func WithSliderDraggableTrack(on ...bool) SliderOption {
+	return func(s *Slider) {
+		v := true
+		if len(on) > 0 {
+			v = on[0]
+		}
+		s.draggableTrack = v
+	}
+}
+
+// WithSliderEditable 启用动态增减节点(对应 antd range.editable + minCount / maxCount):
+// 点击轨道空白新增滑块, 把滑块沿垂直于轨道的方向拖出超过 130px 或按 Delete/Backspace 删除;
+// minCount <= 1 时始终至少保留 1 个滑块, maxCount <= 0 表示不限制上限。
+// 与 draggableTrack 互斥; 存在禁用滑块时整体失效。
+func WithSliderEditable(minCount, maxCount int) SliderOption {
+	return func(s *Slider) {
+		s.editable = true
+		s.minCount = minCount
+		s.maxCount = maxCount
+	}
+}
+
 // NewSlider 创建滑动条。cx 是**可见轨道长度**(垂直时 cy 才是轨道长度); cy 传 0
 // 时使用滑块 + 焦点环所需的最小高度(18)。元素沿轨道方向会比轨道多出 18
-// (滑块两端 ring 的绘制余量), 布局里需要精确宽度时按 `轨道 + 18` 给。
+// (滑块两端 ring 的绘制余量, 布局里精确宽度按 `轨道 + 18` 给); 设置刻度文字后,
+// 水平滑块下方 / 垂直滑块左侧还会自动多出一块标签空间。
 func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
-	s := &Slider{max: 100, drag: -1, hoverThumb: -1}
+	s := &Slider{max: 100, drag: -1, hoverThumb: -1, keyboard: true, included: true}
 	for _, o := range opts {
 		o(s)
 	}
@@ -177,6 +346,9 @@ func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
 		s.values = []float64{s.min}
 	}
 	s.normalize()
+	s.syncDisabledLen()
+	s.normalizeMarks()
+	s.refreshMarkSpace(xui.Current())
 
 	var w, h int32
 	if s.vertical {
@@ -198,6 +370,9 @@ func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
 		}
 		w += sliderHalo * 2
 	}
+	s.baseW, s.baseH = w, h
+	w += s.markExtraL
+	h += s.markExtraB
 	e := widget.NewElement(x, y, w, h, hParent)
 	if e == nil {
 		return nil
@@ -212,6 +387,11 @@ func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
 	}
 
 	e.AddEvent_Paint(s.onPaint)
+	e.AddEvent_Size(func(hEle int, nFlags xcc.AdjustLayout_, nAdjustNo uint32, pbHandled *bool) int {
+		s.layoutAnchors()
+		s.syncTooltip()
+		return 0
+	})
 	e.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
 		e.Redraw(true)
 		return 0
@@ -221,6 +401,7 @@ func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
 		if s.hoverThumb != -1 {
 			s.hoverThumb = -1
 			e.Redraw(true)
+			s.syncTooltip()
 		}
 		return 0
 	})
@@ -228,75 +409,371 @@ func NewSlider(x, y, cx, cy int32, hParent int, opts ...SliderOption) *Slider {
 	e.AddEvent_MouseMove(s.onMouseMove)
 	e.AddEvent_LButtonUp(s.onLButtonUp)
 	e.AddEvent_KeyDown(s.onKeyDown)
+	e.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		if s.disabled {
+			return 0
+		}
+		s.syncTooltip()
+		for _, fn := range s.focusCbs {
+			fn()
+		}
+		e.Redraw(false)
+		return 0
+	})
+	e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		s.syncTooltip()
+		if !s.disabled {
+			for _, fn := range s.blurCbs {
+				fn()
+			}
+		}
+		e.Redraw(false)
+		return 0
+	})
+	e.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
+		if s.mouseWin != 0 && s.mouseID > 0 && xc.XC_IsHXCGUI(s.mouseWin, xcc.XC_WINDOW) {
+			if w := window.NewByHandle(s.mouseWin); w != nil {
+				w.RemoveEvent(xcc.WM_MOUSEMOVE, s.mouseID)
+			}
+		}
+		s.mouseID, s.mouseWin = 0, 0
+		for _, tt := range s.tips {
+			if tt != nil {
+				tt.Hide()
+			}
+		}
+		return 0
+	})
 	xui.AttachWindow(e.Handle, true)
+	s.hookWindowMouse()
+	if s.tipOpenSet && s.tipOpen {
+		// 常显气泡: 构造完成、布局给出真实尺寸后再落位显示一次(不依赖鼠标移入)。
+		app.AfterFunc(0, func() {
+			if xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+				s.layoutAnchors()
+				s.syncTooltip()
+			}
+		})
+	}
 	return s
 }
 
-// onLButtonDown 起手: 按在滑块上就拖它(不改值), 按在轨道上就把最近的滑块
-// 跳到点击位置并开始拖(radix 的点击跳转语义)。
+// hookWindowMouse 挂宿主窗口级鼠标移动作为悬停兜底: ScrollArea(LayoutFrame) 里的普通
+// Element 收不到元素级 MouseMove/MouseStay(同 DESIGN 第八节 21/156), 只靠元素事件时
+// 页面里的滑块悬停环与数值气泡不会出现; 这里用窗口坐标命中滑块元素再换算成元素内坐标。
+func (s *Slider) hookWindowMouse() {
+	if s == nil || s.Element == nil {
+		return
+	}
+	hw := xui.HostWindowOf(s.Handle)
+	if hw == 0 {
+		return
+	}
+	w := window.NewByHandle(hw)
+	if w == nil {
+		return
+	}
+	s.mouseWin = hw
+	s.mouseID = w.AddEvent_MouseMove(func(hWin int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+		if pPt == nil || s.disabled || !xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+			return 0
+		}
+		var rc xc.RECT
+		xc.XEle_GetWndClientRect(s.Handle, &rc)
+		inside := pPt.X >= rc.Left && pPt.X < rc.Right && pPt.Y >= rc.Top && pPt.Y < rc.Bottom &&
+			!clippedByAncestor(s.Handle, pPt) && widgetVisible(s.Handle)
+		lx, ly := pPt.X-rc.Left, pPt.Y-rc.Top
+		// 拖动中指针拖出元素范围时, 元素级 MouseMove 不一定送达 —— 窗口级回调兜底,
+		// 整段拖拽 / 滑块拖动(含 editable 的垂直拖出删除判定)都按元素内坐标继续更新。
+		if s.trackDrag {
+			s.updateTrackDragAt(lx, ly)
+			return 0
+		}
+		if s.drag >= 0 && s.drag < len(s.values) {
+			s.updateDragAt(lx, ly)
+			return 0
+		}
+		idx := -1
+		if inside {
+			idx = s.hoverIdxAt(lx, ly)
+		}
+		if idx != s.hoverThumb {
+			s.hoverThumb = idx
+			s.Redraw(true)
+			s.syncTooltip()
+		}
+		return 0
+	})
+}
+
+// onLButtonDown 起手: 命中滑块就拖它(禁用滑块吞掉点击); 点击刻度标签把最近滑块移到该刻度;
+// 点击轨道(或可编辑时新增一个滑块)后把滑块跳到点击位置并开始拖。
 func (s *Slider) onLButtonDown(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-	if s.disabled {
+	if s.disabled || pPt == nil {
 		return 0
 	}
 	xui.NotePointerPress() // 鼠标操作标记焦点来源, 保持 focus-visible 语义
 	// 普通 Element 点击不会自动获得键盘焦点(原生只有按钮/编辑框等控件接管),
 	// 不显式置焦点的话键盘方向键永远收不到。
 	s.SetFocus()
+	x, y := pPt.X, pPt.Y
 
-	idx := s.thumbAt(pPt.X, pPt.Y)
-	if idx >= 0 {
-		s.active = idx
-	} else {
-		s.active = s.nearestThumb(pPt.X, pPt.Y)
-		if s.setValueAt(s.active, s.pointValue(pPt.X, pPt.Y)) {
+	// 1) 刻度标签: 把最近可用滑块移到该刻度值(可编辑时相当于在该刻度处点击轨道), 不进入拖动。
+	if v, ok := s.markLabelAt(x, y); ok {
+		if s.effectiveEditable() && s.tryInsertThumb(v) {
 			s.notifyChange()
+			s.notifyCommit()
+			s.layoutAnchors()
+			s.syncTooltip()
+			s.Redraw(true)
+			return 0
 		}
+		if idx := s.nearestMovableThumb(v); idx >= 0 {
+			s.active = idx
+			if s.setValueAtEx(idx, v, false) {
+				s.notifyChange()
+			}
+			s.notifyCommit()
+			s.syncTooltip()
+			s.Redraw(true)
+		}
+		return 0
 	}
-	s.drag = s.active
-	// 点击跳转后滑块就落在指针下, 同步一次 hover: 否则 hoverThumb 还停在按下前的值,
-	// 松手时 active 环消失、指针又没有移动(不会有 Move/Stay 事件), 环会闪一下就没。
-	s.hoverThumb = s.thumbAt(pPt.X, pPt.Y)
+
+	// 2) 命中任意滑块(含禁用): 禁用的滑块吞掉点击, 既不拖动也不触发轨道跳转。
+	if idx := s.thumbAt(x, y); idx >= 0 {
+		if s.thumbDisabled(idx) {
+			return 0
+		}
+		s.beginThumbDrag(hEle, idx, x, y)
+		return 0
+	}
+
+	// 刻度标签区不属于轨道, 点空白不触发跳转。
+	if !s.inRailBand(x, y) {
+		return 0
+	}
+
+	// 3) 已选区间整体拖拽(范围 / 多滑块, 按下点落在首尾滑块之间)。
+	if s.effectiveDraggableTrack() && s.pointInActiveSpan(x, y) {
+		s.beginTrackDrag(hEle, x, y)
+		return 0
+	}
+
+	// 4) 点击轨道: 可编辑时先在点击位置插入新滑块(达到上限 / 间距不足时回落到移动最近滑块)。
+	v := s.pointValue(x, y)
+	if s.effectiveEditable() && s.tryInsertThumb(v) {
+		s.notifyChange()
+		s.beginThumbDrag(hEle, s.active, x, y)
+		return 0
+	}
+	idx := s.nearestMovableThumb(v)
+	if idx < 0 {
+		return 0
+	}
+	s.active = idx
+	if s.setValueAt(idx, v) {
+		s.notifyChange()
+	}
+	s.beginThumbDrag(hEle, idx, x, y)
+	return 0
+}
+
+// beginThumbDrag 开始拖动第 idx 个滑块并捕获鼠标。
+func (s *Slider) beginThumbDrag(hEle int, idx int, x, y int32) {
+	s.active = idx
+	s.drag = idx
+	s.dragDelete = false
+	s.pressX, s.pressY = x, y
+	s.hoverThumb = s.hoverIdxAt(x, y)
 	xc.XEle_SetCapture(hEle, true) // 捕获鼠标, 拖出元素范围也能继续
 	s.Redraw(true)
-	return 0
+	s.syncTooltip()
+}
+
+// beginTrackDrag 开始整段拖拽(已选区间整体平移)。
+func (s *Slider) beginTrackDrag(hEle int, x, y int32) {
+	s.trackDrag = true
+	s.trackMoved = false
+	s.drag = -1
+	s.dragDelete = false
+	s.trackStart = append([]float64(nil), s.values...)
+	s.trackPressFrac = s.pointGeoFrac(x, y)
+	s.hoverThumb = -1
+	xc.XEle_SetCapture(hEle, true)
+	s.syncTooltip()
+	s.Redraw(true)
+}
+
+// trackDragValues 根据当前指针位置计算整段平移后的值数组; 保持跨度、按步进对齐、两端夹进值域。
+func (s *Slider) trackDragValues(x, y int32) ([]float64, bool) {
+	if len(s.trackStart) < 2 {
+		return s.values, false
+	}
+	cur := s.pointGeoFrac(x, y)
+	dv := (cur - s.trackPressFrac) * (s.max - s.min)
+	if s.inverted {
+		dv = -dv
+	}
+	next := sliderShiftRange(s.trackStart, dv, s.min, s.max, s.step)
+	changed := len(next) != len(s.values)
+	if !changed {
+		for i := range next {
+			if math.Abs(next[i]-s.values[i]) > 1e-9 {
+				changed = true
+				break
+			}
+		}
+	}
+	return next, changed
+}
+
+// sliderShiftRange 把整段位移 dv 应用到 start 快照上: 按 step 对齐(step<=0 连续)并
+// 夹住两端(起点不低于 min、终点不高于 max), 保持各滑块相对跨度不变。
+func sliderShiftRange(start []float64, dv, min, max, step float64) []float64 {
+	if len(start) == 0 {
+		return nil
+	}
+	offset := dv
+	if step > 0 {
+		aligned := min + math.Round((start[0]+dv-min)/step)*step
+		offset = aligned - start[0]
+	}
+	lo := min - start[0]
+	hi := max - start[len(start)-1]
+	if hi < lo {
+		hi = lo
+	}
+	if offset < lo {
+		offset = lo
+	} else if offset > hi {
+		offset = hi
+	}
+	out := make([]float64, len(start))
+	for i, v := range start {
+		out[i] = v + offset
+	}
+	return out
 }
 
 func (s *Slider) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-	if s.disabled {
+	if s.disabled || pPt == nil {
+		return 0
+	}
+	x, y := pPt.X, pPt.Y
+	if s.trackDrag {
+		s.updateTrackDragAt(x, y)
 		return 0
 	}
 	if s.drag >= 0 && s.drag < len(s.values) {
-		if s.setValueAt(s.drag, s.pointValue(pPt.X, pPt.Y)) {
-			s.notifyChange()
-		}
-		s.Redraw(true)
+		s.updateDragAt(x, y)
 		return 0
 	}
 	// 未拖动时跟踪滑块 hover(只有指针落在滑块热区才亮光环, 同 shadcn 的 thumb:hover)
-	if idx := s.thumbAt(pPt.X, pPt.Y); idx != s.hoverThumb {
+	idx := s.hoverIdxAt(x, y)
+	if idx != s.hoverThumb {
 		s.hoverThumb = idx
 		s.Redraw(true)
+		s.syncTooltip()
 	}
 	return 0
 }
 
+// updateTrackDragAt 按元素内坐标更新整段平移(元素级与窗口级 MouseMove 共用)。
+func (s *Slider) updateTrackDragAt(x, y int32) {
+	if !s.trackDrag {
+		return
+	}
+	if vals, changed := s.trackDragValues(x, y); changed {
+		s.values = vals
+		s.trackMoved = true
+		s.notifyChange()
+		s.Redraw(true)
+	}
+}
+
+// dragDeleteAt 报告拖动中的滑块在坐标 (x, y) 是否已沿垂直于轨道的方向移出删除阈值。
+// 释放时也要再判一次: 最后一次位移可能随 mouseup 直接到达(没有中间的 MouseMove)，
+// 只靠 MouseMove 更新会漏掉刚好越过阈值的情况。
+func (s *Slider) dragDeleteAt(x, y int32) bool {
+	if s.drag < 0 || s.drag >= len(s.values) {
+		return false
+	}
+	if !s.effectiveEditable() || len(s.values) <= s.minKeepThumbs() || s.thumbDisabled(s.drag) {
+		return false
+	}
+	if s.vertical {
+		return sliderAbs32(x-s.pressX) > sliderDeleteDist
+	}
+	return sliderAbs32(y-s.pressY) > sliderDeleteDist
+}
+
+// updateDragAt 按元素内坐标更新拖动中的滑块(元素级与窗口级 MouseMove 共用):
+// 可编辑模式下沿垂直于轨道的方向拖出超过阈值时进入待删除态(期间不改值)。
+func (s *Slider) updateDragAt(x, y int32) {
+	if s.drag < 0 || s.drag >= len(s.values) {
+		return
+	}
+	del := s.dragDeleteAt(x, y)
+	if del != s.dragDelete {
+		s.dragDelete = del
+		s.Redraw(true)
+		s.syncTooltip()
+	}
+	if s.dragDelete {
+		return
+	}
+	if s.setValueAt(s.drag, s.pointValue(x, y)) {
+		s.notifyChange()
+	}
+	s.hoverThumb = s.hoverIdxAt(x, y)
+	s.Redraw(true)
+	s.syncTooltip()
+}
+
 func (s *Slider) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-	if s.drag >= 0 {
-		s.drag = -1
+	var x, y int32
+	if pPt != nil {
+		x, y = pPt.X, pPt.Y
+	}
+	if s.trackDrag {
+		s.trackDrag = false
+		s.trackStart = nil
 		xc.XEle_SetCapture(hEle, false)
+		s.hoverThumb = s.hoverIdxAt(x, y)
+		if s.trackMoved {
+			s.notifyCommit()
+		}
+		s.trackMoved = false
+		s.Redraw(true)
+		s.syncTooltip()
+		return 0
+	}
+	if s.drag >= 0 {
+		idx := s.drag
+		del := s.dragDelete || s.dragDeleteAt(x, y)
+		s.drag = -1
+		s.dragDelete = false
+		xc.XEle_SetCapture(hEle, false)
+		if del {
+			s.deleteThumbAt(idx, true)
+			return 0
+		}
 		// 松手时滑块停在指针下, 补一次 hover 同步(shadcn 的 thumb:hover 此时仍成立);
 		// 拖动结束如果不再触发 Move/Stay, hoverThumb 还是拖动前的值, 环会直接消失。
-		s.hoverThumb = s.thumbAt(pPt.X, pPt.Y)
+		s.hoverThumb = s.hoverIdxAt(x, y)
 		s.Redraw(true)
+		s.syncTooltip()
 		s.notifyCommit()
 	}
 	return 0
 }
 
 // onKeyDown 键盘交互(radix 语义): 水平 ←→、垂直 ↑↓ 移动一个步进(连续时 ±5%),
-// PageUp/PageDown 移动十步, Home/End 到两端; inverted 时方向键反向。
+// PageUp/PageDown 与 Shift+方向走大步进, Home/End 到两端; inverted 时方向反向;
+// 仅刻度吸附模式下方向键/翻页在 marks、min、max 之间移动; 可编辑时 Delete/Backspace 删除当前滑块。
 func (s *Slider) onKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
-	if s.disabled || len(s.values) == 0 {
+	if s.disabled || !s.keyboard || len(s.values) == 0 {
 		return 0
 	}
 	const (
@@ -309,54 +786,95 @@ func (s *Slider) onKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) in
 		vkDown     = 0x28
 		vkPageUp   = 0x21
 		vkPageDown = 0x22
+		vkBack     = 0x08
+		vkDelete   = 0x2E
 	)
-	step := s.normalStep()
-	if step <= 0 {
+	if wParam == vkBack || wParam == vkDelete {
+		if s.effectiveEditable() && s.deleteThumbAt(s.active, true) {
+			*pbHandled = true
+		}
 		return 0
 	}
-	// Shift+方向键走大步进(对应 Base UI 的 largeStep)。
-	if wapi.GetAsyncKeyState(vkShift) < 0 {
-		step = s.largeStepValue()
+	idx := s.movableActive()
+	if idx < 0 {
+		return 0
 	}
-	large := s.largeStepValue()
+	if s.active != idx {
+		s.active = idx
+		s.Redraw(true)
+		s.syncTooltip()
+	}
+	cur := s.values[idx]
 
-	newV := math.NaN()
+	dir := 0
 	switch wParam {
 	case vkLeft:
 		if !s.vertical {
-			newV = s.values[s.active] - step
+			dir = -1
 		}
 	case vkRight:
 		if !s.vertical {
-			newV = s.values[s.active] + step
+			dir = 1
 		}
 	case vkUp:
 		if s.vertical {
-			newV = s.values[s.active] + step
+			dir = 1
 		}
 	case vkDown:
 		if s.vertical {
-			newV = s.values[s.active] - step
+			dir = -1
 		}
 	case vkPageUp:
-		newV = s.values[s.active] + large
+		dir = 1
 	case vkPageDown:
-		newV = s.values[s.active] - large
-	case vkHome:
-		newV = s.min
-	case vkEnd:
-		newV = s.max
+		dir = -1
 	}
-	if math.IsNaN(newV) {
+	if dir != 0 && s.inverted {
+		dir = -dir
+	}
+
+	snapMode := s.snapMarks && len(s.marks) > 0
+	target := math.NaN()
+	switch wParam {
+	case vkHome:
+		target = s.min
+	case vkEnd:
+		target = s.max
+	default:
+		if dir == 0 {
+			return 0
+		}
+		if snapMode {
+			lower, upper, ok := s.thumbBounds(idx)
+			if !ok {
+				return 0
+			}
+			v, ok := s.nextSnapValue(cur, dir, lower, upper)
+			if !ok {
+				return 0
+			}
+			target = v
+		} else if wParam == vkPageUp || wParam == vkPageDown {
+			target = cur + float64(dir)*s.largeStepValue()
+		} else {
+			step := s.normalStep()
+			if wapi.GetAsyncKeyState(vkShift) < 0 {
+				step = s.largeStepValue()
+			}
+			if step <= 0 {
+				return 0
+			}
+			target = cur + float64(dir)*step
+		}
+	}
+	if math.IsNaN(target) {
 		return 0
 	}
-	if s.inverted && wParam != vkHome && wParam != vkEnd {
-		newV = s.values[s.active] - (newV - s.values[s.active])
-	}
-	if s.setValueAt(s.active, newV) {
+	if s.setValueAtEx(idx, target, !snapMode) {
 		s.Redraw(true)
 		s.notifyChange()
 		s.notifyCommit()
+		s.syncTooltip()
 	}
 	return 0
 }
@@ -398,6 +916,8 @@ func (s *Slider) SetValue(v float64) *Slider {
 	if s.setValueAt(0, v) {
 		s.Redraw(true)
 	}
+	s.layoutAnchors()
+	s.syncTooltip()
 	return s
 }
 
@@ -409,6 +929,7 @@ func (s *Slider) SetValues(vals ...float64) *Slider {
 	}
 	s.values = append([]float64(nil), vals...)
 	s.normalize()
+	s.syncDisabledLen()
 	if s.active >= len(s.values) {
 		s.active = len(s.values) - 1
 	}
@@ -421,6 +942,8 @@ func (s *Slider) SetValues(vals ...float64) *Slider {
 	if s.hoverThumb >= len(s.values) {
 		s.hoverThumb = -1
 	}
+	s.layoutAnchors()
+	s.syncTooltip()
 	s.Redraw(true)
 	return s
 }
@@ -433,6 +956,7 @@ func (s *Slider) SetValueAt(i int, v float64) *Slider {
 	if s.setValueAt(i, v) {
 		s.Redraw(true)
 	}
+	s.syncTooltip()
 	return s
 }
 
@@ -445,10 +969,17 @@ func (s *Slider) SetDisabled(v bool) *Slider {
 	s.Enable(!v)
 	s.EnableFocus(!v)
 	if v {
+		if s.Element != nil && xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+			xc.XEle_SetCapture(s.Handle, false)
+		}
 		s.drag = -1
+		s.dragDelete = false
+		s.trackDrag = false
+		s.trackStart = nil
 		s.hoverThumb = -1
 	}
 	s.Redraw(false)
+	s.syncTooltip()
 	return s
 }
 
@@ -462,6 +993,112 @@ func (s *Slider) SetFieldState(_, disabled bool) {
 
 // FieldDisabled 实现 FieldControl。
 func (s *Slider) FieldDisabled() bool { return s == nil || s.Disabled() }
+
+// SetThumbDisabled 禁用 / 启用指定索引的滑块(对应 antd disabled 数组)。
+// 禁用滑块作为其他滑块的移动边界; 存在禁用滑块时 editable 自动失效。
+func (s *Slider) SetThumbDisabled(index int, disabled bool) *Slider {
+	if s == nil || index < 0 || index >= len(s.values) {
+		return s
+	}
+	for len(s.disabledThumbs) < len(s.values) {
+		s.disabledThumbs = append(s.disabledThumbs, false)
+	}
+	if s.disabledThumbs[index] == disabled {
+		return s
+	}
+	s.disabledThumbs[index] = disabled
+	if disabled {
+		if s.drag == index {
+			s.drag = -1
+			s.dragDelete = false
+			if s.Element != nil && xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+				xc.XEle_SetCapture(s.Handle, false)
+			}
+		}
+		if s.hoverThumb == index {
+			s.hoverThumb = -1
+		}
+	}
+	s.Redraw(true)
+	s.syncTooltip()
+	return s
+}
+
+// ThumbDisabled 报告第 index 个滑块是否被单独禁用。
+func (s *Slider) ThumbDisabled(index int) bool {
+	return s != nil && s.thumbDisabled(index)
+}
+
+// SetMarks 替换刻度标记(对应 antd marks): 越界忽略、按值升序去重; 刻度空间变化时
+// 自动调整元素尺寸并通知父级布局重排。
+func (s *Slider) SetMarks(marks ...SliderMark) *Slider {
+	if s == nil {
+		return s
+	}
+	s.marks = append([]SliderMark(nil), marks...)
+	s.normalizeMarks()
+	s.applyMarkSpace()
+	s.layoutAnchors()
+	s.syncTooltip()
+	s.Redraw(true)
+	return s
+}
+
+// Marks 返回刻度标记的副本(按值升序)。
+func (s *Slider) Marks() []SliderMark {
+	if s == nil {
+		return nil
+	}
+	return append([]SliderMark(nil), s.marks...)
+}
+
+// OnFocus 注册获得焦点时的回调(对应 antd onFocus; 禁用时不触发)。
+func (s *Slider) OnFocus(fn func()) *Slider {
+	if s != nil && fn != nil {
+		s.focusCbs = append(s.focusCbs, fn)
+	}
+	return s
+}
+
+// OnBlur 注册失去焦点时的回调(对应 antd onBlur; 禁用时不触发)。
+func (s *Slider) OnBlur(fn func()) *Slider {
+	if s != nil && fn != nil {
+		s.blurCbs = append(s.blurCbs, fn)
+	}
+	return s
+}
+
+// Focus 把焦点移到滑块(对应 antd focus(); 禁用时不动作)。活动滑块无效或被禁用时
+// 自动落到最近的可移动滑块上。
+func (s *Slider) Focus() *Slider {
+	if s == nil || s.disabled || s.Element == nil || !s.IsEnable() {
+		return s
+	}
+	if idx := s.movableActive(); idx >= 0 && idx != s.active {
+		s.active = idx
+		s.Redraw(false)
+	}
+	if !xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+		return s
+	}
+	xui.FocusElement(s.Handle)
+	return s
+}
+
+// Blur 移除焦点(对应 antd blur(); 只在焦点位于本控件时归还宿主窗口)。
+func (s *Slider) Blur() *Slider {
+	if s == nil || s.Element == nil || !xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+		return s
+	}
+	hWin := xui.HostWindowOf(s.Handle)
+	if hWin == 0 {
+		return s
+	}
+	if xc.XWnd_GetFocusEle(hWin) == s.Handle {
+		xc.XWnd_SetFocusEle(hWin, 0)
+	}
+	return s
+}
 
 // OnChange 注册值变化回调(v 为**第一个**滑块的值), 拖动过程中会连续触发。
 // 多滑块请用 OnValuesChange。为兼容旧 API 保留单值签名。
@@ -509,6 +1146,242 @@ func (s *Slider) notifyCommit() {
 	vals := append([]float64(nil), s.values...)
 	for _, fn := range s.commits {
 		fn(vals)
+	}
+}
+
+// thumbDisabled 报告第 i 个滑块是否被逐滑块禁用(越界返回 false)。
+func (s *Slider) thumbDisabled(i int) bool {
+	return i >= 0 && i < len(s.disabledThumbs) && s.disabledThumbs[i]
+}
+
+// hasDisabledThumb 报告是否存在被逐滑块禁用的滑块。
+func (s *Slider) hasDisabledThumb() bool {
+	for i := range s.values {
+		if s.thumbDisabled(i) {
+			return true
+		}
+	}
+	return false
+}
+
+// syncDisabledLen 让逐滑块禁用标志与 values 数量对齐(不足补 false, 超出截断)。
+func (s *Slider) syncDisabledLen() {
+	if len(s.disabledThumbs) == 0 {
+		return
+	}
+	if len(s.disabledThumbs) < len(s.values) {
+		s.disabledThumbs = append(s.disabledThumbs, make([]bool, len(s.values)-len(s.disabledThumbs))...)
+	} else if len(s.disabledThumbs) > len(s.values) {
+		s.disabledThumbs = s.disabledThumbs[:len(s.values)]
+	}
+}
+
+// minKeepThumbs 是动态增减节点时至少保留的滑块数量。
+func (s *Slider) minKeepThumbs() int {
+	if s.minCount > 1 {
+		return s.minCount
+	}
+	return 1
+}
+
+// effectiveEditable 报告可编辑增减是否生效: 存在任何被禁用的滑块时整体关闭
+// (同 antd: 任一 handle 禁用时 editable 自动禁用)。
+func (s *Slider) effectiveEditable() bool {
+	return s.editable && !s.hasDisabledThumb()
+}
+
+// effectiveDraggableTrack 报告整段拖拽是否生效: 与 editable 互斥(同时开启时忽略整段拖拽),
+// 仅刻度吸附模式与存在禁用滑块时不生效(同 antd/rc)。
+func (s *Slider) effectiveDraggableTrack() bool {
+	return s.draggableTrack && !s.editable && !s.snapMarks && len(s.values) >= 2 && !s.hasDisabledThumb()
+}
+
+// movableActive 返回当前可用于键盘操作的滑块索引: active 有效且未禁用时原样返回,
+// 否则取离 active 最近的可移动滑块(-1 = 全部禁用或没有滑块)。
+func (s *Slider) movableActive() int {
+	n := len(s.values)
+	if n == 0 {
+		return -1
+	}
+	if s.active >= 0 && s.active < n && !s.thumbDisabled(s.active) {
+		return s.active
+	}
+	best, bestD := -1, math.Inf(1)
+	cur := s.min
+	if s.active >= 0 && s.active < n {
+		cur = s.values[s.active]
+	}
+	for i := range s.values {
+		if s.thumbDisabled(i) {
+			continue
+		}
+		if d := math.Abs(s.values[i] - cur); d < bestD {
+			best, bestD = i, d
+		}
+	}
+	return best
+}
+
+// hoverIdxAt 返回截图热区内的可悬停滑块索引(禁用滑块不算悬停)。
+func (s *Slider) hoverIdxAt(x, y int32) int {
+	idx := s.thumbAt(x, y)
+	if idx >= 0 && s.thumbDisabled(idx) {
+		return -1
+	}
+	return idx
+}
+
+// insertIndex 返回新滑块可插入的位置; 与相邻滑块间距小于 minGap 时拒绝。
+func (s *Slider) insertIndex(v float64) (int, bool) {
+	gap := s.minGap()
+	k := sort.SearchFloat64s(s.values, v)
+	if k > 0 && v-s.values[k-1] < gap-1e-9 {
+		return 0, false
+	}
+	if k < len(s.values) && s.values[k]-v < gap-1e-9 {
+		return 0, false
+	}
+	return k, true
+}
+
+// tryInsertThumb 在可编辑模式下按值 v 插入一个新滑块; 成功时更新 active 并返回 true
+// (不触发回调, 由调用方决定 notifyChange / notifyCommit 的时机)。
+func (s *Slider) tryInsertThumb(v float64) bool {
+	if !s.effectiveEditable() || len(s.values) == 0 {
+		return false
+	}
+	if s.maxCount > 0 && len(s.values) >= s.maxCount {
+		return false
+	}
+	v = s.clampRange(v)
+	for _, cur := range s.values {
+		if math.Abs(cur-v) < 1e-9 {
+			return false
+		}
+	}
+	k, ok := s.insertIndex(v)
+	if !ok {
+		return false
+	}
+	s.values = append(s.values, 0)
+	copy(s.values[k+1:], s.values[k:])
+	s.values[k] = v
+	if len(s.disabledThumbs) > 0 {
+		s.disabledThumbs = append(s.disabledThumbs, false)
+		copy(s.disabledThumbs[k+1:], s.disabledThumbs[k:])
+		s.disabledThumbs[k] = false
+	}
+	s.active = k
+	return true
+}
+
+// deleteThumbAt 删除第 i 个滑块(受 minKeepThumbs 限制, 可编辑时生效)。
+// 删除后触发 OnValuesChange, commit 为 true 时再触发 OnValuesCommit。
+func (s *Slider) deleteThumbAt(i int, commit bool) bool {
+	if i < 0 || i >= len(s.values) || !s.effectiveEditable() || len(s.values) <= s.minKeepThumbs() {
+		return false
+	}
+	if s.thumbDisabled(i) {
+		return false
+	}
+	s.values = append(s.values[:i], s.values[i+1:]...)
+	if len(s.disabledThumbs) > i {
+		s.disabledThumbs = append(s.disabledThumbs[:i], s.disabledThumbs[i+1:]...)
+	}
+	next := i - 1
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(s.values) {
+		next = len(s.values) - 1
+	}
+	s.active = next
+	s.drag = -1
+	s.dragDelete = false
+	s.hoverThumb = -1
+	s.notifyChange()
+	if commit {
+		s.notifyCommit()
+	}
+	s.layoutAnchors()
+	s.syncTooltip()
+	s.Redraw(true)
+	return true
+}
+
+// normalizeMarks 过滤越界刻度、按值升序并去重。
+func (s *Slider) normalizeMarks() {
+	if len(s.marks) == 0 {
+		return
+	}
+	out := make([]SliderMark, 0, len(s.marks))
+	for _, m := range s.marks {
+		if m.Value < s.min-1e-9 || m.Value > s.max+1e-9 {
+			continue
+		}
+		out = append(out, m)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Value < out[j].Value })
+	dedup := out[:0]
+	for _, m := range out {
+		if len(dedup) > 0 && math.Abs(dedup[len(dedup)-1].Value-m.Value) < 1e-9 {
+			continue
+		}
+		dedup = append(dedup, m)
+	}
+	s.marks = dedup
+}
+
+// sliderMarkFont 返回刻度标签的字体(12px, 同 text-xs)。
+func sliderMarkFont(t *xui.Theme) int {
+	return xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: 12})
+}
+
+// refreshMarkSpace 计算刻度文字需要的额外空间: 水平在轨道下方留标签高度,
+// 垂直在轨道左侧留最大标签宽度; 没有文字标签时不占空间。
+func (s *Slider) refreshMarkSpace(t *xui.Theme) {
+	hasLabel := false
+	for _, m := range s.marks {
+		if m.Label != "" {
+			hasLabel = true
+			break
+		}
+	}
+	s.markExtraL, s.markExtraB = 0, 0
+	if !hasLabel {
+		return
+	}
+	if s.vertical {
+		f := sliderMarkFont(t)
+		maxW := int32(0)
+		for _, m := range s.marks {
+			if m.Label == "" {
+				continue
+			}
+			if w := xui.TextWidth(m.Label, f); w > maxW {
+				maxW = w
+			}
+		}
+		s.markExtraL = maxW + sliderMarkGap
+		return
+	}
+	s.markExtraB = sliderMarkGap + sliderMarkH
+}
+
+// applyMarkSpace 在刻度变化后重新计算留白并同步元素尺寸。
+func (s *Slider) applyMarkSpace() {
+	s.refreshMarkSpace(xui.Current())
+	if s.Element == nil {
+		return
+	}
+	w := s.baseW + s.markExtraL
+	h := s.baseH + s.markExtraB
+	if w > 0 && h > 0 && (s.GetWidth() != w || s.GetHeight() != h) {
+		s.SetWidth(w)
+		s.SetHeight(h)
+		if p := xc.XWidget_GetParentEle(s.Handle); p != 0 {
+			xc.XEle_AdjustLayout(p)
+		}
 	}
 }
 
@@ -588,34 +1461,51 @@ func (s *Slider) clampRange(v float64) float64 {
 	return v
 }
 
-// setValueAt 写入第 i 个滑块的值: 夹进"相邻滑块的间距"之间并吸附到步进。
-// 返回是否真的发生了变化。
-func (s *Slider) setValueAt(i int, v float64) bool {
+// thumbBounds 返回第 i 个滑块当前可移动的上下界(相邻滑块 + minGap 夹出)。
+func (s *Slider) thumbBounds(i int) (lower, upper float64, ok bool) {
 	if i < 0 || i >= len(s.values) {
-		return false
+		return 0, 0, false
 	}
-	v = s.clampRange(v)
 	gap := s.minGap()
-	lower, upper := s.min, s.max
+	lower, upper = s.min, s.max
 	if i > 0 {
 		lower = s.values[i-1] + gap
 	}
 	if i < len(s.values)-1 {
 		upper = s.values[i+1] - gap
 	}
-	if lower > upper { // 空间不足(值域比间距还小): 保持原值
+	return lower, upper, lower <= upper
+}
+
+// setValueAt 写入第 i 个滑块的值: 夹进"相邻滑块的间距"之间并吸附到步进(或刻度)。
+// 返回是否真的发生了变化。
+func (s *Slider) setValueAt(i int, v float64) bool {
+	return s.setValueAtEx(i, v, true)
+}
+
+// setValueAtEx 是 setValueAt 的带开关版本: doSnap 为 false 时只夹取不吸附
+// (刻度标签点击 / 仅刻度吸附模式下的候选值已对齐, 不能再被步进网格拉走)。
+func (s *Slider) setValueAtEx(i int, v float64, doSnap bool) bool {
+	if i < 0 || i >= len(s.values) {
 		return false
 	}
+	lower, upper, ok := s.thumbBounds(i)
+	if !ok { // 空间不足(值域比间距还小): 保持原值
+		return false
+	}
+	v = s.clampRange(v)
 	if v < lower {
 		v = lower
 	} else if v > upper {
 		v = upper
 	}
-	v = s.snap(v)
-	if v < lower {
-		v = lower
-	} else if v > upper {
-		v = upper
+	if doSnap {
+		v = s.snap(v)
+		if v < lower {
+			v = lower
+		} else if v > upper {
+			v = upper
+		}
 	}
 	if v == s.values[i] {
 		return false
@@ -624,13 +1514,59 @@ func (s *Slider) setValueAt(i int, v float64) bool {
 	return true
 }
 
-// snap 按步进吸附(step <= 0 时原样返回)。
+// snap 按步进吸附(step <= 0 时原样返回); 仅刻度吸附模式下取 marks、min、max 中最近者。
 func (s *Slider) snap(v float64) float64 {
+	if s.snapMarks && len(s.marks) > 0 {
+		v = s.clampRange(v)
+		best := s.clampRange(v)
+		bestD := math.Inf(1)
+		try := func(c float64) {
+			c = s.clampRange(c)
+			if d := math.Abs(v - c); d < bestD {
+				best, bestD = c, d
+			}
+		}
+		try(s.min)
+		try(s.max)
+		for _, m := range s.marks {
+			try(m.Value)
+		}
+		return best
+	}
 	if s.step <= 0 {
 		return v
 	}
 	v = s.min + math.Round((v-s.min)/s.step)*s.step
 	return s.clampRange(v)
+}
+
+// nextSnapValue 仅刻度吸附模式下, 在 marks ∪ {min, max} 中按值轴方向 dir 找下一个候选值,
+// 候选值必须落在 [lower, upper] 内(相邻滑块 / 间距夹出的活动范围)。
+func (s *Slider) nextSnapValue(cur float64, dir int, lower, upper float64) (float64, bool) {
+	if dir == 0 {
+		return 0, false
+	}
+	cands := make([]float64, 0, len(s.marks)+2)
+	cands = append(cands, s.clampRange(s.min), s.clampRange(s.max))
+	for _, m := range s.marks {
+		cands = append(cands, s.clampRange(m.Value))
+	}
+	sort.Float64s(cands)
+	if dir > 0 {
+		for _, c := range cands {
+			if c > cur+1e-9 && c >= lower-1e-9 && c <= upper+1e-9 {
+				return c, true
+			}
+		}
+		return 0, false
+	}
+	for i := len(cands) - 1; i >= 0; i-- {
+		c := cands[i]
+		if c < cur-1e-9 && c >= lower-1e-9 && c <= upper+1e-9 {
+			return c, true
+		}
+	}
+	return 0, false
 }
 
 // geoFrac 把值换算成**几何比例**(水平: 从左到右; 垂直: 从下到上), 已处理 inverted。
@@ -703,15 +1639,72 @@ func sliderAxisSpan(total int32, vertical, edge bool) (start, length int32) {
 	return start, length
 }
 
-// pointValue 把元素客户区坐标换算成值(拖动/点击轨道用)。
-func (s *Slider) pointValue(px, py int32) float64 {
+// railCenterX / railCenterY 返回轨道中线的横 / 纵坐标(元素坐标): 刻度文字占用的留白
+// 只加在一侧(垂直在左、水平在下), 不能直接用元素中心。
+func (s *Slider) railCenterX(rc xc.RECT) int32 {
+	return rc.Left + s.markExtraL + (rc.Right-rc.Left-s.markExtraL)/2
+}
+
+func (s *Slider) railCenterY(rc xc.RECT) int32 {
+	return rc.Top + (rc.Bottom-rc.Top-s.markExtraB)/2
+}
+
+// trackRect 返回轨道矩形与沿轴长度(元素坐标)。轨道沿轴两端内缩 sliderHalo。
+func (s *Slider) trackRect(rc xc.RECT) (track xc.RECT, trackLen int32) {
+	if s.vertical {
+		x := s.railCenterX(rc) - sliderTrackH/2
+		track = xc.RECT{
+			Left:   x,
+			Top:    rc.Top + sliderHalo,
+			Right:  x + sliderTrackH,
+			Bottom: rc.Bottom - sliderHalo,
+		}
+		trackLen = track.Bottom - track.Top
+	} else {
+		y := s.railCenterY(rc) - sliderTrackH/2
+		track = xc.RECT{
+			Left:   rc.Left + sliderHalo,
+			Top:    y,
+			Right:  rc.Right - sliderHalo,
+			Bottom: y + sliderTrackH,
+		}
+		trackLen = track.Right - track.Left
+	}
+	if trackLen < 0 {
+		trackLen = 0
+	}
+	return track, trackLen
+}
+
+// activeInterval 返回已选区间在轨道上的几何比例范围(已排序 f0 <= f1)。
+// included=false 或没有滑块时不激活; 单值模式起点取 startPoint(默认 min), 多滑块取首尾滑块。
+func (s *Slider) activeInterval() (f0, f1 float64, ok bool) {
+	if !s.included || len(s.values) == 0 {
+		return 0, 0, false
+	}
+	if len(s.values) == 1 {
+		start := s.min
+		if s.hasStartPoint {
+			start = s.clampRange(s.startPoint)
+		}
+		f0, f1 = s.geoFrac(start), s.geoFrac(s.values[0])
+	} else {
+		f0, f1 = s.geoFrac(s.values[0]), s.geoFrac(s.values[len(s.values)-1])
+	}
+	if f0 > f1 {
+		f0, f1 = f1, f0
+	}
+	return f0, f1, true
+}
+
+// pointGeoFrac 把元素客户区坐标换算成几何比例(未取值 / 未吸附)。
+func (s *Slider) pointGeoFrac(px, py int32) float64 {
 	start, length := s.axisSpan()
 	if length <= 0 {
-		return s.Value()
+		return 0
 	}
 	var f float64
 	if s.vertical {
-		// 底部 = 0, 顶部 = 1
 		f = float64(start-py) / float64(length)
 	} else {
 		f = float64(px-start) / float64(length)
@@ -721,7 +1714,41 @@ func (s *Slider) pointValue(px, py int32) float64 {
 	} else if f > 1 {
 		f = 1
 	}
+	return f
+}
+
+// pointValue 把元素客户区坐标换算成值(拖动/点击轨道用)。
+func (s *Slider) pointValue(px, py int32) float64 {
+	_, length := s.axisSpan()
+	if length <= 0 {
+		return s.Value()
+	}
+	f := s.pointGeoFrac(px, py)
 	return s.snap(s.clampRange(s.valueOfGeo(f)))
+}
+
+// pointInActiveSpan 报告坐标沿轴是否落在首尾滑块之间的已选区间内(整段拖拽起手用)。
+func (s *Slider) pointInActiveSpan(px, py int32) bool {
+	if len(s.values) < 2 {
+		return false
+	}
+	f0, f1 := s.geoFrac(s.values[0]), s.geoFrac(s.values[len(s.values)-1])
+	if f0 > f1 {
+		f0, f1 = f1, f0
+	}
+	f := s.pointGeoFrac(px, py)
+	return f >= f0-1e-6 && f <= f1+1e-6
+}
+
+// inRailBand 报告坐标是否落在轨道所在的那条带内(不含刻度标签区)。
+func (s *Slider) inRailBand(px, py int32) bool {
+	rc := xc.RECT{Right: s.GetWidth(), Bottom: s.GetHeight()}
+	if s.vertical {
+		cx := s.railCenterX(rc)
+		return px >= cx-sliderHalo && px <= cx+sliderHalo
+	}
+	cy := s.railCenterY(rc)
+	return py >= cy-sliderHalo && py <= cy+sliderHalo
 }
 
 // thumbAxis 返回第 i 个滑块中心沿轴的坐标(水平 = x, 垂直 = y)。
@@ -737,61 +1764,199 @@ func (s *Slider) thumbAxis(i int) int32 {
 	return start + int32(math.Round(f*float64(length)))
 }
 
-// thumbAt 返回指针命中的滑块索引(-1 = 未命中)。热区 = 滑块半径 + 2px,
-// 对应 shadcn 滑块上的 `after:-inset-2`。
+// thumbAt 返回指针命中的滑块索引(-1 = 未命中)。热区是滑块中心 ± (半径 + 2px) 的方形,
+// 对应 shadcn 滑块上的 `after:-inset-2`; 含被禁用的滑块(由调用方决定是否接受)。
 func (s *Slider) thumbAt(px, py int32) int {
 	const pad = sliderThumb/2 + 2
+	rc := xc.RECT{Right: s.GetWidth(), Bottom: s.GetHeight()}
 	best, bestD := -1, pad+1
 	for i := range s.values {
-		var d int32
+		c := s.thumbPoint(rc, i)
+		dx, dy := px-c.X, py-c.Y
+		if dx < 0 {
+			dx = -dx
+		}
+		if dy < 0 {
+			dy = -dy
+		}
+		if dx > pad || dy > pad {
+			continue
+		}
+		d := dx
 		if s.vertical {
-			// 垂直时还要落在元素横向范围内(元素宽本身就窄)
-			if px < 0 || px > s.GetWidth() {
-				continue
-			}
-			d = py - s.thumbAxis(i)
-		} else {
-			d = px - s.thumbAxis(i)
+			d = dy
 		}
-		if d < 0 {
-			d = -d
-		}
-		if d <= pad && (best < 0 || d < bestD) {
+		if best < 0 || d < bestD {
 			best, bestD = i, d
 		}
 	}
 	return best
 }
 
-// nearestThumb 返回值方向上离指针最近的滑块索引(点击轨道跳转用)。
-func (s *Slider) nearestThumb(px, py int32) int {
-	if len(s.values) == 0 {
-		return 0
-	}
-	start, length := s.axisSpan()
-	if length <= 0 {
-		return 0
-	}
-	var f float64
-	if s.vertical {
-		f = float64(start-py) / float64(length)
-	} else {
-		f = float64(px-start) / float64(length)
-	}
-	if f < 0 {
-		f = 0
-	} else if f > 1 {
-		f = 1
-	}
-	v := s.valueOfGeo(f)
-	best := 0
-	bestD := math.Abs(s.values[0] - v)
-	for i := 1; i < len(s.values); i++ {
-		if d := math.Abs(s.values[i] - v); d < bestD {
+// nearestMovableThumb 返回离目标值最近、且不在禁用滑块另一侧的可用滑块索引
+// (-1 = 全部禁用或目标落在被禁用边界隔开的无效段内)。
+func (s *Slider) nearestMovableThumb(v float64) int {
+	best, bestD := -1, math.Inf(1)
+	for i := range s.values {
+		if s.thumbDisabled(i) {
+			continue
+		}
+		lo, hi := s.min, s.max
+		for j := i - 1; j >= 0; j-- {
+			if s.thumbDisabled(j) {
+				lo = s.values[j]
+				break
+			}
+		}
+		for j := i + 1; j < len(s.values); j++ {
+			if s.thumbDisabled(j) {
+				hi = s.values[j]
+				break
+			}
+		}
+		if v < lo-1e-9 || v > hi+1e-9 {
+			continue
+		}
+		if d := math.Abs(s.values[i] - v); d <= bestD {
 			best, bestD = i, d
 		}
 	}
 	return best
+}
+
+// nearestThumb 返回值方向上离指针最近的滑块索引(保留旧名称, 内部走可用滑块口径)。
+func (s *Slider) nearestThumb(px, py int32) int {
+	return s.nearestMovableThumb(s.valueOfGeo(s.pointGeoFrac(px, py)))
+}
+
+func sliderAbs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// sliderMarkGeom 是单个刻度在元素内的几何(刻度短线与标签矩形)。
+type sliderMarkGeom struct {
+	value     float64
+	labelText string
+	tick      xc.RECT
+	label     xc.RECT
+	hasLabel  bool
+	active    bool
+}
+
+// markGeoms 计算全部刻度的绘制几何与命中矩形; 相邻标签重叠时跳过靠后的标签(短线保留)。
+func (s *Slider) markGeoms(rc xc.RECT, t *xui.Theme) []sliderMarkGeom {
+	if len(s.marks) == 0 {
+		return nil
+	}
+	track, trackLen := s.trackRect(rc)
+	f0, f1, hasActive := s.activeInterval()
+	font := sliderMarkFont(t)
+	out := make([]sliderMarkGeom, 0, len(s.marks))
+	for _, m := range s.marks {
+		f := s.geoFrac(m.Value)
+		g := sliderMarkGeom{value: m.Value, labelText: m.Label}
+		g.active = hasActive && f >= f0-1e-9 && f <= f1+1e-9
+		if s.vertical {
+			y := track.Bottom - int32(math.Round(f*float64(trackLen)))
+			g.tick = xc.RECT{Left: track.Left - sliderMarkW - 1, Top: y, Right: track.Left - 1, Bottom: y + 1}
+			if m.Label != "" {
+				lw := xui.TextWidth(m.Label, font)
+				right := rc.Left + s.markExtraL - sliderMarkGap
+				if right > rc.Right {
+					right = rc.Right
+				}
+				left := right - lw
+				if left < rc.Left {
+					left = rc.Left
+				}
+				top := y - sliderMarkH/2
+				if top < rc.Top+1 {
+					top = rc.Top + 1
+				}
+				if top+sliderMarkH > rc.Bottom {
+					top = rc.Bottom - sliderMarkH
+				}
+				g.label = xc.RECT{Left: left, Top: top, Right: right, Bottom: top + sliderMarkH}
+				g.hasLabel = right > left
+			}
+		} else {
+			x := track.Left + int32(math.Round(f*float64(trackLen)))
+			g.tick = xc.RECT{Left: x, Top: track.Bottom, Right: x + 1, Bottom: track.Bottom + sliderMarkW}
+			if m.Label != "" {
+				lw := xui.TextWidth(m.Label, font)
+				top := rc.Bottom - s.markExtraB + sliderMarkGap
+				left := x - lw/2
+				if left < rc.Left {
+					left = rc.Left
+				}
+				if left+lw > rc.Right {
+					left = rc.Right - lw
+				}
+				if left < rc.Left {
+					left = rc.Left
+				}
+				right := left + lw
+				if right > rc.Right {
+					right = rc.Right
+				}
+				g.label = xc.RECT{Left: left, Top: top, Right: right, Bottom: top + sliderMarkH}
+				g.hasLabel = right > left
+			}
+		}
+		out = append(out, g)
+	}
+	// 相邻标签重叠时按位置跳过靠后的标签。
+	var idx []int
+	for i := range out {
+		if out[i].hasLabel {
+			idx = append(idx, i)
+		}
+	}
+	if len(idx) > 1 {
+		if s.vertical {
+			sort.SliceStable(idx, func(a, b int) bool { return out[idx[a]].label.Top < out[idx[b]].label.Top })
+			lastBottom := int32(math.MinInt32)
+			for _, k := range idx {
+				if out[k].label.Top < lastBottom+2 {
+					out[k].hasLabel = false
+					continue
+				}
+				lastBottom = out[k].label.Bottom
+			}
+		} else {
+			sort.SliceStable(idx, func(a, b int) bool { return out[idx[a]].label.Left < out[idx[b]].label.Left })
+			lastRight := int32(math.MinInt32)
+			for _, k := range idx {
+				if out[k].label.Left < lastRight+4 {
+					out[k].hasLabel = false
+					continue
+				}
+				lastRight = out[k].label.Right
+			}
+		}
+	}
+	return out
+}
+
+// markLabelAt 返回坐标命中的刻度标签值(未命中或标签被避让跳过时 ok = false)。
+// 命中判定与 markGeoms 共用同一套矩形, 保证画在哪就点在哪。
+func (s *Slider) markLabelAt(px, py int32) (float64, bool) {
+	if len(s.marks) == 0 {
+		return 0, false
+	}
+	rc := xc.RECT{Right: s.GetWidth(), Bottom: s.GetHeight()}
+	for _, g := range s.markGeoms(rc, xui.Current()) {
+		if !g.hasLabel {
+			continue
+		}
+		if px >= g.label.Left && px < g.label.Right && py >= g.label.Top && py < g.label.Bottom {
+			return g.value, true
+		}
+	}
+	return 0, false
 }
 
 func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
@@ -820,67 +1985,47 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		return c
 	}
 
-	// 轨道几何: 沿轴两端内缩 sliderHalo(与滑块中心的活动范围一致)
-	var track xc.RECT
-	var trackLen int32
-	if s.vertical {
-		x := p.Rc.Left + p.W()/2 - sliderTrackH/2
-		track = xc.RECT{
-			Left:   x,
-			Top:    p.Rc.Top + sliderHalo,
-			Right:  x + sliderTrackH,
-			Bottom: p.Rc.Bottom - sliderHalo,
-		}
-		trackLen = track.Bottom - track.Top
-	} else {
-		y := p.Rc.Top + p.H()/2 - sliderTrackH/2
-		track = xc.RECT{
-			Left:   p.Rc.Left + sliderHalo,
-			Top:    y,
-			Right:  p.Rc.Right - sliderHalo,
-			Bottom: y + sliderTrackH,
-		}
-		trackLen = track.Right - track.Left
-	}
-	if trackLen < 0 {
-		trackLen = 0
-	}
+	track, trackLen := s.trackRect(p.Rc)
 
 	// 轨道: h-1 rounded-full bg-muted
 	p.FillRound(&track, blend(t.Muted), sliderTrackH/2)
 
-	// 已完成区间: 单滑块 = 值域起点到滑块; 多滑块 = 第一个到最后一个(radix 的 Range 语义)。
-	// 起点要用**值域下限的几何位置**, inverted 时它在右端(直接写 0 会把整条点亮)。
-	if len(s.values) > 0 && trackLen > 0 {
-		var f0, f1 float64
-		if len(s.values) == 1 {
-			f0, f1 = s.geoFrac(s.min), s.geoFrac(s.values[0])
+	// 已完成区间: 单滑块 = 起点(startPoint 或 min)到滑块; 多滑块 = 第一个到最后一个
+	// (radix 的 Range 语义); included=false 时不画。起点用**几何比例**换算, inverted 时
+	// 起点在右端也不会把整条点亮。
+	f0, f1, hasActive := s.activeInterval()
+	if hasActive && len(s.values) > 0 && trackLen > 0 && f1 > f0 {
+		var rangeRc xc.RECT
+		if s.vertical {
+			top := track.Bottom - int32(math.Round(f1*float64(trackLen)))
+			bottom := track.Bottom - int32(math.Round(f0*float64(trackLen)))
+			rangeRc = xc.RECT{Left: track.Left, Top: top, Right: track.Right, Bottom: bottom}
 		} else {
-			f0, f1 = s.geoFrac(s.values[0]), s.geoFrac(s.values[len(s.values)-1])
+			left := track.Left + int32(math.Round(f0*float64(trackLen)))
+			right := track.Left + int32(math.Round(f1*float64(trackLen)))
+			rangeRc = xc.RECT{Left: left, Top: track.Top, Right: right, Bottom: track.Bottom}
 		}
-		if f0 > f1 {
-			f0, f1 = f1, f0
-		}
-		if f1 > f0 {
-			var rangeRc xc.RECT
-			if s.vertical {
-				top := track.Bottom - int32(math.Round(f1*float64(trackLen)))
-				bottom := track.Bottom - int32(math.Round(f0*float64(trackLen)))
-				rangeRc = xc.RECT{Left: track.Left, Top: top, Right: track.Right, Bottom: bottom}
-			} else {
-				left := track.Left + int32(math.Round(f0*float64(trackLen)))
-				right := track.Left + int32(math.Round(f1*float64(trackLen)))
-				rangeRc = xc.RECT{Left: left, Top: track.Top, Right: right, Bottom: track.Bottom}
-			}
-			p.FillRound(&rangeRc, blend(t.Primary), sliderTrackH/2)
-		}
+		p.FillRound(&rangeRc, blend(t.Primary), sliderTrackH/2)
+	}
+
+	// 步进点(dots): 仅刻度吸附模式下由 marks 承担刻度, 不再按 step 画点。
+	if s.dots && s.step > 0 && !(s.snapMarks && len(s.marks) > 0) && trackLen > 0 {
+		s.paintDots(p, t, track, trackLen, f0, f1, hasActive, blend)
+	}
+
+	// 刻度标记(marks)
+	if len(s.marks) > 0 {
+		s.paintMarks(p, t, blend)
 	}
 
 	// 逐滑块绘制(hover / 拖动 / 键盘焦点各自带 ring, 过渡走运行时 HoverItem)
 	focusedByKey := st.Focused && !disabled && xui.FocusedByKeyboard()
 	for i := range s.values {
 		center := s.thumbPoint(p.Rc, i)
-		haloOn := !disabled && (s.drag == i || s.hoverThumb == i || (focusedByKey && s.active == i))
+		tdisabled := s.thumbDisabled(i)
+		deleting := s.dragDelete && s.drag == i
+		haloOn := !disabled && !tdisabled && !deleting &&
+			(s.drag == i || s.hoverThumb == i || (focusedByKey && s.active == i))
 		if hv := xui.HoverItem(hEle, int32(i), haloOn); hv > 0 {
 			halo := xc.RECT{
 				Left:   center.X - sliderHalo,
@@ -898,15 +2043,109 @@ func (s *Slider) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			Right:  center.X + sliderThumb/2,
 			Bottom: center.Y + sliderThumb/2,
 		}
-		p.Draw.SetLineWidth(1)
+		white := xui.RGBA(255, 255, 255, 255)
 		// data-disabled:opacity-50 是组级透明: 白底与 border-ring 描边都随整组与 Card
-		// 对半预混(必须不透明, 否则区间会从滑块里透出来), 与轨道/区间保持同一口径。
-		p.Draw.SetBrushColor(uint32(blend(xui.RGBA(255, 255, 255, 255))))
+		// 对半预混(必须不透明, 否则区间会从滑块里透出来)。整体禁用、逐滑块禁用与
+		// 待删除态沿用同一口径的淡化。
+		fill, ring := white, t.Ring
+		if disabled || tdisabled || deleting {
+			fill = white.Mix(t.Card, 0.5)
+			ring = t.Ring.Mix(t.Card, 0.5)
+		}
+		p.Draw.SetLineWidth(1)
+		p.Draw.SetBrushColor(uint32(fill))
 		p.Draw.FillEllipse(&thumb)
-		p.Draw.SetBrushColor(uint32(blend(t.Ring)))
+		p.Draw.SetBrushColor(uint32(ring))
 		p.Draw.DrawEllipse(&thumb)
 	}
 	return 0
+}
+
+// paintDots 在轨道上按步进画圆点(对应 antd dots): 落在已选区间内用激活色,
+// 点过密时按最小像素间距抽稀。
+func (s *Slider) paintDots(p *xui.Painter, t *xui.Theme, track xc.RECT, trackLen int32, f0, f1 float64, hasActive bool, blend func(xui.Color) xui.Color) {
+	span := s.max - s.min
+	if span <= 0 || s.step <= 0 {
+		return
+	}
+	nSteps := int(math.Floor(span/s.step + 1e-9))
+	if nSteps <= 0 {
+		return
+	}
+	gapPx := float64(trackLen) * (s.step / span)
+	stride := 1
+	if gapPx > 0 && gapPx < float64(sliderDotMinGap) {
+		stride = int(math.Ceil(float64(sliderDotMinGap) / gapPx))
+	}
+	inactive := blend(t.MutedForeground.ScaleAlpha(0.4))
+	// 激活点用反色(primary-foreground): 已选轨道本身就是 primary, 同色点会隐形。
+	active := blend(t.PrimaryForeground)
+	half := sliderDotSize / 2
+	cx0 := (track.Left + track.Right) / 2
+	cy0 := (track.Top + track.Bottom) / 2
+	for k := 0; k <= nSteps; k += stride {
+		v := s.min + float64(k)*s.step
+		if v > s.max+1e-9 {
+			break
+		}
+		f := s.geoFrac(s.clampRange(v))
+		var cx, cy int32
+		if s.vertical {
+			cx = cx0
+			cy = track.Bottom - int32(math.Round(f*float64(trackLen)))
+		} else {
+			cx = track.Left + int32(math.Round(f*float64(trackLen)))
+			cy = cy0
+		}
+		rc := xc.RECT{Left: cx - half, Top: cy - half, Right: cx + half, Bottom: cy + half}
+		col := inactive
+		if hasActive && f >= f0-1e-9 && f <= f1+1e-9 {
+			col = active
+		}
+		p.FillRound(&rc, col, half)
+	}
+}
+
+// paintMarks 画刻度短线与刻度文字(对应 antd marks); 落在已选区间内的刻度用激活色。
+func (s *Slider) paintMarks(p *xui.Painter, t *xui.Theme, blend func(xui.Color) xui.Color) {
+	geoms := s.markGeoms(p.Rc, t)
+	if len(geoms) == 0 {
+		return
+	}
+	if f := sliderMarkFont(t); f != 0 {
+		p.Draw.SetFont(f)
+	}
+	tickIdle := blend(t.MutedForeground.ScaleAlpha(0.5))
+	tickActive := blend(t.Foreground.ScaleAlpha(0.6))
+	labelIdle := blend(t.MutedForeground)
+	labelActive := blend(t.Foreground)
+	for _, g := range geoms {
+		tc := tickIdle
+		if g.active {
+			tc = tickActive
+		}
+		sliderFillRect(p, g.tick, tc)
+		if !g.hasLabel || g.labelText == "" {
+			continue
+		}
+		lc := labelIdle
+		if g.active {
+			lc = labelActive
+		}
+		align := xcc.TextAlignFlag_Center
+		if s.vertical {
+			align = xcc.TextAlignFlag_Right
+		}
+		p.Text(g.labelText, &g.label, lc, align|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap|xcc.TextTrimming_EllipsisCharacter)
+	}
+}
+
+func sliderFillRect(p *xui.Painter, rc xc.RECT, color xui.Color) {
+	if color.IsNone() || rc.Right <= rc.Left || rc.Bottom <= rc.Top {
+		return
+	}
+	rf := xc.RECTF{Left: float32(rc.Left), Top: float32(rc.Top), Right: float32(rc.Right), Bottom: float32(rc.Bottom)}
+	p.Draw.FillRectColorF(&rf, uint32(color))
 }
 
 // thumbPoint 返回第 i 个滑块中心的元素坐标(水平 = 轨道中线, 垂直 = 轨道中线)。
@@ -927,7 +2166,7 @@ func (s *Slider) thumbPoint(rc xc.RECT, i int) xc.POINT {
 			length = 0
 		}
 		return xc.POINT{
-			X: rc.Left + (rc.Right-rc.Left)/2,
+			X: s.railCenterX(rc),
 			Y: start - int32(math.Round(f*float64(length))),
 		}
 	}
@@ -942,6 +2181,171 @@ func (s *Slider) thumbPoint(rc xc.RECT, i int) xc.POINT {
 	}
 	return xc.POINT{
 		X: start + int32(math.Round(f*float64(length))),
-		Y: rc.Top + (rc.Bottom-rc.Top)/2,
+		Y: s.railCenterY(rc),
+	}
+}
+
+// ===== 数值 Tooltip =====
+
+// tooltipText 返回第 i 个滑块的提示文本; 空串表示不显示气泡。
+func (s *Slider) tooltipText(i int) string {
+	if i < 0 || i >= len(s.values) {
+		return ""
+	}
+	v := s.values[i]
+	if s.tipFormatter != nil {
+		return s.tipFormatter(v)
+	}
+	// 连续取值会产生很长的小数(如 55.85106...), 默认气泡保留两位小数并去掉末尾 0。
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+}
+
+// tooltipSideForLayout 返回当前布局下的默认气泡方向(水平上方 / 垂直右侧)。
+func (s *Slider) tooltipSideForLayout() TipSide {
+	if s.tipSide != TipAuto {
+		return s.tipSide
+	}
+	if s.vertical {
+		return TipRight
+	}
+	return TipTop
+}
+
+// desiredTooltipThumbs 返回此刻应该显示气泡的滑块索引: 常显模式全部可用滑块,
+// 常隐模式为空; 自动模式只显示当前活动的一个(拖动 > 悬停 > 键盘焦点), 拖整段时不显示。
+func (s *Slider) desiredTooltipThumbs(st xui.State) []int {
+	if s.disabled || st.Disabled || s.tipHidden || len(s.values) == 0 {
+		return nil
+	}
+	showable := func(i int) bool {
+		if i < 0 || i >= len(s.values) || s.thumbDisabled(i) {
+			return false
+		}
+		return s.tooltipText(i) != ""
+	}
+	if s.tipOpenSet {
+		if !s.tipOpen {
+			return nil
+		}
+		out := make([]int, 0, len(s.values))
+		for i := range s.values {
+			if showable(i) {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	if s.trackDrag || s.dragDelete {
+		return nil
+	}
+	idx := -1
+	if s.drag >= 0 {
+		idx = s.drag
+	} else if s.hoverThumb >= 0 {
+		idx = s.hoverThumb
+	} else if st.Focused && xui.FocusedByKeyboard() {
+		idx = s.active
+	}
+	if !showable(idx) {
+		return nil
+	}
+	return []int{idx}
+}
+
+// ensureTipAnchor 按需为第 i 个滑块创建透明的提示锚点元素与独立 Tooltip 实例
+// (每个滑块一个实例, 常显模式下才能同时显示多条气泡)。
+func (s *Slider) ensureTipAnchor(i int) bool {
+	if i < 0 || s.Element == nil {
+		return false
+	}
+	for len(s.tipAnchors) <= i {
+		a := widget.NewElement(0, 0, sliderThumb, sliderThumb, s.Handle)
+		if a == nil {
+			return false
+		}
+		a.EnableBkTransparent(true)
+		a.EnableDrawBorder(false)
+		a.EnableMouseThrough(true)
+		a.EnableFocus(false)
+		a.EnableDrawFocus(false)
+		a.EnableSwitchFocus(false)
+		s.tipAnchors = append(s.tipAnchors, a)
+		s.tips = append(s.tips, NewTooltip())
+		s.tipVisible = append(s.tipVisible, false)
+	}
+	return i < len(s.tipAnchors)
+}
+
+// layoutAnchors 把提示锚点挪到对应滑块中心(锚点 = 滑块外接正方形, 气泡箭头指向中心)。
+func (s *Slider) layoutAnchors() {
+	if len(s.tipAnchors) == 0 || s.Element == nil || !xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+		return
+	}
+	rc := xc.RECT{Right: s.GetWidth(), Bottom: s.GetHeight()}
+	for i, a := range s.tipAnchors {
+		if a == nil || !xc.XC_IsHXCGUI(a.Handle, xcc.XC_ELE) {
+			continue
+		}
+		if i >= len(s.values) {
+			a.Show(false)
+			continue
+		}
+		a.Show(true)
+		c := s.thumbPoint(rc, i)
+		a.SetRectEx(c.X-sliderThumb/2, c.Y-sliderThumb/2, sliderThumb, sliderThumb, false, xcc.AdjustLayout_No)
+	}
+}
+
+// syncTooltip 按当前状态显示 / 隐藏 / 更新数值气泡(位置随锚点, 文案随值)。
+func (s *Slider) syncTooltip() {
+	if s == nil || s.Element == nil || !xc.XC_IsHXCGUI(s.Handle, xcc.XC_ELE) {
+		return
+	}
+	want := s.desiredTooltipThumbs(xui.StateOf(s.Handle))
+	for _, i := range want {
+		if !s.ensureTipAnchor(i) {
+			break
+		}
+	}
+	if len(s.tipAnchors) == 0 {
+		return
+	}
+	s.layoutAnchors()
+	inWant := func(i int) bool {
+		for _, w := range want {
+			if w == i {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range s.tipAnchors {
+		if s.tipVisible[i] && !inWant(i) {
+			if s.tips[i] != nil {
+				s.tips[i].Hide()
+			}
+			s.tipVisible[i] = false
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
+	opts := []TipOption{
+		withTipManual(),
+		WithTipSide(s.tooltipSideForLayout()),
+		WithTipAlign(TipAlignCenter),
+		WithTipOffset(sliderTipOffset),
+	}
+	for _, i := range want {
+		if i < 0 || i >= len(s.tipAnchors) {
+			continue
+		}
+		a, tt := s.tipAnchors[i], s.tips[i]
+		if a == nil || tt == nil || !xc.XC_IsHXCGUI(a.Handle, xcc.XC_ELE) {
+			continue
+		}
+		tt.BindTip(a.Handle, s.tooltipText(i), opts...)
+		tt.Show(a.Handle)
+		s.tipVisible[i] = true
 	}
 }

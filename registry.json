@@ -81,7 +81,7 @@
     },
     "slider": {
       "files": ["slider.go"],
-      "deps": []
+      "deps": ["tooltip"]
     },
     "tabs": {
       "files": ["tabs.go", "textopt.go"],

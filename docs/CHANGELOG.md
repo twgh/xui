@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Slider 补齐刻度 / 数值气泡 / 逐滑块禁用 / 整段拖拽 / 动态增减节点与焦点(2026-12-19)**:
+  - **新增 API**: 刻度 `SliderMark` + `WithSliderMarks` / `SetMarks` / `Marks` / `WithSliderDots` / `WithSliderIncluded` / `WithSliderStartPoint` / `WithSliderSnapMarks`; 数值气泡 `WithSliderTooltipFormatter` / `WithSliderTooltipHide` / `WithSliderTooltipOpen` / `WithSliderTooltipSide`; 键盘与焦点 `WithSliderKeyboard` / `OnFocus` / `OnBlur` / `Focus` / `Blur`; 逐滑块禁用 `WithSliderDisabledThumbs` / `SetThumbDisabled` / `ThumbDisabled`; 范围高级交互 `WithSliderDraggableTrack` / `WithSliderEditable(minCount, maxCount)`.
+  - **实现**: marks 标签在水平滑块下方 / 垂直滑块左侧自动留白并避让重叠, 点击标签把最近可用滑块移到该刻度, 仅刻度吸附模式下拖动 / 点击 / 方向键只落 `marks / min / max`; dots 按 step 画点(过密按 6px 抽稀, 激活点用反色 `primary-foreground`); `included=false` 不画已选区间且 marks / dots 不着激活色; `startPoint` 只改单值模式高亮区间与激活范围。数值气泡复用运行时 Tooltip, 加内部手动锚点模式 `withTipManual()`: 每个滑块一个透明 MouseThrough 锚点子元素 + 独立 Tooltip 实例, 悬停 / 拖动 / 键盘焦点显示当前滑块(默认数值文本保留两位小数), 常显模式同时显示全部可用滑块, 拖整段 / 待删除 / 禁用时收起。`WithSliderKeyboard(false)` 保留聚焦但不响应键盘调值 / 删除。逐滑块禁用按索引作为固定边界, 拖动 / 键盘 / 点击跳转都不越过它, 有禁用滑块时 editable 自动关闭, 全部禁用等价整体禁用。整段拖拽按住首尾滑块之间的已选区间平移(按 step 对齐、两端夹进值域、保持跨度), 与 editable 互斥、仅刻度吸附与禁用滑块下不生效。动态增减节点点击轨道空白插入滑块并直接进入拖动(达 maxCount 后回落到移动最近滑块), 垂直拖出超过 130 逻辑像素或 Delete/Backspace 删除(受 minKeep 限制、删除后焦点落到前一个), 松手与删除各走 `OnValuesChange` / `OnValuesCommit`。另加宿主窗口级 MouseMove 作为悬停兜底(ScrollArea 里的元素收不到元素级 MouseMove), 拖出元素后仍以元素级回调为准并在 `LButtonUp` 用释放点再判一次删除阈值(见 DESIGN-PITFALLS 234 / 235)。
+  - **附带**: demo 表单1 滑动条卡片新增刻度 + 步进点、仅刻度吸附、startPoint / included、逐滑块禁用、范围整体拖拽、动态增减节点、垂直刻度示例; `registry.json` 的 `slider` 闭包补 `tooltip` 依赖; DESIGN-PITFALLS 234 / 235 与 DESIGN.md 第八节索引同步; ANTD-AUDIT Slider 批次 A–D 全部落地。
+  - **验收**: `go build ./...` / `go vet ./...` / `go test ./...` / `GOARCH=386 go build ./...` 全绿(新增 marks 归一 / 刻度吸附 / 单值起点区间 / 禁用边界 / 可编辑插入 / 整段拖拽门槛与位移夹取 / 气泡目标判定单测); demo 表单1 亮 / 暗主题实机验证 —— 刻度标签点击跳值、方向键按刻度吸附跳格、气泡悬停 / 拖动跟随与暗色配色、逐滑块禁用边界、整段拖拽 `20 - 70` → `35 - 85`、可编辑点击新增 `25/45/75` 与垂直拖出删除回到 `25/75`、垂直刻度与右侧气泡; 临时项目逐个 `add slider` 与 `add --all` 后 `go build ./ui` 通过。仍待验收: 150% DPI 像素对照、超长标签窄容器省略、常显气泡多滑块同屏实机定位。
+
 - ✅ **禁用态滑块看起来透明(2026-12-19)**:
   - **现象**: 表单1「垂直(轨道 120) + 提交回调 / 禁用」里的禁用滑动条, 滑块只剩一圈很淡的描边, 深色的已选区间从滑块内部透出来, 像一个空心透明圈.
   - **根因**: 禁用态把轨道 `t.Muted` / 已选区间 `t.Primary` / 滑块白底 / 描边 `t.Ring` 逐层各自加了 50% alpha; 上游 `data-disabled:opacity-50` 是作用在整个 Control 上的组级透明 —— 组内不透明的白底滑块本应完全盖住轨道与区间, 整组再与宿主底色对半合成, 逐层加 alpha 让下层区间从半透明滑块里透出来.

@@ -247,6 +247,107 @@ func buildForm1Page(body *widget.LayoutEle) {
 	st.SetValue(3)
 	st.OnValuesChange(func(vals []float64) { stVal.SetText(strconv.Itoa(int(vals[0] + 0.5))).Redraw() })
 
+	xui.ItemFill(hint(v3.Handle, "刻度 marks + 步进点 dots(点标签跳值; 悬停 / 拖动显示数值气泡, 自定义格式)"))
+	rowMk := xui.HStack(v3.Handle, 40, 8)
+	mk := ui.NewSlider(0, 0, 200, 0, rowMk.Handle,
+		ui.WithSliderStep(10),
+		ui.WithSliderMarks(
+			ui.SliderMark{Value: 0, Label: "0°C"},
+			ui.SliderMark{Value: 25, Label: "25°C"},
+			ui.SliderMark{Value: 50, Label: "50°C"},
+			ui.SliderMark{Value: 75, Label: "75°C"},
+			ui.SliderMark{Value: 100, Label: "100°C"},
+		),
+		ui.WithSliderDots(),
+		ui.WithSliderTooltipFormatter(func(v float64) string { return fmt.Sprintf("%.0f°C", v) }),
+	)
+	xui.ItemWidth(mk, 218)
+	mkVal := ui.NewLabel(0, 0, 40, 0, "30", rowMk.Handle).SetMuted()
+	xui.ItemWidth(mkVal, 40)
+	mk.SetValue(30)
+	mk.OnValuesChange(func(vals []float64) { mkVal.SetText(fmt.Sprintf("%.0f", vals[0])).Redraw() })
+
+	xui.ItemFill(hint(v3.Handle, "仅刻度吸附(step=null): 只能落在 marks / min / max, 方向键按刻度跳"))
+	rowSnap := xui.HStack(v3.Handle, 40, 8)
+	snap := ui.NewSlider(0, 0, 200, 0, rowSnap.Handle,
+		ui.WithSliderMarks(
+			ui.SliderMark{Value: 0, Label: "极慢"},
+			ui.SliderMark{Value: 25, Label: "慢"},
+			ui.SliderMark{Value: 50, Label: "中"},
+			ui.SliderMark{Value: 75, Label: "快"},
+			ui.SliderMark{Value: 100, Label: "极快"},
+		),
+		ui.WithSliderSnapMarks(),
+		ui.WithSliderValues(50),
+	)
+	xui.ItemWidth(snap, 218)
+	snapVal := ui.NewLabel(0, 0, 40, 0, "中", rowSnap.Handle).SetMuted()
+	xui.ItemWidth(snapVal, 40)
+	snap.OnValuesChange(func(vals []float64) {
+		names := map[float64]string{0: "极慢", 25: "慢", 50: "中", 75: "快", 100: "极快"}
+		snapVal.SetText(names[vals[0]]).Redraw()
+	})
+
+	xui.ItemFill(hint(v3.Handle, "单值起点 50(startPoint) / included=false(并列, 不填充轨道)"))
+	rowSp := xui.HStack(v3.Handle, 24, 8)
+	spFrom := ui.NewSlider(0, 0, 100, 0, rowSp.Handle, ui.WithSliderStartPoint(50), ui.WithSliderValues(80))
+	xui.ItemWidth(spFrom, 118)
+	spNoFill := ui.NewSlider(0, 0, 100, 0, rowSp.Handle, ui.WithSliderIncluded(false), ui.WithSliderValues(60))
+	xui.ItemWidth(spNoFill, 118)
+
+	xui.ItemFill(hint(v3.Handle, "逐滑块禁用(中间滑块锁定, 其余滑块不能越过它)"))
+	rowDis := xui.HStack(v3.Handle, 24, 8)
+	disThumb := ui.NewSlider(0, 0, 200, 0, rowDis.Handle,
+		ui.WithSliderValues(20, 50, 80), ui.WithSliderDisabledThumbs(false, true, false))
+	xui.ItemWidth(disThumb, 218)
+	disVal := ui.NewLabel(0, 0, 96, 0, "20/50/80", rowDis.Handle).SetMuted()
+	xui.ItemWidth(disVal, 96)
+	disThumb.OnValuesChange(func(vals []float64) {
+		disVal.SetText(fmt.Sprintf("%.0f/%.0f/%.0f", vals[0], vals[1], vals[2])).Redraw()
+	})
+
+	xui.ItemFill(hint(v3.Handle, "范围整体拖拽(draggableTrack: 按住已选区间平移, 保持跨度)"))
+	rowTr := xui.HStack(v3.Handle, 24, 8)
+	tr := ui.NewSlider(0, 0, 200, 0, rowTr.Handle,
+		ui.WithSliderRangeValue(20, 70), ui.WithSliderStep(5), ui.WithSliderDraggableTrack())
+	xui.ItemWidth(tr, 218)
+	trVal := ui.NewLabel(0, 0, 80, 0, "20 - 70", rowTr.Handle).SetMuted()
+	xui.ItemWidth(trVal, 80)
+	tr.OnValuesChange(func(vals []float64) {
+		trVal.SetText(fmt.Sprintf("%.0f - %.0f", vals[0], vals[1])).Redraw()
+	})
+
+	xui.ItemFill(hint(v3.Handle, "动态增减节点(点击轨道新增 / 垂直拖出或 Delete 删除, 2~4 个)"))
+	rowEd := xui.HStack(v3.Handle, 24, 8)
+	ed := ui.NewSlider(0, 0, 200, 0, rowEd.Handle,
+		ui.WithSliderValues(25, 75), ui.WithSliderStep(5), ui.WithSliderEditable(2, 4))
+	xui.ItemWidth(ed, 218)
+	edVal := ui.NewLabel(0, 0, 120, 0, "25/75", rowEd.Handle).SetMuted()
+	xui.ItemWidth(edVal, 120)
+	ed.OnValuesChange(func(vals []float64) {
+		parts := make([]string, len(vals))
+		for i, v := range vals {
+			parts[i] = fmt.Sprintf("%.0f", v)
+		}
+		edVal.SetText(strings.Join(parts, "/")).Redraw()
+	})
+
+	xui.ItemFill(hint(v3.Handle, "垂直刻度(标签在轨道左侧, 数值气泡默认在右侧)"))
+	rowVM := xui.HStack(v3.Handle, 78, 16)
+	vm := ui.NewSlider(0, 0, 0, 60, rowVM.Handle,
+		ui.WithSliderVertical(),
+		ui.WithSliderStep(10),
+		ui.WithSliderValues(40),
+		ui.WithSliderMarks(
+			ui.SliderMark{Value: 0, Label: "低"},
+			ui.SliderMark{Value: 50, Label: "中"},
+			ui.SliderMark{Value: 100, Label: "高"},
+		),
+	)
+	vmVal := ui.NewLabel(0, 0, 48, 0, "40", rowVM.Handle).SetMuted()
+	xui.ItemWidth(vmVal, 48)
+	vm.OnValuesChange(func(vals []float64) { vmVal.SetText(fmt.Sprintf("%.0f", vals[0])).Redraw() })
+
 	// ---- 右列 3: 标签输入 ----
 	_, vt := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "标签输入", vt.Handle))
