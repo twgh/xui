@@ -114,6 +114,7 @@ const (
 	tpPad      int32 = 12
 	tpGap      int32 = 8
 	tpItemH    int32 = 28
+	tpItemTop  int32 = 7 // 首项顶部内缩 = 内边距 4 + 3(实测 ListBox)
 	tpGapY     int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
 	tpLineStep int32 = tpItemH + 1
 
@@ -192,7 +193,9 @@ type tpColumn struct {
 	x         int32
 	progPos   int32 // 最近一次程序化滚动落点(区分用户滚动, 见 onColumnScroll)
 	progValid bool
-	hoverIdx  int // 组件自己跟踪的悬停项(与预览同源, 不依赖原生条目的 Stay 状态)
+	hoverIdx  int   // 组件自己跟踪的悬停项(与预览同源, 不依赖原生条目的 Stay 状态)
+	itemL     int32 // 条目矩形左右边界(ListBox 客户区坐标, 取自 DrawItem 的 RcItem)
+	itemR     int32
 }
 
 // tpDisabledSet 是缓存下来的当前禁用项集合.
@@ -922,7 +925,7 @@ func tpItemAtY(y, scroll int32, n int) int {
 		return -1
 	}
 	contentY := y + scroll
-	top := int32(7)
+	top := tpItemTop
 	bottom := top + int32(n)*tpLineStep - 1
 	if contentY < 0 || contentY > bottom {
 		return -1
@@ -935,6 +938,38 @@ func tpItemAtY(y, scroll int32, n int) int {
 		row = n - 1
 	}
 	return row
+}
+
+// updateColumnHover 按列局部坐标(x, y 为 ListBox 客户区坐标)刷新该列的悬停项与
+// 悬停预览. 纵向沿用 tpItemAtY(行缝归到最近一项, 上下移动不闪); 横向只认
+// DrawItem 记录的条目矩形(列内边距 / 滚动条 / 列间空隙都不算悬停 —— 否则光标
+// 从格子横向移出一些后高亮还挂着). 不用 HitTestOffset 探横向: 它按整点重算条目,
+// 会把行缝 / 滚动偏移的偶发 -1 带回来, 预览又会在黑灰之间闪.
+func (t *TimePicker) updateColumnHover(col *tpColumn, x, y int32) {
+	if col == nil || col.lb == nil {
+		return
+	}
+	idx := -1
+	if n := len(col.shown); n > 0 {
+		idx = tpItemAtY(y, col.lb.GetViewPosV(), n)
+		if idx >= 0 && (col.itemR <= col.itemL || x < col.itemL || x >= col.itemR) {
+			idx = -1
+		}
+	}
+	if idx != col.hoverIdx {
+		col.hoverIdx = idx
+		col.lb.Redraw(false)
+	}
+	if t.preview {
+		if idx >= 0 && idx < len(col.shown) {
+			opt := col.shown[idx]
+			if !t.optionDisabled(col.kind, opt.Value) {
+				t.setPreviewValue(col.kind, opt.Value)
+				return
+			}
+		}
+	}
+	t.clearPreview()
 }
 
 // ===== 内部状态 =====
@@ -1296,6 +1331,42 @@ func (t *TimePicker) ensurePopup() bool {
 		}
 		t.syncColumnItems(col, false)
 	}
+	// 原生 ListBox 的元素级 MouseLeave 不可靠(见 DESIGN 第八节 21): 光标从格子
+	// 横向移出到列间空隙 / 弹层空白时可能收不到 MouseLeave, 悬停高亮和预览会残留.
+	// 窗口级 MouseMove 只做"收口": 按停留元素判断是否还在任一列里(不含列滚动条),
+	// 不在就清掉; 列内的刷新仍归 ListBox 自己的 MouseMove(用同一套客户区坐标),
+	// 不要在窗口级用换算坐标再算一遍 —— 两边差 1px 会互相清/设, 预览就会闪.
+	panel.win.AddEvent_MouseMove(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+		stay := xc.XWnd_GetStayEle(hWindow)
+		onCol := false
+		if stay > 0 {
+			for _, col := range t.columns {
+				if col == nil || col.lb == nil {
+					continue
+				}
+				h := col.lb.Handle
+				if stay != h && !xc.XEle_IsChildEle(h, stay) {
+					continue
+				}
+				if sb := col.lb.GetScrollBarVObj(); sb != nil && sb.Handle > 0 &&
+					(stay == sb.Handle || xc.XEle_IsChildEle(sb.Handle, stay)) {
+					continue
+				}
+				onCol = true
+				break
+			}
+		}
+		if !onCol {
+			t.resetColumnHover()
+			t.clearPreview()
+		}
+		return 0
+	})
+	panel.win.AddEvent_MouseLeave(func(hWindow int, pbHandled *bool) int {
+		t.resetColumnHover()
+		t.clearPreview()
+		return 0
+	})
 	if footLay.totalH > 0 {
 		t.createFooter(body, cw, tpPad+tpListH, footLay.totalH)
 	}
@@ -1578,6 +1649,7 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 			return 0
 		}
 		opt := col.shown[idx]
+		col.itemL, col.itemR = pItem.RcItem.Left, pItem.RcItem.Right
 		h, m, s := t.effectiveHMS()
 		disabledOpt := t.optionDisabled(col.kind, opt.Value)
 		// 禁用项不高亮(当前值本身是禁用项 / 空态基准落空时) —— 否则禁用行会画成深色选中.
@@ -1649,24 +1721,10 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		if t.syncing {
 			return 0
 		}
-		// 不用 HitTestOffset / 原生 NState: 指针落在两行之间 1px 的行缝时前者返回 -1、
-		// 后者没有高亮, 预览会被清掉再亮起(上下移动闪烁), 或出现"预览换了项但没高亮".
-		// 这里用 tpItemAtY 把行缝归到最近一项(同月历格子), 预览与条目高亮共用该索引.
-		idx := tpItemAtY(pPt.Y, lb.GetViewPosV(), len(col.shown))
-		if idx != col.hoverIdx {
-			col.hoverIdx = idx
-			lb.Redraw(false)
-		}
-		if t.preview {
-			if idx >= 0 && idx < len(col.shown) {
-				opt := col.shown[idx]
-				if !t.optionDisabled(col.kind, opt.Value) {
-					t.setPreviewValue(col.kind, opt.Value)
-					return 0
-				}
-			}
-		}
-		t.clearPreview()
+		// 不用原生 NState: 原生条目高亮不含行缝, 指针落在两行之间 1px 的缝上时
+		// NState 消失而预览已换成相邻项, 会出现"预览变灰、却没有高亮"的错位.
+		// 统一由 updateColumnHover 计算悬停项, 预览与条目高亮同源.
+		t.updateColumnHover(col, pPt.X, pPt.Y)
 		return 0
 	})
 	lb.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
