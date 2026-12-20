@@ -555,7 +555,7 @@ func buildForm4Page(body *widget.LayoutEle) {
 		tpPreviewVal.SetText("当前: " + tpPreview.Text()).Redraw()
 	})
 
-	xui.ItemFill(hint(v18.Handle, "键盘 / 焦点: Tab 聚焦后 Enter 开层, ↑↓ 换项, ←→ / Tab 切列, Esc 关闭并归还焦点"))
+	xui.ItemFill(hint(v18.Handle, "键盘 / 焦点: Tab 聚焦后 Enter 开层, ↑↓ 换项, ←→ / Tab 切列, Enter 关闭弹层, Esc 关闭并归还焦点"))
 	tpKey := ui.NewTimePicker(0, 0, 0, 0, v18.Handle,
 		ui.WithTimePickerValue(9, 30))
 	xui.ItemFill(tpKey)
@@ -572,6 +572,24 @@ func buildForm4Page(body *widget.LayoutEle) {
 	})
 	tpKey.OnChange(func(h, m int) {
 		tpKeyVal.SetText(fmt.Sprintf("状态: 弹层打开 · %s (Hour=%d)", tpKey.Text(), tpKey.Hour())).Redraw()
+	})
+
+	xui.ItemFill(hint(v18.Handle, "页脚关闭按钮(closeButton): 点「关闭」/ 双击同一项 / Enter 关闭弹层(选值已即时生效, 按钮只关层不提交)"))
+	tpClose := ui.NewTimePicker(0, 0, 0, 0, v18.Handle,
+		ui.WithTimePickerValue(9, 30),
+		ui.WithTimePickerCloseButton())
+	xui.ItemFill(tpClose)
+	tpCloseVal := ui.NewLabel(0, 0, 0, 0, "当前: "+tpClose.Text(), v18.Handle).SetMuted()
+	xui.ItemFill(tpCloseVal)
+	tpClose.OnChange(func(h, m int) {
+		tpCloseVal.SetText("当前: " + tpClose.Text()).Redraw()
+	})
+	tpClose.OnOpenChange(func(open bool) {
+		state := "关闭"
+		if open {
+			state = "打开"
+		}
+		tpCloseVal.SetText("当前: " + tpClose.Text() + " · " + state).Redraw()
 	})
 
 	xui.ItemFill(hint(v18.Handle, "滚动即改变(changeOnScroll): 滚轮滚动列落稳后取中心项写值并回调, 弹层保持打开"))

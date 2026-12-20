@@ -28,6 +28,7 @@ import (
 //     bg-primary + 文字 primary-foreground, 悬停 bg-accent(150ms 过渡), 禁用项置灰;
 //     点击 / 键盘选中即回写触发区并回调 OnChange, 弹层保持打开(继续改另一列);
 //     点外部 / ESC 关闭, ESC 关闭后焦点归还触发区;
+//     双击同一选项 / Enter / 页脚可选「关闭」项关闭弹层并归还焦点;
 //   - 步长(WithTimePickerHourStep / MinuteStep / SecondStep): 列只列步长的倍数;
 //   - 禁用时间(WithTimePickerDisabledTime): 按当前时 / 分 / 秒动态返回各列禁用项,
 //     默认置灰不可选、不高亮、键盘跳过; WithTimePickerHideDisabledOptions 直接从列中移除;
@@ -44,6 +45,8 @@ import (
 //
 // 为什么不做"确定按钮": shadcn 的 popover 语义是选择即生效, 选完继续留在弹层里改
 // 更顺手; 需要确认交底时用 OnChange 回调即可.
+//
+// 页脚可选的「关闭」项不是确定按钮: 选值在点选时已生效, 它只关闭弹层、不提交不暂存值.
 type TimePicker struct {
 	*widget.Element
 
@@ -56,38 +59,40 @@ type TimePicker struct {
 	disabled             bool
 	size                 SelectSize
 
-	onChange       func(hour, minute int)
-	onClear        func()
-	onOpen         func(open bool)
-	onFocus        func()
-	onBlur         func()
-	disabledTime   func(hour, minute, second int) (hours, minutes, seconds []int)
-	formats        []string
-	twelve         bool
-	hourStep       int
-	minuteStep     int
-	secondStep     int
-	hideDisabled   bool
-	hasOpenValue   bool
-	openValue      [3]int
-	preview        bool
-	previewOn      bool
-	previewH       int
-	previewM       int
-	previewS       int
-	footer         []CalendarFooterItem
-	footerItems    []CalendarFooterItem
-	footerEle      *widget.Element
-	footHover      int
-	showNow        bool
-	changeOnScroll bool
-	defaultOpen    bool
-	side           PopoverSide
-	align          PopoverAlign
-	sideSet        bool
-	alignSet       bool
-	hover          bool
-	hoverClear     bool
+	onChange        func(hour, minute int)
+	onClear         func()
+	onOpen          func(open bool)
+	onFocus         func()
+	onBlur          func()
+	disabledTime    func(hour, minute, second int) (hours, minutes, seconds []int)
+	formats         []string
+	twelve          bool
+	hourStep        int
+	minuteStep      int
+	secondStep      int
+	hideDisabled    bool
+	hasOpenValue    bool
+	openValue       [3]int
+	openBase        [3]int // 空态实际基准(默认打开值落进禁用集合时顺延后的可用时间)
+	preview         bool
+	previewOn       bool
+	previewH        int
+	previewM        int
+	previewS        int
+	footer          []CalendarFooterItem
+	footerItems     []CalendarFooterItem
+	footerEle       *widget.Element
+	footHover       int
+	showNow         bool
+	showCloseButton bool
+	changeOnScroll  bool
+	defaultOpen     bool
+	side            PopoverSide
+	align           PopoverAlign
+	sideSet         bool
+	alignSet        bool
+	hover           bool
+	hoverClear      bool
 
 	layout   string // 显示布局(第一个 format, 空则按 12 小时制给默认)
 	use12    bool   // 12 小时制显示(WithTimePicker12Hours 或布局里的 03 / PM token)
@@ -96,7 +101,8 @@ type TimePicker struct {
 	columns   []*tpColumn
 	activeCol int
 	dis       tpDisabledSet
-	syncing   bool // 重建列 / 程序化滚动期间屏蔽点击与滚动回调
+	syncing   bool       // 重建列 / 程序化滚动期间屏蔽点击与滚动回调
+	lastClick tpClickRec // 双击关闭: 上一次点选的列 / 选项值 / 时间
 
 	panel *popoverPanel
 }
@@ -128,7 +134,28 @@ const (
 	tpFootPadBot int32 = 6
 	tpFootGap    int32 = 8
 	tpFootRowGap int32 = 4
+
+	// 双击关闭窗口(与 Cascader changeOnSelect 父项双击同口径): 500ms 内再次点到
+	// 同一列的同一项 = 关闭弹层(选值在第一次点击时已生效).
+	tpDblClickWindow = 500 * time.Millisecond
 )
+
+// tpClickRec 记录列里上一次点选的项, 用来判断"双击同一项"关闭.
+type tpClickRec struct {
+	at  time.Time
+	col int
+	val int
+}
+
+// hit 记录本次点选并报告是否与上一次构成双击(同一列同一项且间隔不超过 tpDblClickWindow).
+func (c *tpClickRec) hit(col, val int, now time.Time) bool {
+	dbl := col == c.col && val == c.val && !c.at.IsZero() && now.Sub(c.at) <= tpDblClickWindow
+	c.at, c.col, c.val = now, col, val
+	return dbl
+}
+
+// reset 清掉上一次点选(关闭 / 重开弹层), 避免跨开合误判双击.
+func (c *tpClickRec) reset() { *c = tpClickRec{col: -1} }
 
 // hover 过渡键(按 owner 分组, 不与其它组件撞车).
 const (
@@ -314,6 +341,19 @@ func WithTimePickerShowNow() TimePickerOption {
 	return func(t *TimePicker) { t.showNow = true }
 }
 
+// WithTimePickerCloseButton 在页脚显示「关闭」项(默认不显示, 与此刻 / 清空同样式).
+// 选值在点选时已即时生效, 这一项本质是关闭弹层、焦点归还触发区, 并不提交或暂存值
+// —— 所以文案用"关闭"而不用"确定", 避免被误解为"点了才算选中".
+func WithTimePickerCloseButton(on ...bool) TimePickerOption {
+	return func(t *TimePicker) {
+		if len(on) == 0 {
+			t.showCloseButton = true
+			return
+		}
+		t.showCloseButton = on[0]
+	}
+}
+
 // WithTimePickerOpenValue 设置未选值时打开面板的列定位 / 高亮(对应 defaultOpenValue):
 // 只影响无值打开时的显示, 不写值、不回调; 有值时始终以当前值为准.
 func WithTimePickerOpenValue(hour, minute, second int) TimePickerOption {
@@ -340,6 +380,7 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 		activeCol:   -1,
 		footHover:   -1,
 	}
+	t.lastClick.reset()
 	for _, o := range opts {
 		o(t)
 	}
@@ -621,6 +662,7 @@ func (t *TimePicker) Open() *TimePicker {
 		return t
 	}
 	t.clearPreview()
+	t.lastClick.reset()
 	if len(t.columns) > 0 {
 		t.activeCol = 0
 	} else {
@@ -897,25 +939,42 @@ func tpItemAtY(y, scroll int32, n int) int {
 
 // ===== 内部状态 =====
 
-// effectiveHMS 返回列选中态 / 禁用计算使用的时间: 未设置时用默认打开值(缺省 00:00:00).
+// effectiveHMS 返回列选中态 / 禁用计算使用的时间: 未设置时用空态基准(默认打开值,
+// 缺省 00:00:00; 落进禁用集合时顺延到最近可选值, 见 rebuildDisabled).
 func (t *TimePicker) effectiveHMS() (h, m, s int) {
 	if t.empty {
-		if t.hasOpenValue {
-			return t.openValue[0], t.openValue[1], t.openValue[2]
-		}
-		return 0, 0, 0
+		return t.openBase[0], t.openBase[1], t.openBase[2]
 	}
 	return t.hour, t.minute, t.second
 }
 
-// rebuildDisabled 按当前有效时间刷新禁用项缓存.
+// rebuildDisabled 按当前有效时间刷新禁用项缓存; 空态下同时算出 openBase ——
+// 默认打开值(缺省 00:00:00)若落进 disabledTime 的禁用集合, 顺延到最近可选的时 / 分 / 秒:
+// 否则空态打开会把禁用项画成选中, 点其他列时还会把这个禁用值当基准写进结果
+// (例: 禁用 0-7 点, 清空后重开点分钟会得到 00:xx).
 func (t *TimePicker) rebuildDisabled() {
 	t.dis = tpDisabledSet{}
+	if t.empty {
+		h, m, s := 0, 0, 0
+		if t.hasOpenValue {
+			h, m, s = t.openValue[0], t.openValue[1], t.openValue[2]
+		}
+		if t.disabledTime != nil {
+			var hs, ms, ss []int
+			h, m, s, hs, ms, ss = tpSnapEnabled(t.disabledTime, h, m, s)
+			t.fillDisabled(hs, ms, ss)
+		}
+		t.openBase = [3]int{h, m, s}
+		return
+	}
 	if t.disabledTime == nil {
 		return
 	}
-	h, m, s := t.effectiveHMS()
-	hs, ms, ss := t.disabledTime(h, m, s)
+	hs, ms, ss := t.disabledTime(t.hour, t.minute, t.second)
+	t.fillDisabled(hs, ms, ss)
+}
+
+func (t *TimePicker) fillDisabled(hs, ms, ss []int) {
 	for _, v := range hs {
 		if v >= 0 && v < 24 {
 			t.dis.hours[v] = true
@@ -931,6 +990,44 @@ func (t *TimePicker) rebuildDisabled() {
 			t.dis.seconds[v] = true
 		}
 	}
+}
+
+// tpNextEnabled 在 [0, limit) 里从 start 起顺延(到末尾回绕)找第一个未禁用的值;
+// 全部被禁用时返回 start, 保持原值.
+func tpNextEnabled(dis []int, start, limit int) int {
+	for i := 0; i < limit; i++ {
+		v := (start + i) % limit
+		ok := true
+		for _, d := range dis {
+			if d == v {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return v
+		}
+	}
+	return start
+}
+
+// tpSnapEnabled 把基准时间各分量顺延到未禁用值; 时变了要重问回调(disabledMinutes
+// 依赖已选小时), 分变了同理; 返回顺延后的时间与最终对应的禁用列表.
+func tpSnapEnabled(fn func(h, m, s int) (hours, minutes, seconds []int), h, m, s int) (int, int, int, []int, []int, []int) {
+	hs, ms, ss := fn(h, m, s)
+	if nh := tpNextEnabled(hs, h, 24); nh != h {
+		h = nh
+		hs, ms, ss = fn(h, m, s)
+	}
+	if nm := tpNextEnabled(ms, m, 60); nm != m {
+		m = nm
+		hs, ms, ss = fn(h, m, s)
+	}
+	if ns := tpNextEnabled(ss, s, 60); ns != s {
+		s = ns
+		hs, ms, ss = fn(h, m, s)
+	}
+	return h, m, s, hs, ms, ss
 }
 
 // optionDisabled 报告某列某个候选项当前是否被禁用.
@@ -1114,6 +1211,15 @@ func (t *TimePicker) setNow() {
 	}
 }
 
+// closeByUser 是「关闭」按钮 / 双击同一项 / Enter 的关闭动作: 选值在点选时已即时
+// 生效, 这里只关闭弹层并把焦点归还触发区.
+func (t *TimePicker) closeByUser() {
+	if t.panel != nil && t.panel.IsOpen() {
+		t.panel.Hide()
+	}
+	t.focusTrigger()
+}
+
 // ===== 悬停预览 =====
 
 func (t *TimePicker) setPreviewValue(kind tpColKind, val int) {
@@ -1205,10 +1311,12 @@ func (t *TimePicker) ensurePopup() bool {
 			}
 		}
 	}
-	// 弹层被关掉(点外部 / ESC / 点"清空"): 触发区的"打开中"底色要跟着褪回去.
+	// 弹层被关掉(点外部 / ESC / 点"清空" / 点"关闭"): 触发区的"打开中"底色要跟着褪回去.
 	panel.OnHide = func() {
 		t.clearPreview()
 		t.resetColumnHover()
+		t.lastClick.reset()
+		t.footHover = -1
 		t.activeCol = -1
 		if t.Element != nil {
 			t.Redraw(false)
@@ -1231,18 +1339,21 @@ func (t *TimePicker) popupWidth(nCols int) int32 {
 	return tpPad*2 + int32(nCols)*tpColW + int32(nCols-1)*tpGap
 }
 
-// buildFooterItems 合成页脚项: 自定义项 + "此刻" + "清空"(旧 Clearable).
+// buildFooterItems 合成页脚项: 自定义项 + "此刻" + "清空"(旧 Clearable) + 可选"关闭".
 func (t *TimePicker) buildFooterItems() {
 	if len(t.footerItems) > 0 {
 		return
 	}
-	items := make([]CalendarFooterItem, 0, len(t.footer)+2)
+	items := make([]CalendarFooterItem, 0, len(t.footer)+3)
 	items = append(items, t.footer...)
 	if t.showNow {
 		items = append(items, CalendarFooterItem{Text: "此刻", OnClick: func() { t.setNow() }})
 	}
 	if t.clearable {
 		items = append(items, CalendarFooterItem{Text: "清空", OnClick: func() { t.Clear() }})
+	}
+	if t.showCloseButton {
+		items = append(items, CalendarFooterItem{Text: "关闭", OnClick: func() { t.closeByUser() }})
 	}
 	t.footerItems = items
 }
@@ -1468,8 +1579,9 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		}
 		opt := col.shown[idx]
 		h, m, s := t.effectiveHMS()
-		isSel := tpColumnValue(col.kind, h, m, s, t.use12) == opt.Value
 		disabledOpt := t.optionDisabled(col.kind, opt.Value)
+		// 禁用项不高亮(当前值本身是禁用项 / 空态基准落空时) —— 否则禁用行会画成深色选中.
+		isSel := !disabledOpt && tpColumnValue(col.kind, h, m, s, t.use12) == opt.Value
 		// 悬停高亮用组件自己跟踪的 hoverIdx(与预览同源), 不用原生 NState:
 		// 原生条目高亮不含行缝, 指针落在两行之间的 1px 缝上时 NState 消失,
 		// 而预览已按 tpItemAtY 换成相邻项, 会出现"预览变灰、却没有高亮"的错位.
@@ -1527,6 +1639,10 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 			return 0
 		}
 		t.applyOption(col, opt, false)
+		// 双击同一项关闭弹层: 两次单击都已即时生效(第二次值没变不重复回调 OnChange).
+		if t.lastClick.hit(col.idx, opt.Value, time.Now()) {
+			t.closeByUser()
+		}
 		return 0
 	})
 	lb.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
@@ -1712,7 +1828,8 @@ func (t *TimePicker) handleKey(wParam uintptr) bool {
 		t.moveEdge(true)
 		return true
 	case xcc.VK_Enter:
-		// 选择已即时生效, Enter 只确认当前值, 不让窗口默认处理.
+		// 选值已即时生效; Enter 关闭弹层, 焦点归还触发区.
+		t.closeByUser()
 		return true
 	}
 	return false

@@ -1,6 +1,9 @@
 package ui
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func tpKindsEqual(a, b []tpColKind) bool {
 	if len(a) != len(b) {
@@ -228,6 +231,7 @@ func TestTPApplyOption(t *testing.T) {
 	col := &tpColumn{kind: tpColMinute, opts: tpBuildOptions(tpColMinute, false, 1)}
 	col.shown = col.opts
 	tp.columns = []*tpColumn{col}
+	tp.rebuildDisabled() // 空态基准(openBase)在打开弹层 / 值变化时由 rebuildDisabled 算出
 	tp.applyOption(col, col.shown[45], false)
 	if tp.Empty() || tp.Hour() != 10 || tp.Minute() != 45 || tp.Second() != 30 {
 		t.Fatalf("applied = %v %d:%d:%d, want false 10:45:30", tp.Empty(), tp.Hour(), tp.Minute(), tp.Second())
@@ -307,5 +311,69 @@ func TestTPTextRight(t *testing.T) {
 	// 32 高(按钮 24): 只扣 6+24+4, 不再叠加 8px 外边距的冗余.
 	if got := tpTextRight(200, 32, true); got != 200-6-24-4 {
 		t.Fatalf("h=32 shown clear right=%d", got)
+	}
+}
+
+func TestTPClickRec(t *testing.T) {
+	var c tpClickRec
+	c.reset()
+	t0 := time.Unix(1000, 0)
+	if c.hit(0, 30, t0) {
+		t.Fatal("首次点击不应算双击")
+	}
+	if !c.hit(0, 30, t0.Add(200*time.Millisecond)) {
+		t.Fatal("同列同项 200ms 内应算双击")
+	}
+	if c.hit(0, 31, t0.Add(900*time.Millisecond)) {
+		t.Fatal("切换到不同项不应算双击")
+	}
+	if c.hit(1, 31, t0.Add(950*time.Millisecond)) {
+		t.Fatal("切到不同列不应算双击")
+	}
+	if c.hit(1, 31, t0.Add(1500*time.Millisecond)) {
+		t.Fatal("超过 500ms 窗口不应算双击")
+	}
+	c.reset()
+	if c.hit(1, 31, t0.Add(1550*time.Millisecond)) {
+		t.Fatal("reset 后首次点击不应算双击")
+	}
+}
+
+func TestTPSnapEnabled(t *testing.T) {
+	// 禁用 00-07 与 19-23 点, 且 08 点的分钟 0/15/30/45 也禁: 默认 00:00 应顺延到 08:01.
+	fn := func(h, m, s int) ([]int, []int, []int) {
+		hours := []int{0, 1, 2, 3, 4, 5, 6, 7, 19, 20, 21, 22, 23}
+		mins := []int{30, 45}
+		if h == 8 {
+			mins = []int{0, 15, 30, 45}
+		}
+		return hours, mins, nil
+	}
+	h, m, s, hs, ms, ss := tpSnapEnabled(fn, 0, 0, 0)
+	if h != 8 || m != 1 || s != 0 {
+		t.Fatalf("snap 00:00:00 -> %02d:%02d:%02d, want 08:01:00", h, m, s)
+	}
+	if len(hs) != 13 || len(ms) != 4 || len(ss) != 0 {
+		t.Fatalf("返回禁用列表应来自最终基准 08:01, got h=%v m=%v s=%v", hs, ms, ss)
+	}
+	// 基准本身可用(09:15:00)时保持不动.
+	if h, m, s, _, _, _ = tpSnapEnabled(fn, 9, 15, 0); h != 9 || m != 15 || s != 0 {
+		t.Fatalf("enabled 09:15:00 不应顺延, got %02d:%02d:%02d", h, m, s)
+	}
+	// 全部小时都禁用时保持原值(列里无选中项, 也点不了任何小时).
+	all := func(h, m, s int) ([]int, []int, []int) {
+		hours := make([]int, 24)
+		for i := range hours {
+			hours[i] = i
+		}
+		return hours, nil, nil
+	}
+	if h, m, s, _, _, _ = tpSnapEnabled(all, 3, 20, 5); h != 3 || m != 20 || s != 5 {
+		t.Fatalf("全禁用时应保持原值, got %02d:%02d:%02d", h, m, s)
+	}
+	// 秒禁用时顺延.
+	secFn := func(h, m, s int) ([]int, []int, []int) { return nil, nil, []int{0, 1} }
+	if h, m, s, _, _, _ = tpSnapEnabled(secFn, 10, 5, 0); h != 10 || m != 5 || s != 2 {
+		t.Fatalf("秒 0/1 被禁应顺延到 2, got %02d:%02d:%02d", h, m, s)
 	}
 }
