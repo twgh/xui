@@ -7,7 +7,7 @@
 //   - 页面留白与间距一律用布局项外边距 / SetSpace 表达。
 //
 // 主题用环境变量 XUI_THEME=dark 启动即暗色, 运行中可用右上角按钮切换;
-// 启动页 XUI_HOME_PAGE = 0..26 = 基础1..4 / 表单1..7 / 导航1..6 / 反馈1..3 / 图表 / 数据 / 数据2 / 数据3 / 对话 / 对话2 / 图标。
+// 启动页 XUI_HOME_PAGE = 0..27 = 基础1..4 / 表单1..7 / 时间框 / 导航1..6 / 反馈1..3 / 图表 / 数据 / 数据2 / 数据3 / 对话 / 对话2 / 图标。
 package main
 
 import (
@@ -28,40 +28,41 @@ import (
 
 // 页面序号, 与 pageTitles 一一对应。
 const (
-	pageBase1  = iota // 基础1: 按钮 / 按钮组 / 切换按钮
-	pageBase2         // 基础2: 徽章 / 分隔线 / 标签 / 快捷键 / 加载 / 骨架 / 头像
-	pageBase3         // 基础3: 弹出层 / 轮播 / 分栏 / 卡片 / 比例容器
-	pageBase4         // 基础4: 滚动容器 / 列表项 / 手风琴
-	pageForm1         // 表单1: 输入 / 验证码 / 滑动条
-	pageForm2         // 表单2: 复选 / 单选 / 开关 / 下拉框 / Select
-	pageForm3         // 表单3: 字段与分组(Field / FieldSet) / 文件对话框(FileDialog)
-	pageForm4         // 表单4: 日期与时间 / 月历 / 范围与预设
-	pageForm5         // 表单5: 单选组 / 复选框三态与校验
-	pageForm6         // 表单6: 多步问卷(Questionnaire)
-	pageForm7         // 表单7: 级联选择(Cascader)
-	pageNav1          // 导航1: 命令面板 / 下拉菜单 / 右键菜单
-	pageNav2          // 导航2: 标签页 / 面包屑 / 分页
-	pageNav3          // 导航3: 步骤条 / 可折叠面板
-	pageNav4          // 导航4: 时间轴
-	pageNav5          // 导航5: 导航菜单(NavigationMenu) + 菜单栏(Menubar)
-	pageNav6          // 导航6: 侧边栏(Sidebar)
-	pageFeed1         // 反馈1: 对话框 / 提示气泡 / 警示对话框 / 对话框变体
-	pageFeed2         // 反馈2: 提示条 / 通知 / 进度 / 空状态
-	pageFeed3         // 反馈3: 侧边 Sheet / 底部 Drawer
-	pageCharts        // 图表: 柱状 / 折线 / 面积 / 饼环
-	pageData          // 数据: 数据表格(DataTable) / 树
-	pageData2         // 数据2: 虚拟滚动数据表格(10 万行)
-	pageData3         // 数据3: 单元格控件矩阵(输入框 / 时间 / 颜色 / 按钮)
-	pageChat          // 对话: 消息 / 气泡 / 标记 / 轨迹 / 附件
-	pageChat2         // 对话2: MessageScroller(轮次锚定 / 跟随 / 前置历史 / 跳转)
-	pageIcons         // 图标: 图标总览
+	pageBase1      = iota // 基础1: 按钮 / 按钮组 / 切换按钮
+	pageBase2             // 基础2: 徽章 / 分隔线 / 标签 / 快捷键 / 加载 / 骨架 / 头像
+	pageBase3             // 基础3: 弹出层 / 轮播 / 分栏 / 卡片 / 比例容器
+	pageBase4             // 基础4: 滚动容器 / 列表项 / 手风琴
+	pageForm1             // 表单1: 输入 / 验证码 / 滑动条
+	pageForm2             // 表单2: 复选 / 单选 / 开关 / 下拉框 / Select
+	pageForm3             // 表单3: 字段与分组(Field / FieldSet) / 文件对话框(FileDialog)
+	pageForm4             // 表单4: 日期 / 月历 / 范围与预设
+	pageForm5             // 表单5: 单选组 / 复选框三态与校验
+	pageForm6             // 表单6: 多步问卷(Questionnaire)
+	pageForm7             // 表单7: 级联选择(Cascader)
+	pageTimePicker        // 时间框: TimePicker 全特性展示
+	pageNav1              // 导航1: 命令面板 / 下拉菜单 / 右键菜单
+	pageNav2              // 导航2: 标签页 / 面包屑 / 分页
+	pageNav3              // 导航3: 步骤条 / 可折叠面板
+	pageNav4              // 导航4: 时间轴
+	pageNav5              // 导航5: 导航菜单(NavigationMenu) + 菜单栏(Menubar)
+	pageNav6              // 导航6: 侧边栏(Sidebar)
+	pageFeed1             // 反馈1: 对话框 / 提示气泡 / 警示对话框 / 对话框变体
+	pageFeed2             // 反馈2: 提示条 / 通知 / 进度 / 空状态
+	pageFeed3             // 反馈3: 侧边 Sheet / 底部 Drawer
+	pageCharts            // 图表: 柱状 / 折线 / 面积 / 饼环
+	pageData              // 数据: 数据表格(DataTable) / 树
+	pageData2             // 数据2: 虚拟滚动数据表格(10 万行)
+	pageData3             // 数据3: 单元格控件矩阵(输入框 / 时间 / 颜色 / 按钮)
+	pageChat              // 对话: 消息 / 气泡 / 标记 / 轨迹 / 附件
+	pageChat2             // 对话2: MessageScroller(轮次锚定 / 跟随 / 前置历史 / 跳转)
+	pageIcons             // 图标: 图标总览
 	pageCount
 )
 
 // pageTitles 的个数必须与 pageCount 一致(页签与页一一对应)。
 var pageTitles = [...]string{
 	"基础1", "基础2", "基础3", "基础4",
-	"表单1", "表单2", "表单3", "表单4", "表单5", "表单6", "表单7",
+	"表单1", "表单2", "表单3", "表单4", "表单5", "表单6", "表单7", "时间框",
 	"导航1", "导航2", "导航3", "导航4", "导航5", "导航6",
 	"反馈1", "反馈2", "反馈3",
 	"图表",
@@ -586,6 +587,7 @@ func buildPages(hWindow, host int) {
 	buildForm5Page(bodies[pageForm5])
 	buildForm6Page(bodies[pageForm6])
 	buildForm7Page(bodies[pageForm7])
+	buildTimePickerPage(bodies[pageTimePicker])
 	buildNav1Page(bodies[pageNav1])
 	buildNav2Page(bodies[pageNav2])
 	buildNav3Page(bodies[pageNav3])

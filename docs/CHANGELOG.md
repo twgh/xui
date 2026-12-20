@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **demo 时间框(TimePicker)演示单开一页(2026-12-20)**:
+  - **改动**: 原分散在「表单4」的 TimePicker 示例(基础、格式 / 步长 / 12 小时制 / 尺寸 / 禁用、禁用时间 / 清除 / 页脚、预览 / 键盘 / 关闭动作、滚动即改变 / 默认打开值)整理到独立「时间框」页(`demo/timepickerpage.go`, 页签排在表单7之后); 「表单4」保留日期框 / 月历 / 范围与预设, 卡名改为「日期框」。
+  - **附带**: `pageTitles` / `pageCount` / `buildPages` 与 `XUI_HOME_PAGE=0..27` 序列同步, HANDOFF 图标页入口同步改为 `XUI_HOME_PAGE=27`。
+  - **验收**: `go test ./...` / `go vet ./...` / `go build ./demo` 全绿; demo 切到「时间框」页卡片布局与 TimePicker 交互正常。
+
 - ✅ **TimePicker 悬停高亮在光标横向移出格子后残留 + 预览闪烁回归(2026-12-20)**:
   - **现象**: 鼠标停在时间列某一项上出现悬停高亮, 横向移出格子一些(列内留白 / 列间空隙)后高亮仍挂着; 悬停预览同样不恢复。初版修法上线后, 悬停预览的黑 / 灰闪烁又出现。
   - **根因**: ① 列 MouseMove 只用 `tpItemAtY` 按 Y 算条目、完全不看 X, 指针在列内左右留白仍判为悬停; 同时原生 ListBox 的元素级 MouseLeave 不可靠(同 DESIGN 第八节 21), 光标横向移出 ListBox 进入列间空隙时可能收不到 MouseLeave, 留下旧 `hoverIdx`。② 初版修法用 `HitTestOffset` 在行内探横向(它按整点重算条目, 会把行缝 / 滚动偏移的偶发 -1 带回来), 又让弹层窗口级 MouseMove 按换算坐标与 ListBox 自己的 MouseMove 各算一遍(两边差 1px 时互相清 / 设), 预览因此重新闪烁。
