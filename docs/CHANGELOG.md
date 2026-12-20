@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **TimePicker 补齐 antd 台账批次 A/B(2026-12-20)**:
+  - **新增 API**: 格式与秒列 `WithTimePickerFormat`(Go 布局决定时 / 分 / 秒 / 上午下午列与显隐, 默认 `15:04` 两列)+ `Second()` / `SetHMS`; 步长 `WithTimePickerHourStep` / `WithTimePickerMinuteStep` / `WithTimePickerSecondStep`; 禁用时间 `WithTimePickerDisabledTime` / `WithTimePickerHideDisabledOptions`; 触发区清除钮 `WithTimePickerClear`(默认开, 点 × 清空不弹层、焦点留触发区、只回调 `OnClear`); 尺寸 `WithTimePickerSize`(default 32 / sm 28); 整控件禁用 `WithTimePickerDisabled` / `SetDisabled` / `Disabled`; 12 小时制 `WithTimePicker12Hours`; 开合与定位 `OnOpenChange` / `WithTimePickerDefaultOpen` / `WithTimePickerSide` / `WithTimePickerAlign`; 焦点 `OnFocus` / `OnBlur` / `Focus` / `Blur`; 悬停预览 `WithTimePickerPreview`; 页脚 `WithTimePickerFooter` / `WithTimePickerShowNow`; 默认打开值 `WithTimePickerOpenValue`; 滚动即改变 `WithTimePickerChangeOnScroll`.
+  - **实现**: 列按布局 token 推导并生成 12 小时制 / 步长候选, `disabledTime` 按当前时 / 分 / 秒缓存禁用项(默认置灰不可点、键盘跳过), `hideDisabledOptions` 重建可见列并保留滚动位置; 12 小时制小时列 `12, 01..11` + `上午 / 下午` 列, 内部仍存 0-23, 文本默认 `下午 03:04`; 点击改走元素 `LButtonUp + HitTestOffset`(不依赖原生选中项), 弹层键由窗口 `OnKeyDown` 统一处理(↑↓ 换项、←→ / Tab 切列、Home / End、Enter、最后一列 Tab 或 Esc 关闭并归还触发区), 触发区 `Enter` / `Space` / `↓` 开层 + focus-visible 环; 页脚幽灵按钮按可用宽换行并撑高弹层; 悬停预览只在触发区淡色显示不写值不回调; `changeOnScroll` 取 `GetViewPosV()` 换算中心项, 并记录程序化落点屏蔽打开定位 / `SetTime` / 重建列触发的滚动; 关闭经 `OnHide` 清预览、还原触发区并回调 `OnOpenChange`.
+  - **验收**: demo 表单4 新增两张时间框卡片并真实点击 / 键盘 / 滚轮操作验证(3 列秒 + 步长、12 小时制上午 / 下午切换、清除 ×、置灰禁用与 hideDisabledOptions 重建列、页脚「重置 / 此刻 / 清空」换行撑高与弹层高度重算、悬停预览、键盘开层与列间移动、changeOnScroll、defaultOpenValue + side=top、sm / 禁用、暗色主题); 修正实测发现的两处问题 —— 页脚命中改用页脚元素宽度(原先用触发区宽度导致点「此刻」无效), 滚动位置改取 `GetViewPosV()`(原先用 `ScrollView_Scroll_V` 的 pos 参数会算错中心项); 新增 `components/timepicker_test.go`(格式→列、步长、12 小时换算、禁用映射、居中索引、应用选项与回调去重); `go test ./...` / `go vet ./...` / `GOARCH=386 go build ./...` 全绿; `registry.json` 的 `time-picker` 闭包补 `select_model.go` / `calendar.go`、去掉不再需要的 `button` 依赖, 临时项目 `add time-picker` 与 `add --all` 均 `go build ./ui` 通过; ANTD-AUDIT 第七节批次 A/B 标已落地(批次 C 可输入形态 / 范围选择仍待评估)。
+
 - ✅ **Slider 轨道两端对齐刻度线外缘(2026-12-19)**:
   - **现象**: 带刻度短线(marks)的滑动条, 轨道两端落在刻度线中心线上, 2px 宽的刻度短线各有 1px 探出轨道端外(仅刻度吸附的 极慢 / 极快 与垂直刻度的高 / 低 最明显), 轨道看起来比首尾刻度跨度短一截。
   - **根因**: 轨道矩形按值轴 `[min, max]` 取端点, 端点刻度以端点为对称中心画 2px 宽, 外缘天然比轨道端多出半个线宽(1px); 改刻度位置又会破坏它与步进点 / 滑块同心。

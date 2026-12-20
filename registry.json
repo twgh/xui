@@ -128,8 +128,8 @@
       "deps": []
     },
     "time-picker": {
-      "files": ["timepicker.go", "popup.go", "scrollbar.go"],
-      "deps": ["button"]
+      "files": ["timepicker.go", "select_model.go", "popup.go", "calendar.go", "scrollbar.go"],
+      "deps": []
     },
     "dialog": {
       "files": ["dialog.go", "sheet.go", "backdrop.go", "scrollarea.go", "scrollbar.go"],

@@ -1,0 +1,250 @@
+package ui
+
+import "testing"
+
+func tpKindsEqual(a, b []tpColKind) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestTPLayoutInfo(t *testing.T) {
+	cases := []struct {
+		layout string
+		twelve bool
+		use12  bool
+		kinds  []tpColKind
+	}{
+		{"15:04", false, false, []tpColKind{tpColHour, tpColMinute}},
+		{"15:04:05", false, false, []tpColKind{tpColHour, tpColMinute, tpColSecond}},
+		{"PM 03:04", false, true, []tpColKind{tpColHour, tpColMinute, tpColMeridiem}},
+		{"03:04:05 pm", false, true, []tpColKind{tpColHour, tpColMinute, tpColSecond, tpColMeridiem}},
+		{"04:05", false, false, []tpColKind{tpColMinute, tpColSecond}},
+		{"15:04", true, true, []tpColKind{tpColHour, tpColMinute, tpColMeridiem}},
+		{"abc", false, false, []tpColKind{tpColHour, tpColMinute}},
+	}
+	for _, c := range cases {
+		use12, kinds := tpLayoutInfo(c.layout, c.twelve)
+		if use12 != c.use12 || !tpKindsEqual(kinds, c.kinds) {
+			t.Fatalf("tpLayoutInfo(%q, %v) = (%v, %v), want (%v, %v)", c.layout, c.twelve, use12, kinds, c.use12, c.kinds)
+		}
+	}
+}
+
+func TestTPBuildOptions(t *testing.T) {
+	hour24 := tpBuildOptions(tpColHour, false, 1)
+	if len(hour24) != 24 || hour24[0].Value != 0 || hour24[0].Label != "00" || hour24[23].Value != 23 || hour24[23].Label != "23" {
+		t.Fatalf("hour24 = %v", hour24)
+	}
+	hourStep5 := tpBuildOptions(tpColHour, false, 5)
+	if len(hourStep5) != 5 || hourStep5[0].Value != 0 || hourStep5[4].Value != 20 {
+		t.Fatalf("hourStep5 = %v", hourStep5)
+	}
+	hour12 := tpBuildOptions(tpColHour, true, 1)
+	if len(hour12) != 12 || hour12[0].Value != 12 || hour12[0].Label != "12" || hour12[1].Value != 1 || hour12[1].Label != "01" || hour12[11].Value != 11 {
+		t.Fatalf("hour12 = %v", hour12)
+	}
+	hour12Step2 := tpBuildOptions(tpColHour, true, 2)
+	want := []int{12, 2, 4, 6, 8, 10}
+	if len(hour12Step2) != len(want) {
+		t.Fatalf("hour12Step2 = %v", hour12Step2)
+	}
+	for i, v := range want {
+		if hour12Step2[i].Value != v {
+			t.Fatalf("hour12Step2[%d] = %d, want %d", i, hour12Step2[i].Value, v)
+		}
+	}
+	minStep15 := tpBuildOptions(tpColMinute, false, 15)
+	if len(minStep15) != 4 || minStep15[1].Value != 15 || minStep15[3].Label != "45" {
+		t.Fatalf("minStep15 = %v", minStep15)
+	}
+	secStep20 := tpBuildOptions(tpColSecond, false, 20)
+	if len(secStep20) != 3 || secStep20[2].Value != 40 {
+		t.Fatalf("secStep20 = %v", secStep20)
+	}
+	mer := tpBuildOptions(tpColMeridiem, true, 1)
+	if len(mer) != 2 || mer[0].Label != "上午" || mer[1].Label != "下午" {
+		t.Fatalf("mer = %v", mer)
+	}
+}
+
+func TestTPApplyColumn(t *testing.T) {
+	cases := []struct {
+		kind       tpColKind
+		val        int
+		h, m, s    int
+		use12      bool
+		wh, wm, ws int
+	}{
+		{tpColHour, 3, 9, 10, 11, true, 3, 10, 11},
+		{tpColHour, 3, 15, 10, 11, true, 15, 10, 11},
+		{tpColHour, 12, 15, 0, 0, true, 12, 0, 0},
+		{tpColHour, 12, 3, 0, 0, true, 0, 0, 0},
+		{tpColHour, 23, 9, 0, 0, false, 23, 0, 0},
+		{tpColMinute, 45, 9, 0, 0, false, 9, 45, 0},
+		{tpColSecond, 30, 9, 0, 0, false, 9, 0, 30},
+		{tpColMeridiem, 0, 15, 1, 2, true, 3, 1, 2},
+		{tpColMeridiem, 1, 3, 1, 2, true, 15, 1, 2},
+		{tpColMeridiem, 0, 0, 0, 0, true, 0, 0, 0},
+		{tpColMeridiem, 1, 12, 0, 0, true, 12, 0, 0},
+	}
+	for _, c := range cases {
+		h, m, s := tpApplyColumn(c.kind, c.val, c.h, c.m, c.s, c.use12)
+		if h != c.wh || m != c.wm || s != c.ws {
+			t.Fatalf("tpApplyColumn(%v, %d, %d:%d:%d, %v) = %d:%d:%d, want %d:%d:%d",
+				c.kind, c.val, c.h, c.m, c.s, c.use12, h, m, s, c.wh, c.wm, c.ws)
+		}
+	}
+}
+
+func TestTPColumnValue(t *testing.T) {
+	if got := tpColumnValue(tpColHour, 0, 0, 0, true); got != 12 {
+		t.Fatalf("0 hour 12h = %d, want 12", got)
+	}
+	if got := tpColumnValue(tpColHour, 12, 0, 0, true); got != 12 {
+		t.Fatalf("12 hour 12h = %d, want 12", got)
+	}
+	if got := tpColumnValue(tpColHour, 13, 0, 0, true); got != 1 {
+		t.Fatalf("13 hour 12h = %d, want 1", got)
+	}
+	if got := tpColumnValue(tpColHour, 23, 0, 0, true); got != 11 {
+		t.Fatalf("23 hour 12h = %d, want 11", got)
+	}
+	if got := tpColumnValue(tpColMeridiem, 11, 0, 0, true); got != 0 {
+		t.Fatalf("11 meridiem = %d, want 0", got)
+	}
+	if got := tpColumnValue(tpColMeridiem, 12, 0, 0, true); got != 1 {
+		t.Fatalf("12 meridiem = %d, want 1", got)
+	}
+}
+
+func TestTPFormatHMS(t *testing.T) {
+	cases := []struct {
+		layout  string
+		h, m, s int
+		want    string
+	}{
+		{"15:04", 9, 30, 0, "09:30"},
+		{"15:04:05", 9, 30, 45, "09:30:45"},
+		{"PM 03:04", 15, 4, 0, "下午 03:04"},
+		{"PM 03:04", 0, 4, 0, "上午 12:04"},
+		{"03:04 PM", 9, 4, 0, "09:04 上午"},
+		{"3:04 pm", 21, 4, 0, "9:04 下午"},
+	}
+	for _, c := range cases {
+		if got := tpFormatHMS(c.layout, c.h, c.m, c.s); got != c.want {
+			t.Fatalf("tpFormatHMS(%q, %d:%d:%d) = %q, want %q", c.layout, c.h, c.m, c.s, got, c.want)
+		}
+	}
+}
+
+func TestTPCenterIndex(t *testing.T) {
+	// 滚到顶时列表首项不居中, 视口中线落在第 3 项上.
+	if got := tpCenterIndex(0, 60); got != 3 {
+		t.Fatalf("center(0) = %d, want 3", got)
+	}
+	// scrollTo 公式: pos = 7 + idx*29 - (224-28)/2
+	pos := 7 + 9*29 - (tpListH-tpItemH)/2
+	if got := tpCenterIndex(pos, 60); got != 9 {
+		t.Fatalf("center(pos9) = %d, want 9", got)
+	}
+	if got := tpCenterIndex(1<<20, 5); got != 4 {
+		t.Fatalf("center(huge) = %d, want 4", got)
+	}
+}
+
+func TestTPOptionDisabled(t *testing.T) {
+	// 动态禁用: 13 点时分钟只允许 0-29; 12 小时制下按当前上午 / 下午映射.
+	tp := &TimePicker{
+		hour: 13, minute: 5, second: 0,
+		use12: false,
+		disabledTime: func(h, m, s int) ([]int, []int, []int) {
+			if h == 13 {
+				return []int{0, 13, 23}, []int{30, 45}, []int{5}
+			}
+			return nil, nil, nil
+		},
+	}
+	tp.rebuildDisabled()
+	if !tp.optionDisabled(tpColHour, 13) || tp.optionDisabled(tpColHour, 12) {
+		t.Fatal("24h hour disable mismatch")
+	}
+	if !tp.optionDisabled(tpColMinute, 30) || tp.optionDisabled(tpColMinute, 15) {
+		t.Fatal("minute disable mismatch")
+	}
+	if !tp.optionDisabled(tpColSecond, 5) || tp.optionDisabled(tpColSecond, 0) {
+		t.Fatal("second disable mismatch")
+	}
+
+	// 12 小时制: 只禁 15 点(下午 3 点)时, 下午选中态下的 3 禁用、上午选中态下不禁用.
+	tp.use12 = true
+	tp.disabledTime = func(h, m, s int) ([]int, []int, []int) {
+		return []int{15}, nil, nil
+	}
+	tp.hour = 15
+	tp.rebuildDisabled()
+	if !tp.optionDisabled(tpColHour, 3) {
+		t.Fatal("12h PM 3 should be disabled")
+	}
+	tp.hour = 3
+	tp.rebuildDisabled()
+	if tp.optionDisabled(tpColHour, 3) {
+		t.Fatal("12h AM 3 should not be disabled")
+	}
+
+	// 上午 / 下午列: 某半天 12 个小时全禁用时该项禁用.
+	tp.disabledTime = func(h, m, s int) ([]int, []int, []int) {
+		hs := make([]int, 0, 12)
+		for x := 12; x < 24; x++ {
+			hs = append(hs, x)
+		}
+		return hs, nil, nil
+	}
+	tp.rebuildDisabled()
+	if !tp.optionDisabled(tpColMeridiem, 1) || tp.optionDisabled(tpColMeridiem, 0) {
+		t.Fatal("meridiem disable mismatch")
+	}
+}
+
+func TestTPApplyOption(t *testing.T) {
+	var gotH, gotM, calls int
+	tp := &TimePicker{
+		layout:       "15:04:05",
+		empty:        true,
+		hasOpenValue: true,
+		openValue:    [3]int{10, 20, 30},
+		hourStep:     1, minuteStep: 1, secondStep: 1,
+		onChange: func(h, m int) {
+			calls++
+			gotH, gotM = h, m
+		},
+	}
+	col := &tpColumn{kind: tpColMinute, opts: tpBuildOptions(tpColMinute, false, 1)}
+	col.shown = col.opts
+	tp.columns = []*tpColumn{col}
+	tp.applyOption(col, col.shown[45], false)
+	if tp.Empty() || tp.Hour() != 10 || tp.Minute() != 45 || tp.Second() != 30 {
+		t.Fatalf("applied = %v %d:%d:%d, want false 10:45:30", tp.Empty(), tp.Hour(), tp.Minute(), tp.Second())
+	}
+	if calls != 1 || gotH != 10 || gotM != 45 {
+		t.Fatalf("onChange calls=%d got=%d:%d", calls, gotH, gotM)
+	}
+	// 同值再点不重复回调.
+	tp.applyOption(col, col.shown[45], false)
+	if calls != 1 {
+		t.Fatalf("same value should not callback again, calls=%d", calls)
+	}
+	// 禁用项点选无效.
+	tp.disabledTime = func(h, m, s int) ([]int, []int, []int) { return nil, []int{50}, nil }
+	tp.rebuildDisabled()
+	tp.applyOption(col, col.shown[50], false)
+	if tp.Minute() != 45 || calls != 1 {
+		t.Fatalf("disabled option should be ignored: minute=%d calls=%d", tp.Minute(), calls)
+	}
+}
