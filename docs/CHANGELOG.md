@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **TimePicker 补齐 antd 台账批次 C: 可输入形态 + 范围时间(2026-12-20)**:
+  - **新增 API**: 可输入形态 `WithTimePickerEditable()`(原生 Edit + 右侧时钟图标钮; 按 `WithTimePickerFormat` 多布局解析, 构成合法时间即回写并回调 `OnChange`, Enter / 失焦收尾, 解析失败恢复当前值, 清空文字走 `SetEmpty` + `OnClear`; 范围模式退回普通触发区; 默认宽 200); 范围模式 `WithTimePickerRange()` / `WithTimePickerRangeValue` / `WithTimePickerRangeOrder`(默认 true 自动交换, false 不交换并把改动的端夹到另一端) / `WithTimePickerRangeDisabledTime(end, h, m, s)` / `Range()` / `RangeSeconds()` / `RangeMode()` / `SetRange(...)` / `OnRangeChange(...)` / `OnCalendarChange(..., end)`(默认宽 220); 范围模式 `Hour()` / `Minute()` / `Second()` 返回起点, `SetTime` / `SetHMS` 把起止都设为该值.
+  - **交互**: 可输入形态复用 DatePicker 可输入形态骨架(原生 Edit 承载文字 / 光标 / IME, 根元素不抢焦点、Tab 站点是 Edit, `syncEditRect` 跟随 Size 事件; 输入可写 AM/PM 或 上午 / 下午, 全角冒号按半角处理; `liveParse` 构成合法时间即回调且不回写输入框); 范围模式单触发区分段绘制 `起点 - 终点`(空态显示淡色 `开始时间` / `结束时间`), 弹层左右两组列(起点 ｜ 终点, 中间 1px 竖分隔线, 越界自动翻转)点选 / 键盘 / 滚动即时更新对应端; 空态首次改动先以 `WithTimePickerOpenValue` 基准(逐端顺延禁用项)铺满两端再应用; 分端禁用按端独立计算; 整范围清除走 `OnClear` + `OnRangeChange(零值)`; 页脚「此刻」起止都设为当前时间且只回调 `OnRangeChange`; 悬停预览显示按 order 归一后的候选区间.
+  - **验收**: 新增 `TestTPParseTimeText` / `TestTPNormalizeRange` / `TestTPApplyRangeOption` / `TestTPApplyRangeOptionClamp` / `TestTPApplyRangeEmptyBase` / `TestTPRangeDisabledByEnd` / `TestTPRangeValueText` / `TestTPClearRange` / `TestTPRangePreview`; demo「时间框」页新增「时间框: 可输入形态」「时间框: 范围时间」两张卡片并真实操作验证(键入 10:45 即时回写 / 非法输入失焦恢复 / 上午 09:15 在 12 小时制解析为 Hour=9 / 清空 Enter 走 SetEmpty + OnClear / 范围两组列与分隔线 / 改起点与终点分别回调端别 0 与 1 / 空态占位词 + openValue 09:30:00 铺底 + 点终点分钟 31 得到 09:30:00 - 09:31:00); `go test ./...` / `go vet ./...` / `GOARCH=386 go build ./...` 全绿; `registry.json` 闭包无需变更.
+
 - ✅ **TimePicker 滚动即改变: 首 / 尾项滚不到 + 改取首项 + 可选滚轮逐行(2026-12-20)**:
   - **现象**: `WithTimePickerChangeOnScroll` 按视口中心项写值, 列表滚动上限把最前几项 / 最后几项钳住, 滚到顶时中心停在 03(00-02 选不到)、滚到底时也选不到末尾几项; 且应按视口首项(顶部第一行)取选中项, 不是中心项。需要逐项对准时原生滚轮一格 3 行又偏快, 但默认交互仍要保留原生步进。
   - **根因**: 选中项居中依赖 `pos = 7 + idx*29 - (224-28)/2`, 首项与末项都无法居中(负值 / 超上限被 ListBox 钳到 0 / max); 首项规则下又需要把最后一项滚到首行, 但 ListBox 滚动上限 = 内容高 - 视口高, 列尾没有额外滚动空间, 且直接追加 7 行占位时上限会比 `(n-1)*步进` 多出 18px, 又把末项顶出半截。滚轮每格走 3 行是 xcgui 原生行为: 每格滚动 3 倍滚动单位(Windows 默认 3 行), `SetLineSize(20, 行步进)` 下一格 = 3 行。

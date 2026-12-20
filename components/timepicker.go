@@ -42,7 +42,16 @@ import (
 //   - 开合 / 定位 / 焦点 / 禁用: Open / Close / IsOpen / OnOpenChange / DefaultOpen,
 //     Side / Align, Focus / Blur / OnFocus / OnBlur, SetDisabled / Disabled;
 //   - 清除: WithTimePickerClear 默认开, 触发区 × 清空不弹层、焦点留触发区并回调 OnClear;
-//     旧 WithTimePickerClearable 保留为页脚"清空"按钮(点了清空并收起弹层).
+//     旧 WithTimePickerClearable 保留为页脚"清空"按钮(点了清空并收起弹层);
+//   - 可输入形态(WithTimePickerEditable): 触发区变成 InputGroup —— 文字区是原生 Edit
+//     (按 format 布局解析, 构成合法时间即回写并回调), 右侧时钟图标钮开弹层; Enter /
+//     失焦收尾, 解析失败恢复当前值, 清空文字走 SetEmpty + OnClear; 范围模式下退回
+//     普通触发区(单触发区文本无法用一个原生 Edit 表达, 与 DatePicker 同口径);
+//   - 范围模式(WithTimePickerRange / WithTimePickerRangeValue): 单触发区分段绘制
+//     "起点 - 终点"(空态显示淡色占位词), 弹层左右两组列(起点 | 终点)点选即时生效;
+//     order 默认 true(结束早于起点自动交换), false 不交换并把改动的端夹到另一端;
+//     分端禁用用 WithTimePickerRangeDisabledTime; 回调 OnRangeChange /
+//     OnCalendarChange(带本次改动的端别 0 起点 / 1 终点).
 //
 // 为什么不做"确定按钮": shadcn 的 popover 语义是选择即生效, 选完继续留在弹层里改
 // 更顺手; 需要确认交底时用 OnChange 回调即可.
@@ -74,12 +83,11 @@ type TimePicker struct {
 	hideDisabled    bool
 	hasOpenValue    bool
 	openValue       [3]int
-	openBase        [3]int // 空态实际基准(默认打开值落进禁用集合时顺延后的可用时间)
+	openBase        [2][3]int // 空态实际基准(默认打开值落进禁用集合时顺延后的可用时间; [0] 单选 / 范围起点, [1] 范围终点)
 	preview         bool
 	previewOn       bool
-	previewH        int
-	previewM        int
-	previewS        int
+	previewFrom     [3]int // 预览值: 单选 = 候选时间, 范围 = 起点
+	previewTo       [3]int // 预览值: 范围终点(单选不用)
 	footer          []CalendarFooterItem
 	footerItems     []CalendarFooterItem
 	footerEle       *widget.Element
@@ -96,15 +104,30 @@ type TimePicker struct {
 	hover           bool
 	hoverClear      bool
 
+	editable      bool
+	edit          *widget.Edit
+	editEnabled   bool
+	hoverIcon     bool
+	editTextColor uint32
+
+	rangeMode         bool
+	rangeFrom         [3]int
+	rangeTo           [3]int
+	rangeOrder        bool // 默认 true: 结束早于起点自动交换; false 不交换并夹取
+	rangeSet          bool // WithTimePickerRangeValue 给过初始区间
+	rangeDisabledTime func(end int, hour, minute, second int) (hours, minutes, seconds []int)
+	onRangeChange     func(fromHour, fromMinute, toHour, toMinute int)
+	onCalendarChange  func(fromHour, fromMinute, toHour, toMinute int, end int)
+
 	layout   string // 显示布局(第一个 format, 空则按 12 小时制给默认)
 	use12    bool   // 12 小时制显示(WithTimePicker12Hours 或布局里的 03 / PM token)
 	colKinds []tpColKind
 
 	columns   []*tpColumn
 	activeCol int
-	dis       tpDisabledSet
-	syncing   bool       // 重建列 / 程序化滚动期间屏蔽点击与滚动回调
-	lastClick tpClickRec // 双击关闭: 上一次点选的列 / 选项值 / 时间
+	dis       [2]tpDisabledSet // [0] 单选 / 范围起点, [1] 范围终点
+	syncing   bool             // 重建列 / 程序化滚动期间屏蔽点击与滚动回调
+	lastClick tpClickRec       // 双击关闭: 上一次点选的列 / 选项值 / 时间
 
 	panel *popoverPanel
 }
@@ -144,6 +167,12 @@ const (
 	tpFootGap    int32 = 8
 	tpFootRowGap int32 = 4
 
+	// 可输入形态(InputGroup)右侧时钟图标钮命中宽度 / 清除钮占位(口径同 DatePicker).
+	tpIconArea  int32 = 32
+	tpClearArea int32 = 28
+	// 范围模式左右两组列之间的间隙(中间画 1px 竖分隔线, 两侧各留一半).
+	tpRangeGap int32 = 24
+
 	// 双击关闭窗口(与 Cascader changeOnSelect 父项双击同口径): 500ms 内再次点到
 	// 同一列的同一项 = 关闭弹层(选值在第一次点击时已生效).
 	tpDblClickWindow = 500 * time.Millisecond
@@ -169,6 +198,7 @@ func (c *tpClickRec) reset() { *c = tpClickRec{col: -1} }
 // hover 过渡键(按 owner 分组, 不与其它组件撞车).
 const (
 	tpHoverClear int32 = 900
+	tpHoverIcon  int32 = 901
 	tpHoverFoot  int32 = 1000 // 1000+i: 页脚项
 )
 
@@ -194,6 +224,7 @@ type tpOption struct {
 // tpColumn 是弹层里的一列.
 type tpColumn struct {
 	idx       int
+	end       int // 0 = 起点(单选即本值), 1 = 范围终点
 	kind      tpColKind
 	lb        *widget.ListBox
 	opts      []tpOption // 按步长生成的全部候选
@@ -394,7 +425,47 @@ func WithTimePickerWheelOneRow(on ...bool) TimePickerOption {
 	}
 }
 
-// NewTimePicker 创建时间框. cy 传 0 用尺寸档高度(默认 32 / sm 28), cx 传 0 用默认宽度 160.
+// WithTimePickerEditable 把触发区换成可输入形态(InputGroup): 文字区是原生 Edit,
+// 可键入时间文字, 按 WithTimePickerFormat 的布局解析(第一个用于显示, 其余也参与
+// 解析); 构成合法时间即回写并回调 OnChange, Enter / 失焦收尾, 解析失败恢复当前值,
+// 清空文字走 SetEmpty + OnClear; 右侧时钟图标钮打开弹层(口径同 DatePicker 可输入形态).
+// 范围模式不支持可输入形态(退回普通触发区).
+func WithTimePickerEditable() TimePickerOption {
+	return func(t *TimePicker) { t.editable = true }
+}
+
+// WithTimePickerRange 启用范围选择模式: 单触发区分段显示"起点 - 终点"(空态显示
+// 占位词), 弹层左右两组列(起点 | 终点); 逐端留空不做, 清除走整范围清除.
+func WithTimePickerRange() TimePickerOption {
+	return func(t *TimePicker) { t.rangeMode = true }
+}
+
+// WithTimePickerRangeValue 启用范围模式并设置初始区间(起止各传时 / 分).
+// order 开启(默认)时结束早于起点会自动交换.
+func WithTimePickerRangeValue(fromHour, fromMinute, toHour, toMinute int) TimePickerOption {
+	return func(t *TimePicker) {
+		t.rangeMode = true
+		t.rangeSet = true
+		t.rangeFrom = [3]int{fromHour, fromMinute, 0}
+		t.rangeTo = [3]int{toHour, toMinute, 0}
+	}
+}
+
+// WithTimePickerRangeOrder 设置范围模式是否自动排序(默认 true):
+// true = 结束早于起点时自动交换两端; false = 不交换, 改动的端夹到另一端(保持起点 <= 终点).
+func WithTimePickerRangeOrder(on bool) TimePickerOption {
+	return func(t *TimePicker) { t.rangeOrder = on }
+}
+
+// WithTimePickerRangeDisabledTime 设置范围模式的分端禁用时间回调: end 0 = 起点 /
+// 1 = 终点, 按该端当前时 / 分 / 秒返回各列禁用项(24 小时制; nil 表示该列不禁用).
+// 与单选的 WithTimePickerDisabledTime 并存时, 范围模式优先用本回调.
+func WithTimePickerRangeDisabledTime(fn func(end int, hour, minute, second int) (hours, minutes, seconds []int)) TimePickerOption {
+	return func(t *TimePicker) { t.rangeDisabledTime = fn }
+}
+
+// NewTimePicker 创建时间框. cy 传 0 用尺寸档高度(默认 32 / sm 28); cx 传 0 用默认宽度
+// 160(可输入形态 200, 范围模式 220).
 func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *TimePicker {
 	t := &TimePicker{
 		placeholder: "选择时间",
@@ -404,6 +475,7 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 		secondStep:  1,
 		activeCol:   -1,
 		footHover:   -1,
+		rangeOrder:  true,
 	}
 	t.lastClick.reset()
 	for _, o := range opts {
@@ -412,6 +484,26 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 	t.hour = clampInt(t.hour, 0, 23)
 	t.minute = clampInt(t.minute, 0, 59)
 	t.second = clampInt(t.second, 0, 59)
+	if t.rangeMode {
+		t.rangeFrom[0] = clampInt(t.rangeFrom[0], 0, 23)
+		t.rangeFrom[1] = clampInt(t.rangeFrom[1], 0, 59)
+		t.rangeTo[0] = clampInt(t.rangeTo[0], 0, 23)
+		t.rangeTo[1] = clampInt(t.rangeTo[1], 0, 59)
+		if t.rangeSet {
+			t.empty = false
+			if t.rangeOrder && tpLess(t.rangeTo, t.rangeFrom) {
+				t.rangeFrom, t.rangeTo = t.rangeTo, t.rangeFrom
+			}
+		} else {
+			t.empty = true // 只开范围模式未给值时按空态展示占位词
+		}
+		t.hour, t.minute, t.second = t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2]
+		// 单触发区文本无法用一个原生 Edit 表达, 范围模式退回普通触发区(同 DatePicker).
+		t.editable = false
+	}
+	if t.editable {
+		t.preview = false // 可输入形态的文字由原生 Edit 绘制, 不参与悬停预览
+	}
 	t.layout = t.displayLayout()
 	if t.layout == "" || !tpLayoutHasTokens(t.layout) {
 		t.layout = tpDefaultLayout(t.twelve)
@@ -425,7 +517,14 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 		}
 	}
 	if cx <= 0 {
-		cx = 160
+		switch {
+		case t.rangeMode:
+			cx = 220
+		case t.editable:
+			cx = 200
+		default:
+			cx = 160
+		}
 	}
 	e := widget.NewElement(x, y, cx, cy, hParent)
 	if e == nil {
@@ -434,8 +533,6 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 	t.Element = e
 	e.EnableBkTransparent(true)
 	e.EnableDrawBorder(false).EnableDrawFocus(false) // 原生焦点框灭掉, 开着/悬停/焦点环的观感自己画
-	e.EnableFocus(true)
-	e.EnableSwitchFocus(true)
 	e.AddEvent_Paint(t.onPaint)
 	e.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		if t.IsEnable() {
@@ -453,23 +550,36 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 	})
 	e.AddEvent_MouseMove(t.onMouseMove)
 	e.AddEvent_MouseLeave(t.onMouseLeave)
-	e.AddEvent_KeyDown(t.onTriggerKeyDown)
-	e.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
-		t.handleFocus()
-		return 0
-	})
-	e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
-		t.handleBlur()
+	e.AddEvent_Size(func(hEle int, nFlags xcc.AdjustLayout_, nAdjustNo uint32, pbHandled *bool) int {
+		t.syncEditRect()
 		return 0
 	})
 	e.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
 		if t.panel != nil {
 			t.panel.Destroy()
 		}
-		t.panel, t.columns, t.footerEle = nil, nil, nil
+		t.panel, t.columns, t.footerEle, t.edit = nil, nil, nil, nil
 		return 0
 	})
-	xui.AttachWindow(e.Handle, true)
+	if t.editable {
+		// 可输入形态: Tab 站点是原生 Edit, 根元素不抢焦点
+		e.EnableFocus(false)
+		e.EnableSwitchFocus(false)
+		t.createEdit(cx, cy)
+	} else {
+		e.EnableFocus(true)
+		e.EnableSwitchFocus(true)
+		e.AddEvent_KeyDown(t.onTriggerKeyDown)
+		e.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+			t.handleFocus()
+			return 0
+		})
+		e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+			t.handleBlur()
+			return 0
+		})
+	}
+	xui.AttachWindow(e.Handle, !t.editable)
 	if t.disabled {
 		t.SetDisabled(true)
 	}
@@ -484,16 +594,53 @@ func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *T
 }
 
 // Hour 返回当前小时(0-23).
-func (t *TimePicker) Hour() int { return t.hour }
+func (t *TimePicker) Hour() int {
+	if t.rangeMode {
+		return t.rangeFrom[0]
+	}
+	return t.hour
+}
 
-// Minute 返回当前分钟(0-59).
-func (t *TimePicker) Minute() int { return t.minute }
+// Minute 返回当前分钟(0-59); 范围模式返回起点分钟.
+func (t *TimePicker) Minute() int {
+	if t.rangeMode {
+		return t.rangeFrom[1]
+	}
+	return t.minute
+}
 
-// Second 返回当前秒(0-59).
-func (t *TimePicker) Second() int { return t.second }
+// Second 返回当前秒(0-59); 范围模式返回起点秒.
+func (t *TimePicker) Second() int {
+	if t.rangeMode {
+		return t.rangeFrom[2]
+	}
+	return t.second
+}
 
-// SetTime 设置时间(会夹取到合法范围); 秒保持不变. 弹层打开时各列同步滚动到新值.
+// Range 返回范围模式的起止时间(时 / 分); 单选模式返回当前值作为起点、终点为零.
+func (t *TimePicker) Range() (fromHour, fromMinute, toHour, toMinute int) {
+	if !t.rangeMode {
+		return t.hour, t.minute, 0, 0
+	}
+	return t.rangeFrom[0], t.rangeFrom[1], t.rangeTo[0], t.rangeTo[1]
+}
+
+// RangeSeconds 返回范围起点 / 终点的秒(格式含秒列时使用).
+func (t *TimePicker) RangeSeconds() (fromSecond, toSecond int) {
+	if !t.rangeMode {
+		return t.second, 0
+	}
+	return t.rangeFrom[2], t.rangeTo[2]
+}
+
+// RangeMode 报告是否处于范围选择模式.
+func (t *TimePicker) RangeMode() bool { return t.rangeMode }
+
+// SetTime 设置时间(会夹取到合法范围); 秒保持不变. 范围模式把起止都设为该时间.
 func (t *TimePicker) SetTime(hour, minute int) *TimePicker {
+	if t.rangeMode {
+		return t.SetRange(hour, minute, hour, minute)
+	}
 	t.hour = clampInt(hour, 0, 23)
 	t.minute = clampInt(minute, 0, 59)
 	t.empty = false
@@ -501,8 +648,16 @@ func (t *TimePicker) SetTime(hour, minute int) *TimePicker {
 	return t
 }
 
-// SetHMS 设置时 / 分 / 秒(夹取到合法范围). 弹层打开时各列同步滚动到新值.
+// SetHMS 设置时 / 分 / 秒(夹取到合法范围). 范围模式把起止都设为该时间.
 func (t *TimePicker) SetHMS(hour, minute, second int) *TimePicker {
+	if t.rangeMode {
+		t.rangeFrom = [3]int{clampInt(hour, 0, 23), clampInt(minute, 0, 59), clampInt(second, 0, 59)}
+		t.rangeTo = t.rangeFrom
+		t.empty = false
+		t.hour, t.minute, t.second = t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2]
+		t.refreshValueUI(true)
+		return t
+	}
 	t.hour = clampInt(hour, 0, 23)
 	t.minute = clampInt(minute, 0, 59)
 	t.second = clampInt(second, 0, 59)
@@ -511,10 +666,33 @@ func (t *TimePicker) SetHMS(hour, minute, second int) *TimePicker {
 	return t
 }
 
+// SetRange 设置范围模式的起止时间(程序化写入不回调); 非范围模式忽略.
+// order 开启(默认)时结束早于起点自动交换.
+func (t *TimePicker) SetRange(fromHour, fromMinute, toHour, toMinute int) *TimePicker {
+	if t == nil || !t.rangeMode {
+		return t
+	}
+	t.rangeFrom = [3]int{clampInt(fromHour, 0, 23), clampInt(fromMinute, 0, 59), 0}
+	t.rangeTo = [3]int{clampInt(toHour, 0, 23), clampInt(toMinute, 0, 59), 0}
+	if t.rangeOrder && tpLess(t.rangeTo, t.rangeFrom) {
+		t.rangeFrom, t.rangeTo = t.rangeTo, t.rangeFrom
+	}
+	t.empty = false
+	t.hour, t.minute, t.second = t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2]
+	t.refreshValueUI(true)
+	return t
+}
+
 // SetEmpty 把值清成"未设置": 触发区显示占位符, 不回调(程序化写入不算用户操作).
 func (t *TimePicker) SetEmpty() *TimePicker {
 	if t.empty {
+		if t.editable {
+			t.syncEditText()
+		}
 		return t
+	}
+	if t.rangeMode {
+		t.rangeFrom, t.rangeTo = [3]int{}, [3]int{}
 	}
 	t.empty = true
 	t.refreshValueUI(true)
@@ -530,11 +708,14 @@ func (t *TimePicker) OnClear(fn func()) *TimePicker {
 	return t
 }
 
-// Clear 以编程方式清空并回调 OnClear.
+// Clear 以编程方式清空并回调 OnClear(范围模式另回调 OnRangeChange(零值)).
 func (t *TimePicker) Clear() *TimePicker {
 	t.SetEmpty()
 	if t.panel != nil {
 		t.panel.Hide()
+	}
+	if t.rangeMode && t.onRangeChange != nil {
+		t.onRangeChange(0, 0, 0, 0)
 	}
 	if t.onClear != nil {
 		t.onClear()
@@ -542,34 +723,52 @@ func (t *TimePicker) Clear() *TimePicker {
 	return t
 }
 
-// clearByUser 是用户点触发区清除钮的动作: 清空但不展开面板, 焦点留在触发区,
-// 只回调 OnClear(时 / 分回调无法表达空值, 清空语义由 OnClear + Empty 承担).
+// clearByUser 是用户点触发区清除钮的动作: 清空但不展开面板, 焦点留在触发区(或可输入
+// 形态的 Edit), 只回调 OnClear(范围模式另回调 OnRangeChange(零值)); 时 / 分回调
+// 无法表达空值, 清空语义由 OnClear + Empty 承担.
 func (t *TimePicker) clearByUser() {
 	if t.empty {
 		return
 	}
 	t.empty = true
+	if t.rangeMode {
+		t.rangeFrom, t.rangeTo = [3]int{}, [3]int{}
+	}
 	t.clearPreview()
 	if t.panel != nil && t.panel.IsOpen() {
 		t.panel.Hide()
 	}
 	xui.NotePointerPress()
-	xui.FocusElement(t.Handle)
+	t.focusTrigger()
+	if t.editable {
+		t.syncEditText()
+	}
 	if t.Element != nil {
 		t.Redraw(false)
+	}
+	if t.rangeMode && t.onRangeChange != nil {
+		t.onRangeChange(0, 0, 0, 0)
 	}
 	if t.onClear != nil {
 		t.onClear()
 	}
 }
 
-// Text 返回按当前格式渲染的当前值; 未设置时返回空串.
+// Text 返回按当前格式渲染的当前值; 未设置时返回空串. 范围模式为 "起点 - 终点".
 func (t *TimePicker) Text() string {
 	if t.empty {
 		return ""
 	}
+	if t.rangeMode {
+		return tpFormatHMS(t.layout, t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2]) +
+			t.rangeSep() +
+			tpFormatHMS(t.layout, t.rangeTo[0], t.rangeTo[1], t.rangeTo[2])
+	}
 	return tpFormatHMS(t.layout, t.hour, t.minute, t.second)
 }
+
+// rangeSep 返回范围起止之间的分隔文本.
+func (t *TimePicker) rangeSep() string { return " - " }
 
 // FieldValue 实现 FieldValueProvider: 返回按格式渲染的当前值文本.
 func (t *TimePicker) FieldValue() string {
@@ -579,9 +778,23 @@ func (t *TimePicker) FieldValue() string {
 	return t.Text()
 }
 
-// OnChange 注册时间变化回调. 时 / 分 / 秒任一变化都会触发, 秒的值用 Second() 读取.
+// OnChange 注册时间变化回调(单选模式). 时 / 分 / 秒任一变化都会触发, 秒的值用 Second() 读取.
 func (t *TimePicker) OnChange(fn func(hour, minute int)) *TimePicker {
 	t.onChange = fn
+	return t
+}
+
+// OnRangeChange 注册范围变化回调(范围模式; 起止各传时 / 分, 秒用 RangeSeconds() 读取).
+func (t *TimePicker) OnRangeChange(fn func(fromHour, fromMinute, toHour, toMinute int)) *TimePicker {
+	t.onRangeChange = fn
+	return t
+}
+
+// OnCalendarChange 注册范围端点变化回调(对应 antd onCalendarChange): 面板点选 / 键盘 /
+// 滚动改变任一端时触发, from / to 为当前范围, end 为本次改动的端别(0 = 起点, 1 = 终点);
+// 页脚"此刻" / 程序化 SetRange 不触发.
+func (t *TimePicker) OnCalendarChange(fn func(fromHour, fromMinute, toHour, toMinute int, end int)) *TimePicker {
+	t.onCalendarChange = fn
 	return t
 }
 
@@ -603,12 +816,16 @@ func (t *TimePicker) OnBlur(fn func()) *TimePicker {
 	return t
 }
 
-// Focus 把键盘焦点移到触发区; 禁用时不动作.
+// Focus 把键盘焦点移到触发区(可输入形态移到原生 Edit); 禁用时不动作.
 func (t *TimePicker) Focus() *TimePicker {
 	if t == nil || t.disabled || t.Element == nil || !t.IsEnable() {
 		return t
 	}
-	xui.FocusElement(t.Handle)
+	if t.editable && t.edit != nil {
+		xui.FocusElement(t.edit.Handle)
+	} else {
+		xui.FocusElement(t.Handle)
+	}
 	return t
 }
 
@@ -621,15 +838,20 @@ func (t *TimePicker) Blur() *TimePicker {
 	if hWin == 0 {
 		return t
 	}
-	if xc.XWnd_GetFocusEle(hWin) == t.Handle {
+	cur := xc.XWnd_GetFocusEle(hWin)
+	if cur == t.Handle || (t.edit != nil && cur == t.edit.Handle) {
 		xc.XWnd_SetFocusEle(hWin, 0)
 	}
 	return t
 }
 
-// focusTrigger 把焦点还给触发区(ESC 关闭弹层后调用).
+// focusTrigger 把焦点还给触发区(可输入形态交给 Edit, ESC 关闭弹层后调用).
 func (t *TimePicker) focusTrigger() {
 	if t == nil || t.disabled || !t.IsEnable() {
+		return
+	}
+	if t.editable && t.edit != nil {
+		xui.FocusElement(t.edit.Handle)
 		return
 	}
 	xui.FocusElement(t.Handle)
@@ -653,8 +875,16 @@ func (t *TimePicker) SetDisabled(v bool) *TimePicker {
 	t.disabled = v
 	if t.Element != nil {
 		t.Enable(!v)
-		t.EnableFocus(!v)
-		t.EnableSwitchFocus(!v)
+		if !t.editable {
+			t.EnableFocus(!v)
+			t.EnableSwitchFocus(!v)
+		}
+	}
+	if t.edit != nil {
+		t.editEnabled = !v
+		t.edit.Enable(!v)
+		t.edit.EnableFocus(!v)
+		t.edit.EnableSwitchFocus(!v)
 	}
 	if v && t.panel != nil && t.panel.IsOpen() {
 		t.panel.Hide()
@@ -831,6 +1061,257 @@ func tpFormatHMS(layout string, h, m, s int) string {
 	return str
 }
 
+// ===== 可输入形态(TP17): 原生 Edit + 布局解析 =====
+
+// createEdit 建可输入形态的原生 Edit(壳体 / 图标仍由 TimePicker 自绘).
+func (t *TimePicker) createEdit(cx, cy int32) {
+	th := xui.Current()
+	e := widget.NewEdit(0, 0, cx-tpIconArea, cy, t.Handle)
+	if e == nil {
+		t.editable = false
+		return
+	}
+	t.edit = e
+	e.EnableBkTransparent(true)
+	e.EnableDrawBorder(false).EnableDrawFocus(false)
+	e.EnableAutoSelAll(false)
+	// 与 Input 同口径: 左 12 / 上 7 / 右 4 / 下 5(原生 Edit 行盒居中, 下侧多留白会显上浮);
+	// sm(28 高)收窄上下内边距, 文字不会顶到上沿.
+	if t.size == SelectSizeSm {
+		e.SetBorderSize(12, 4, 4, 3)
+	} else {
+		e.SetBorderSize(12, 7, 4, 5)
+	}
+	t.applyEditTheme(th)
+	e.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+		if t.disabled || !t.IsEnable() {
+			return 0
+		}
+		switch wParam {
+		case xcc.VK_Enter:
+			t.commitEdit()
+			*pbHandled = true
+		case xcc.VK_Down:
+			if t.panel == nil || !t.panel.IsOpen() {
+				t.Open()
+			}
+			*pbHandled = true
+		}
+		return 0
+	})
+	e.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		xui.NotePointerPress()
+		return 0
+	})
+	e.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		t.handleFocus()
+		return 0
+	})
+	e.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		t.commitEdit()
+		t.handleBlur()
+		return 0
+	})
+	e.AddEvent_Edit_Changed(func(hEle int, pbHandled *bool) int {
+		t.liveParse()
+		t.Redraw(false)
+		return 0
+	})
+	xui.OnThemeChangeFor(e.Handle, func(th *xui.Theme) {
+		if t.edit != nil && xc.XC_IsHXCGUI(t.edit.Handle, xcc.XC_ELE) {
+			t.applyEditTheme(th)
+		}
+	})
+	t.syncEditText()
+	t.syncEditRect()
+}
+
+// syncEditRect 让原生 Edit 占满"右侧时钟图标钮 + 清除钮"之前的宽度; 元素被布局拉伸
+// (Fill / Weight) 后必须跟着改, 否则右侧一大段点不进输入区.
+func (t *TimePicker) syncEditRect() {
+	if t.edit == nil || t.Element == nil {
+		return
+	}
+	w := t.GetWidth() - tpIconArea
+	if t.clear {
+		w -= tpClearArea
+	}
+	h := t.GetHeight()
+	if w < 0 {
+		w = 0
+	}
+	t.edit.SetWidth(w)
+	t.edit.SetHeight(h)
+}
+
+// applyEditTheme 把字体 / 字色 / 占位符色同步给原生 Edit(它不继承窗口字体, 见 DESIGN 3.2).
+func (t *TimePicker) applyEditTheme(th *xui.Theme) {
+	if t.edit == nil {
+		return
+	}
+	if f := xui.FontHandle(th.FontDefault); f != 0 {
+		t.edit.SetFont(f)
+	}
+	c := uint32(th.Foreground)
+	if t.editTextColor != c {
+		t.editTextColor = c
+		t.edit.SetTextColor(c)
+	}
+	t.edit.SetDefaultText(t.placeholder)
+	t.edit.SetDefaultTextColor(uint32(th.MutedForeground))
+	t.edit.SetCaretColor(uint32(th.Primary))
+}
+
+// syncEditText 把当前值同步到可输入形态的文字区(未设置时为空串, Edit 显示占位符).
+func (t *TimePicker) syncEditText() {
+	if t.edit == nil {
+		return
+	}
+	t.edit.SetText(t.Text())
+}
+
+// iconHit 判断 x 是否落在可输入形态右侧的时钟图标区.
+func (t *TimePicker) iconHit(x int32) bool {
+	if t.Element == nil {
+		return false
+	}
+	return x >= t.GetWidth()-tpIconArea
+}
+
+// parseTimeText 按当前 format 布局解析可输入形态的文字(第一个布局用于显示, 其余也参与
+// 解析; 未设置 format 时用显示布局). 输入里的 AM/PM 与 上午 / 下午 都能识别.
+func (t *TimePicker) parseTimeText(s string) (h, m, sec int, ok bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, 0, 0, false
+	}
+	s = strings.ReplaceAll(s, "：", ":")
+	layouts := make([]string, 0, len(t.formats)+1)
+	for _, l := range t.formats {
+		if l != "" {
+			layouts = append(layouts, l)
+		}
+	}
+	if len(layouts) == 0 && t.layout != "" {
+		layouts = append(layouts, t.layout)
+	}
+	for _, layout := range layouts {
+		in := tpNormalizeMeridiemInput(s, layout)
+		if tm, err := time.Parse(layout, in); err == nil {
+			return tm.Hour(), tm.Minute(), tm.Second(), true
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// tpNormalizeMeridiemInput 把输入里的 上午 / 下午 与 AM/PM 统一成布局认识的写法.
+func tpNormalizeMeridiemInput(s, layout string) string {
+	switch {
+	case strings.Contains(layout, "pm") && !strings.Contains(layout, "PM"):
+		s = strings.ReplaceAll(s, "上午", "am")
+		s = strings.ReplaceAll(s, "下午", "pm")
+		s = strings.ReplaceAll(s, "AM", "am")
+		s = strings.ReplaceAll(s, "PM", "pm")
+	case strings.Contains(layout, "PM"):
+		s = strings.ReplaceAll(s, "上午", "AM")
+		s = strings.ReplaceAll(s, "下午", "PM")
+		s = strings.ReplaceAll(s, "am", "AM")
+		s = strings.ReplaceAll(s, "pm", "PM")
+	}
+	return s
+}
+
+// liveParse 在输入过程中同步已能解析的时间(构成合法时间即回写并回调, 与 DatePicker
+// 可输入形态同口径); 解析失败保持原值; 不回写输入框, 否则会打断正在输入的文字.
+func (t *TimePicker) liveParse() {
+	if t.edit == nil {
+		return
+	}
+	s := strings.TrimSpace(t.edit.GetText())
+	if s == "" {
+		return // 清空文字交给 commitEdit(失焦 / Enter)再走 SetEmpty + OnClear
+	}
+	h, m, sec, ok := t.parseTimeText(s)
+	if !ok {
+		return
+	}
+	if !t.empty && t.hour == h && t.minute == m && t.second == sec {
+		return
+	}
+	t.hour, t.minute, t.second = h, m, sec
+	t.empty = false
+	t.refreshValueUIEx(false, false)
+	if t.onChange != nil {
+		t.onChange(t.hour, t.minute)
+	}
+}
+
+// commitEdit 解析输入框文字并回写: 空文字走 SetEmpty + OnClear; 解析失败恢复当前值;
+// 成功则回写并回调 OnChange(同 DatePicker preserveInvalidOnBlur=false 口径).
+func (t *TimePicker) commitEdit() {
+	if t.edit == nil {
+		return
+	}
+	s := strings.TrimSpace(t.edit.GetText())
+	if s == "" {
+		if !t.empty {
+			t.empty = true
+			t.refreshValueUIEx(true, true)
+			if t.onClear != nil {
+				t.onClear()
+			}
+		}
+		t.syncEditText()
+		return
+	}
+	h, m, sec, ok := t.parseTimeText(s)
+	if !ok {
+		t.syncEditText()
+		return
+	}
+	if !t.empty && t.hour == h && t.minute == m && t.second == sec {
+		t.syncEditText()
+		return
+	}
+	t.hour, t.minute, t.second = h, m, sec
+	t.empty = false
+	t.refreshValueUIEx(true, true)
+	if t.onChange != nil {
+		t.onChange(t.hour, t.minute)
+	}
+}
+
+// ===== 范围模式的纯逻辑(排序 / 夹取) =====
+
+// tpLess 按 时 / 分 / 秒 字典序比较两个时间.
+func tpLess(a, b [3]int) bool {
+	if a[0] != b[0] {
+		return a[0] < b[0]
+	}
+	if a[1] != b[1] {
+		return a[1] < b[1]
+	}
+	return a[2] < b[2]
+}
+
+// tpNormalizeRange 把 range 的起止按 order 规则归一: order=true 时结束早于起点自动交换;
+// order=false 时不交换, 把本次改动的端(end: 0 起点 / 1 终点)夹到另一端.
+func tpNormalizeRange(from, to [3]int, order bool, end int) ([3]int, [3]int) {
+	if order {
+		if tpLess(to, from) {
+			return to, from
+		}
+		return from, to
+	}
+	if tpLess(to, from) {
+		if end == 0 {
+			return to, to
+		}
+		return from, from
+	}
+	return from, to
+}
+
 // tpBuildOptions 按列类型 / 12 小时制 / 步长生成候选项.
 func tpBuildOptions(kind tpColKind, use12 bool, step int) []tpOption {
 	if step < 1 {
@@ -984,8 +1465,8 @@ func (t *TimePicker) updateColumnHover(col *tpColumn, x, y int32) {
 	if t.preview {
 		if idx >= 0 && idx < len(col.shown) {
 			opt := col.shown[idx]
-			if !t.optionDisabled(col.kind, opt.Value) {
-				t.setPreviewValue(col.kind, opt.Value)
+			if !t.optionDisabled(col.end, col.kind, opt.Value) {
+				t.setPreviewValue(col, opt.Value)
 				return
 			}
 		}
@@ -995,55 +1476,90 @@ func (t *TimePicker) updateColumnHover(col *tpColumn, x, y int32) {
 
 // ===== 内部状态 =====
 
-// effectiveHMS 返回列选中态 / 禁用计算使用的时间: 未设置时用空态基准(默认打开值,
-// 缺省 00:00:00; 落进禁用集合时顺延到最近可选值, 见 rebuildDisabled).
-func (t *TimePicker) effectiveHMS() (h, m, s int) {
+// effectiveHMS 返回列选中态 / 禁用计算使用的时间: end 0 = 单选 / 范围起点, 1 = 范围终点.
+// 未设置时用空态基准(默认打开值, 缺省 00:00:00; 落进禁用集合时顺延到最近可选值,
+// 见 rebuildDisabled).
+func (t *TimePicker) effectiveHMS(end int) (h, m, s int) {
 	if t.empty {
-		return t.openBase[0], t.openBase[1], t.openBase[2]
+		if t.rangeMode && end == 1 {
+			return t.openBase[1][0], t.openBase[1][1], t.openBase[1][2]
+		}
+		return t.openBase[0][0], t.openBase[0][1], t.openBase[0][2]
+	}
+	if t.rangeMode {
+		if end == 1 {
+			return t.rangeTo[0], t.rangeTo[1], t.rangeTo[2]
+		}
+		return t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2]
 	}
 	return t.hour, t.minute, t.second
+}
+
+// hasDisabledFn 报告是否配置了禁用时间回调(单选 disabledTime; 范围可用分端回调或通用回调).
+func (t *TimePicker) hasDisabledFn() bool {
+	if t.rangeMode && t.rangeDisabledTime != nil {
+		return true
+	}
+	return t.disabledTime != nil
+}
+
+// disabledFnFor 返回某一端使用的禁用时间回调.
+func (t *TimePicker) disabledFnFor(end int) func(h, m, s int) (hours, minutes, seconds []int) {
+	if t.rangeMode && t.rangeDisabledTime != nil {
+		e := end
+		return func(h, m, s int) ([]int, []int, []int) { return t.rangeDisabledTime(e, h, m, s) }
+	}
+	return t.disabledTime
 }
 
 // rebuildDisabled 按当前有效时间刷新禁用项缓存; 空态下同时算出 openBase ——
 // 默认打开值(缺省 00:00:00)若落进 disabledTime 的禁用集合, 顺延到最近可选的时 / 分 / 秒:
 // 否则空态打开会把禁用项画成选中, 点其他列时还会把这个禁用值当基准写进结果
-// (例: 禁用 0-7 点, 清空后重开点分钟会得到 00:xx).
+// (例: 禁用 0-7 点, 清空后重开点分钟会得到 00:xx). 范围模式按两端分别计算.
 func (t *TimePicker) rebuildDisabled() {
-	t.dis = tpDisabledSet{}
-	if t.empty {
-		h, m, s := 0, 0, 0
-		if t.hasOpenValue {
-			h, m, s = t.openValue[0], t.openValue[1], t.openValue[2]
-		}
-		if t.disabledTime != nil {
-			var hs, ms, ss []int
-			h, m, s, hs, ms, ss = tpSnapEnabled(t.disabledTime, h, m, s)
-			t.fillDisabled(hs, ms, ss)
-		}
-		t.openBase = [3]int{h, m, s}
-		return
+	t.dis = [2]tpDisabledSet{}
+	ends := 1
+	if t.rangeMode {
+		ends = 2
 	}
-	if t.disabledTime == nil {
-		return
+	for end := 0; end < ends; end++ {
+		fn := t.disabledFnFor(end)
+		if t.empty {
+			h, m, s := 0, 0, 0
+			if t.hasOpenValue {
+				h, m, s = t.openValue[0], t.openValue[1], t.openValue[2]
+			}
+			if fn != nil {
+				var hs, ms, ss []int
+				h, m, s, hs, ms, ss = tpSnapEnabled(fn, h, m, s)
+				t.fillDisabled(end, hs, ms, ss)
+			}
+			t.openBase[end] = [3]int{h, m, s}
+			continue
+		}
+		if fn == nil {
+			continue
+		}
+		h, m, s := t.effectiveHMS(end)
+		hs, ms, ss := fn(h, m, s)
+		t.fillDisabled(end, hs, ms, ss)
 	}
-	hs, ms, ss := t.disabledTime(t.hour, t.minute, t.second)
-	t.fillDisabled(hs, ms, ss)
 }
 
-func (t *TimePicker) fillDisabled(hs, ms, ss []int) {
+func (t *TimePicker) fillDisabled(end int, hs, ms, ss []int) {
 	for _, v := range hs {
 		if v >= 0 && v < 24 {
-			t.dis.hours[v] = true
+			t.dis[end].hours[v] = true
 		}
 	}
 	for _, v := range ms {
 		if v >= 0 && v < 60 {
-			t.dis.minutes[v] = true
+			t.dis[end].minutes[v] = true
 		}
 	}
 	for _, v := range ss {
 		if v >= 0 && v < 60 {
-			t.dis.seconds[v] = true
+			t.dis[end].seconds[v] = true
 		}
 	}
 }
@@ -1086,37 +1602,41 @@ func tpSnapEnabled(fn func(h, m, s int) (hours, minutes, seconds []int), h, m, s
 	return h, m, s, hs, ms, ss
 }
 
-// optionDisabled 报告某列某个候选项当前是否被禁用.
-func (t *TimePicker) optionDisabled(kind tpColKind, val int) bool {
-	if t.disabledTime == nil {
+// optionDisabled 报告某端某列某个候选项当前是否被禁用.
+func (t *TimePicker) optionDisabled(end int, kind tpColKind, val int) bool {
+	if !t.hasDisabledFn() {
 		return false
 	}
+	if end != 0 && !t.rangeMode {
+		end = 0
+	}
+	d := &t.dis[end]
 	switch kind {
 	case tpColHour:
 		if t.use12 {
 			base := val % 12
-			h, _, _ := t.effectiveHMS()
+			h, _, _ := t.effectiveHMS(end)
 			if h >= 12 {
 				base += 12
 			}
-			return t.dis.hours[base]
+			return d.hours[base]
 		}
-		return t.dis.hours[val]
+		return d.hours[val]
 	case tpColMinute:
-		return t.dis.minutes[val]
+		return d.minutes[val]
 	case tpColSecond:
-		return t.dis.seconds[val]
+		return d.seconds[val]
 	case tpColMeridiem:
 		if val == 0 {
 			for h := 0; h < 12; h++ {
-				if !t.dis.hours[h] {
+				if !d.hours[h] {
 					return false
 				}
 			}
 			return true
 		}
 		for h := 12; h < 24; h++ {
-			if !t.dis.hours[h] {
+			if !d.hours[h] {
 				return false
 			}
 		}
@@ -1142,7 +1662,7 @@ func (t *TimePicker) selectedIndex(col *tpColumn) int {
 	if col == nil {
 		return -1
 	}
-	h, m, s := t.effectiveHMS()
+	h, m, s := t.effectiveHMS(col.end)
 	want := tpColumnValue(col.kind, h, m, s, t.use12)
 	for i, opt := range col.shown {
 		if opt.Value == want {
@@ -1162,10 +1682,10 @@ func (t *TimePicker) syncColumnItems(col *tpColumn, preserveScroll bool) {
 		saved = col.lb.GetViewPosV()
 	}
 	shown := col.opts
-	if t.hideDisabled && t.disabledTime != nil {
+	if t.hideDisabled && t.hasDisabledFn() {
 		shown = make([]tpOption, 0, len(col.opts))
 		for _, opt := range col.opts {
-			if !t.optionDisabled(col.kind, opt.Value) {
+			if !t.optionDisabled(col.end, col.kind, opt.Value) {
 				shown = append(shown, opt)
 			}
 		}
@@ -1205,10 +1725,15 @@ func (t *TimePicker) syncColumnItems(col *tpColumn, preserveScroll bool) {
 }
 
 // refreshValueUI 在值变化后刷新禁用缓存 / 隐藏禁用列 / 重绘; recenter 时各列滚到选中项.
+// syncEdit 时同步可输入形态的文字区(liveParse 不写回, 否则打断正在输入的文字).
 func (t *TimePicker) refreshValueUI(recenter bool) {
+	t.refreshValueUIEx(recenter, true)
+}
+
+func (t *TimePicker) refreshValueUIEx(recenter, syncEdit bool) {
 	t.clearPreview()
 	t.rebuildDisabled()
-	if t.hideDisabled && t.disabledTime != nil {
+	if t.hideDisabled && t.hasDisabledFn() {
 		for _, col := range t.columns {
 			t.syncColumnItems(col, !recenter)
 		}
@@ -1226,22 +1751,29 @@ func (t *TimePicker) refreshValueUI(recenter bool) {
 	if t.Element != nil {
 		t.Redraw(false)
 	}
+	if syncEdit {
+		t.syncEditText()
+	}
 }
 
 // applyOption 应用用户点选 / 键盘选中的候选项; fromKeyboard 时把该列滚到选中项首行.
 func (t *TimePicker) applyOption(col *tpColumn, opt tpOption, fromKeyboard bool) {
-	if col == nil || t.optionDisabled(col.kind, opt.Value) {
+	if col == nil || t.optionDisabled(col.end, col.kind, opt.Value) {
+		return
+	}
+	if t.rangeMode {
+		t.applyRangeOption(col, opt, fromKeyboard)
 		return
 	}
 	oldEmpty, oldH, oldM, oldS := t.empty, t.hour, t.minute, t.second
-	h, m, s := t.effectiveHMS()
+	h, m, s := t.effectiveHMS(0)
 	h, m, s = tpApplyColumn(col.kind, opt.Value, h, m, s, t.use12)
 	t.hour, t.minute, t.second = h, m, s
 	t.empty = false
 	changed := oldEmpty || oldH != h || oldM != m || oldS != s
 	t.clearPreview()
 	t.rebuildDisabled()
-	if t.hideDisabled && t.disabledTime != nil {
+	if t.hideDisabled && t.hasDisabledFn() {
 		for _, c := range t.columns {
 			t.syncColumnItems(c, true)
 		}
@@ -1257,15 +1789,81 @@ func (t *TimePicker) applyOption(col *tpColumn, opt tpOption, fromKeyboard bool)
 	if t.Element != nil {
 		t.Redraw(false)
 	}
+	t.syncEditText()
 	if changed && t.onChange != nil {
 		t.onChange(t.hour, t.minute)
 	}
 }
 
-// setNow 是页脚"此刻"按钮: 设为当前系统时间并回调 OnChange(弹层保持打开).
+// applyRangeOption 应用范围模式下某端某列的点选 / 键盘 / 滚动改动: 空态先以打开基准
+// 铺满两端再应用改动, 按 order 归一并回调 OnRangeChange / OnCalendarChange(带端别).
+func (t *TimePicker) applyRangeOption(col *tpColumn, opt tpOption, fromKeyboard bool) {
+	end := col.end
+	oldEmpty, oldF, oldT := t.empty, t.rangeFrom, t.rangeTo
+	h, m, s := t.effectiveHMS(end)
+	h, m, s = tpApplyColumn(col.kind, opt.Value, h, m, s, t.use12)
+	if t.empty {
+		t.rangeFrom, t.rangeTo = t.openBase[0], t.openBase[1]
+		t.empty = false
+	}
+	if end == 1 {
+		t.rangeTo = [3]int{h, m, s}
+	} else {
+		t.rangeFrom = [3]int{h, m, s}
+	}
+	t.rangeFrom, t.rangeTo = tpNormalizeRange(t.rangeFrom, t.rangeTo, t.rangeOrder, end)
+	changed := oldEmpty || oldF != t.rangeFrom || oldT != t.rangeTo
+	t.clearPreview()
+	t.rebuildDisabled()
+	if t.hideDisabled && t.hasDisabledFn() {
+		for _, c := range t.columns {
+			t.syncColumnItems(c, true)
+		}
+	}
+	if fromKeyboard {
+		t.scrollToSelected(col)
+	}
+	for _, c := range t.columns {
+		if c.lb != nil {
+			c.lb.Redraw(false)
+		}
+	}
+	if t.Element != nil {
+		t.Redraw(false)
+	}
+	if changed {
+		t.fireRangeChange(end)
+	}
+}
+
+// fireRangeChange 触发范围变化回调: OnRangeChange 与 OnCalendarChange(带本次改动端别).
+func (t *TimePicker) fireRangeChange(end int) {
+	fh, fm := t.rangeFrom[0], t.rangeFrom[1]
+	th, tm := t.rangeTo[0], t.rangeTo[1]
+	if t.onRangeChange != nil {
+		t.onRangeChange(fh, fm, th, tm)
+	}
+	if t.onCalendarChange != nil {
+		t.onCalendarChange(fh, fm, th, tm, end)
+	}
+}
+
+// setNow 是页脚"此刻"按钮: 设为当前系统时间并回调(弹层保持打开).
+// 范围模式把起止都设为当前时间(只回调 OnRangeChange, 与预设一次给完整区间同口径).
 func (t *TimePicker) setNow() {
 	now := time.Now()
-	t.hour, t.minute, t.second = now.Clock()
+	h, m, s := now.Clock()
+	if t.rangeMode {
+		t.rangeFrom, t.rangeTo = [3]int{h, m, s}, [3]int{h, m, s}
+		t.empty = false
+		t.hour, t.minute, t.second = h, m, s
+		t.refreshValueUI(true)
+		if t.onRangeChange != nil {
+			t.onRangeChange(h, m, h, m)
+		}
+		return
+	}
+	t.hour, t.minute, t.second = h, m, s
 	t.empty = false
 	t.refreshValueUI(true)
 	if t.onChange != nil {
@@ -1284,17 +1882,36 @@ func (t *TimePicker) closeByUser() {
 
 // ===== 悬停预览 =====
 
-func (t *TimePicker) setPreviewValue(kind tpColKind, val int) {
-	if !t.preview {
+func (t *TimePicker) setPreviewValue(col *tpColumn, val int) {
+	if !t.preview || col == nil {
 		return
 	}
-	h, m, s := t.effectiveHMS()
-	h, m, s = tpApplyColumn(kind, val, h, m, s, t.use12)
-	if t.previewOn && t.previewH == h && t.previewM == m && t.previewS == s {
-		return
+	h, m, s := t.effectiveHMS(col.end)
+	h, m, s = tpApplyColumn(col.kind, val, h, m, s, t.use12)
+	if !t.rangeMode {
+		nf := [3]int{h, m, s}
+		if t.previewOn && t.previewFrom == nf {
+			return
+		}
+		t.previewOn = true
+		t.previewFrom = nf
+	} else {
+		pf, pt := t.openBase[0], t.openBase[1]
+		if !t.empty {
+			pf, pt = t.rangeFrom, t.rangeTo
+		}
+		if col.end == 1 {
+			pt = [3]int{h, m, s}
+		} else {
+			pf = [3]int{h, m, s}
+		}
+		pf, pt = tpNormalizeRange(pf, pt, t.rangeOrder, col.end)
+		if t.previewOn && t.previewFrom == pf && t.previewTo == pt {
+			return
+		}
+		t.previewOn = true
+		t.previewFrom, t.previewTo = pf, pt
 	}
-	t.previewOn = true
-	t.previewH, t.previewM, t.previewS = h, m, s
 	if t.Element != nil {
 		t.Redraw(false)
 	}
@@ -1305,17 +1922,24 @@ func (t *TimePicker) clearPreview() {
 		return
 	}
 	t.previewOn = false
+	t.previewFrom, t.previewTo = [3]int{}, [3]int{}
 	if t.Element != nil {
 		t.Redraw(false)
 	}
 }
 
 // previewText 返回预览时触发区应临时显示的文本; 未在预览返回空串.
+// 范围模式为 "预览起点 - 预览终点".
 func (t *TimePicker) previewText() string {
 	if !t.previewOn {
 		return ""
 	}
-	return tpFormatHMS(t.layout, t.previewH, t.previewM, t.previewS)
+	if t.rangeMode {
+		return tpFormatHMS(t.layout, t.previewFrom[0], t.previewFrom[1], t.previewFrom[2]) +
+			t.rangeSep() +
+			tpFormatHMS(t.layout, t.previewTo[0], t.previewTo[1], t.previewTo[2])
+	}
+	return tpFormatHMS(t.layout, t.previewFrom[0], t.previewFrom[1], t.previewFrom[2])
 }
 
 // ===== 弹层构建 =====
@@ -1326,17 +1950,27 @@ func (t *TimePicker) ensurePopup() bool {
 		return true
 	}
 	t.buildFooterItems()
-	cols := make([]*tpColumn, len(t.colKinds))
-	for i, kind := range t.colKinds {
-		cols[i] = &tpColumn{
-			idx:      i,
-			kind:     kind,
-			opts:     tpBuildOptions(kind, t.use12, t.stepFor(kind)),
-			x:        tpPad + int32(i)*(tpColW+tpGap),
-			hoverIdx: -1,
+	groups := 1
+	if t.rangeMode {
+		groups = 2
+	}
+	per := len(t.colKinds)
+	groupW := tpGroupWidth(per)
+	cols := make([]*tpColumn, 0, per*groups)
+	for g := 0; g < groups; g++ {
+		baseX := tpPad + int32(g)*(groupW+tpRangeGap)
+		for i, kind := range t.colKinds {
+			cols = append(cols, &tpColumn{
+				idx:      len(cols),
+				end:      g,
+				kind:     kind,
+				opts:     tpBuildOptions(kind, t.use12, t.stepFor(kind)),
+				x:        baseX + int32(i)*(tpColW+tpGap),
+				hoverIdx: -1,
+			})
 		}
 	}
-	cw := t.popupWidth(len(cols))
+	cw := t.popupWidth()
 	footLay := tpLayoutFooter(cw, t.footerItems)
 	ch := tpPad + tpListH + tpPad
 	if footLay.totalH > 0 {
@@ -1357,6 +1991,9 @@ func (t *TimePicker) ensurePopup() bool {
 			return false
 		}
 		t.syncColumnItems(col, false)
+	}
+	if groups == 2 {
+		t.createRangeDivider(body)
 	}
 	// 原生 ListBox 的元素级 MouseLeave 不可靠(见 DESIGN 第八节 21): 光标从格子
 	// 横向移出到列间空隙 / 弹层空白时可能收不到 MouseLeave, 悬停高亮和预览会残留.
@@ -1429,12 +2066,55 @@ func (t *TimePicker) ensurePopup() bool {
 	return true
 }
 
-// popupWidth 按列数返回弹层宽度.
-func (t *TimePicker) popupWidth(nCols int) int32 {
+// tpGroupWidth 返回一组列的总宽(列间 8px 间隙).
+func tpGroupWidth(nCols int) int32 {
 	if nCols <= 0 {
 		return TimePickerWidth()
 	}
-	return tpPad*2 + int32(nCols)*tpColW + int32(nCols-1)*tpGap
+	return int32(nCols)*tpColW + int32(nCols-1)*tpGap
+}
+
+// popupWidth 返回弹层宽度: 单选一组列, 范围模式两组列(中间 24px 空隙 + 1px 分隔线).
+func (t *TimePicker) popupWidth() int32 {
+	per := len(t.colKinds)
+	if per <= 0 {
+		return TimePickerWidth()
+	}
+	groups := 1
+	if t.rangeMode {
+		groups = 2
+	}
+	gw := tpGroupWidth(per)
+	return tpPad*2 + int32(groups)*gw + int32(groups-1)*tpRangeGap
+}
+
+// createRangeDivider 在范围模式两组列之间画 1px 竖分隔线(纯装饰: 关掉焦点三件套 +
+// 鼠标穿透, 见 DESIGN 210).
+func (t *TimePicker) createRangeDivider(body int) {
+	per := len(t.colKinds)
+	if per <= 0 {
+		return
+	}
+	x := tpPad + tpGroupWidth(per) + tpRangeGap/2
+	ele := widget.NewElement(x, tpPad, 1, tpListH, body)
+	if ele == nil {
+		return
+	}
+	ele.EnableBkTransparent(true)
+	ele.EnableDrawBorder(false)
+	ele.EnableDrawFocus(false)
+	ele.EnableFocus(false)
+	ele.EnableSwitchFocus(false)
+	ele.EnableMouseThrough(true)
+	ele.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		p.FillRound(&p.Rc, xui.Current().Border, 0)
+		return 0
+	})
 }
 
 // buildFooterItems 合成页脚项: 自定义项 + "此刻" + "清空"(旧 Clearable) + 可选"关闭".
@@ -1677,8 +2357,8 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		}
 		opt := col.shown[idx]
 		col.itemL, col.itemR = pItem.RcItem.Left, pItem.RcItem.Right
-		h, m, s := t.effectiveHMS()
-		disabledOpt := t.optionDisabled(col.kind, opt.Value)
+		h, m, s := t.effectiveHMS(col.end)
+		disabledOpt := t.optionDisabled(col.end, col.kind, opt.Value)
 		// 禁用项不高亮(当前值本身是禁用项 / 空态基准落空时) —— 否则禁用行会画成深色选中.
 		isSel := !disabledOpt && tpColumnValue(col.kind, h, m, s, t.use12) == opt.Value
 		// 悬停高亮用组件自己跟踪的 hoverIdx(与预览同源), 不用原生 NState:
@@ -1734,7 +2414,7 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		}
 		t.activeCol = col.idx
 		opt := col.shown[idx]
-		if t.optionDisabled(col.kind, opt.Value) {
+		if t.optionDisabled(col.end, col.kind, opt.Value) {
 			return 0
 		}
 		t.applyOption(col, opt, false)
@@ -1877,10 +2557,10 @@ func (t *TimePicker) onColumnScroll(col *tpColumn) {
 		return
 	}
 	opt := col.shown[idx]
-	if t.optionDisabled(col.kind, opt.Value) {
+	if t.optionDisabled(col.end, col.kind, opt.Value) {
 		return
 	}
-	h, m, s := t.effectiveHMS()
+	h, m, s := t.effectiveHMS(col.end)
 	if tpColumnValue(col.kind, h, m, s, t.use12) == opt.Value {
 		return
 	}
@@ -1963,14 +2643,14 @@ func (t *TimePicker) moveActive(delta int) {
 	if idx < 0 {
 		if delta > 0 {
 			for _, opt := range col.shown {
-				if !t.optionDisabled(col.kind, opt.Value) {
+				if !t.optionDisabled(col.end, col.kind, opt.Value) {
 					t.applyOption(col, opt, true)
 					return
 				}
 			}
 		} else {
 			for i := len(col.shown) - 1; i >= 0; i-- {
-				if opt := col.shown[i]; !t.optionDisabled(col.kind, opt.Value) {
+				if opt := col.shown[i]; !t.optionDisabled(col.end, col.kind, opt.Value) {
 					t.applyOption(col, opt, true)
 					return
 				}
@@ -1980,7 +2660,7 @@ func (t *TimePicker) moveActive(delta int) {
 	}
 	for i := idx + delta; i >= 0 && i < len(col.shown); i += delta {
 		opt := col.shown[i]
-		if t.optionDisabled(col.kind, opt.Value) {
+		if t.optionDisabled(col.end, col.kind, opt.Value) {
 			continue
 		}
 		t.applyOption(col, opt, true)
@@ -1996,7 +2676,7 @@ func (t *TimePicker) moveEdge(last bool) {
 	}
 	if !last {
 		for _, opt := range col.shown {
-			if !t.optionDisabled(col.kind, opt.Value) {
+			if !t.optionDisabled(col.end, col.kind, opt.Value) {
 				t.applyOption(col, opt, true)
 				return
 			}
@@ -2004,7 +2684,7 @@ func (t *TimePicker) moveEdge(last bool) {
 		return
 	}
 	for i := len(col.shown) - 1; i >= 0; i-- {
-		if opt := col.shown[i]; !t.optionDisabled(col.kind, opt.Value) {
+		if opt := col.shown[i]; !t.optionDisabled(col.end, col.kind, opt.Value) {
 			t.applyOption(col, opt, true)
 			return
 		}
@@ -2018,6 +2698,10 @@ func (t *TimePicker) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 	}
 	if t.clear && !t.empty && t.inClearRect(pPt.X, pPt.Y) {
 		t.clearByUser()
+		return 0
+	}
+	// 可输入形态: 文字区归原生 Edit, 只有右侧时钟图标钮打开弹层(同 DatePicker).
+	if t.editable && !t.iconHit(pPt.X) {
 		return 0
 	}
 	xui.NotePointerPress()
@@ -2035,6 +2719,13 @@ func (t *TimePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 		t.hover = true
 		changed = true
 	}
+	if t.editable {
+		hit := t.iconHit(pPt.X)
+		if hit != t.hoverIcon {
+			t.hoverIcon = hit
+			changed = true
+		}
+	}
 	hit := t.clear && !t.empty && t.inClearRect(pPt.X, pPt.Y)
 	if hit != t.hoverClear {
 		t.hoverClear = hit
@@ -2049,6 +2740,7 @@ func (t *TimePicker) onMouseMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 func (t *TimePicker) onMouseLeave(hEle int, hEleStay int, pbHandled *bool) int {
 	t.hover = false
 	t.hoverClear = false
+	t.hoverIcon = false
 	t.Redraw(false)
 	return 0
 }
@@ -2100,8 +2792,23 @@ func tpTextRight(w, h int32, clearVisible bool) int32 {
 	return right
 }
 
-// clearButtonRect 返回清除钮的矩形(视觉与命中共用).
+// iconButtonRect 返回可输入形态右侧时钟图标钮的矩形(视觉与命中共用).
+func (t *TimePicker) iconButtonRect() xc.RECT {
+	w, h := t.GetWidth(), t.GetHeight()
+	sz := tpButtonSize(h)
+	right := w - tpBtnEdge
+	top := (h - sz) / 2
+	return xc.RECT{Left: right - sz, Top: top, Right: right, Bottom: top + sz}
+}
+
+// clearButtonRect 返回清除钮的矩形(视觉与命中共用; 可输入形态在时钟图标钮左侧).
 func (t *TimePicker) clearButtonRect() xc.RECT {
+	if t.editable {
+		ib := t.iconButtonRect()
+		sz := ib.Right - ib.Left
+		right := ib.Left - tpBtnGap
+		return xc.RECT{Left: right - sz, Top: ib.Top, Right: right, Bottom: ib.Bottom}
+	}
 	w, h := t.GetWidth(), t.GetHeight()
 	sz := tpButtonSize(h)
 	right := w - tpBtnEdge
@@ -2134,6 +2841,50 @@ func (t *TimePicker) paintClearButton(p *xui.Painter, th *xui.Theme, hEle int, r
 	p.Icon(icons.IconX, &ir, col, 2)
 }
 
+// paintRangeText 画范围模式触发区的 "起点 - 终点" 分段; 空态两端用淡色占位词.
+func (t *TimePicker) paintRangeText(p *xui.Painter, th *xui.Theme, trc xc.RECT, fore xui.Color, disabled bool) {
+	fromText, toText := "开始时间", "结束时间"
+	fromMuted, toMuted := true, true
+	if !t.empty {
+		fromText = tpFormatHMS(t.layout, t.rangeFrom[0], t.rangeFrom[1], t.rangeFrom[2])
+		toText = tpFormatHMS(t.layout, t.rangeTo[0], t.rangeTo[1], t.rangeTo[2])
+		fromMuted, toMuted = false, false
+	}
+	fromCol, toCol := fore, fore
+	if !disabled {
+		if fromMuted {
+			fromCol = th.MutedForeground
+		}
+		if toMuted {
+			toCol = th.MutedForeground
+		}
+	}
+	f := xui.FontHandle(th.FontDefault)
+	textW := func(s string) int32 {
+		if f != 0 {
+			return xui.TextWidth(s, f)
+		}
+		return int32(len([]rune(s))) * 13
+	}
+	if f != 0 {
+		p.Draw.SetFont(f)
+	}
+	p.Draw.SetClipRect(&trc)
+	x := trc.Left
+	draw := func(s string, c xui.Color) {
+		if s == "" || x >= trc.Right {
+			return
+		}
+		rc := xc.RECT{Left: x, Top: trc.Top, Right: trc.Right, Bottom: trc.Bottom}
+		p.Text(s, &rc, c, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+		x += textW(s)
+	}
+	draw(fromText, fromCol)
+	draw(t.rangeSep(), fore)
+	draw(toText, toCol)
+	p.Draw.ClearClip()
+}
+
 func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -2143,7 +2894,22 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	th := xui.Current()
 	st := xui.StateOf(hEle)
 	st.Hover = st.Hover || t.hover
-	activeHover := st.Hover || st.Pressed || t.IsOpen() || t.hoverClear
+	if t.edit != nil {
+		// 可输入形态的悬停 / 焦点发生在原生 Edit 上, 合并过来驱动壳体的环与清除钮显隐
+		es := xui.StateOf(t.edit.Handle)
+		st.Focused = st.Focused || es.Focused
+		st.Hover = st.Hover || es.Hover
+		st.Pressed = st.Pressed || es.Pressed
+		st.Disabled = st.Disabled || !t.IsEnable()
+	}
+	if t.edit != nil {
+		enabled := !st.Disabled
+		if t.editEnabled != enabled {
+			t.editEnabled = enabled
+			t.edit.Enable(enabled)
+		}
+	}
+	activeHover := st.Hover || st.Pressed || t.IsOpen() || t.hoverClear || t.hoverIcon
 	hv := xui.Hover(hEle, activeHover && !st.Disabled)
 
 	bg := xui.Fade(th.Background, th.Accent, hv)
@@ -2181,7 +2947,7 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		if inner.Right-inner.Left > 4 && inner.Bottom-inner.Top > 4 {
 			p.StrokeRound(&inner, borderColor, radius-inset, 1)
 		}
-	case st.Focused && !st.Disabled && xui.FocusedByKeyboard():
+	case st.Focused && !st.Disabled && (t.editable || xui.FocusedByKeyboard()):
 		p.FocusFrame(th.Ring, bg, radius)
 	default:
 		p.FillRound(&p.Rc, bg, radius)
@@ -2189,6 +2955,34 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	iconSize := int32(16)
+	// 清除钮跟焦点环共用同一套"可见焦点"口径: 可输入形态的 Edit 聚焦即画环;
+	// 普通触发区只有键盘聚焦才画(口径同 DatePicker).
+	focused := st.Focused && (t.editable || xui.FocusedByKeyboard())
+	showClear := t.clear && !t.empty && !st.Disabled && (st.Hover || focused || t.IsOpen() || t.hoverClear)
+	if t.editable {
+		if showClear {
+			t.paintClearButton(p, th, hEle, t.clearButtonRect(), st.Disabled)
+		}
+		// InputGroup 形态: 右侧幽灵时钟图标钮; 几何按环宽内缩并随高度缩
+		btn := t.iconButtonRect()
+		ihv := xui.HoverItem(hEle, tpHoverIcon, (t.hoverIcon || t.IsOpen()) && !st.Disabled)
+		if ihv > 0 {
+			p.FillRound(&btn, th.Accent.ScaleAlpha(ihv), tpBtnRadius)
+		}
+		iconColor := xui.Fade(th.MutedForeground, th.AccentForeground, ihv)
+		if st.Disabled {
+			iconColor = th.MutedForeground.ScaleAlpha(0.5)
+		}
+		icon := xc.RECT{
+			Left:   btn.Left + (btn.Right-btn.Left-iconSize)/2,
+			Top:    btn.Top + (btn.Bottom-btn.Top-iconSize)/2,
+			Right:  btn.Left + (btn.Right-btn.Left+iconSize)/2,
+			Bottom: btn.Top + (btn.Bottom-btn.Top+iconSize)/2,
+		}
+		p.Icon(icons.IconClock, &icon, iconColor, 2)
+		return 0
+	}
+
 	icon := xc.RECT{
 		Left:   p.Rc.Left + 10,
 		Top:    p.Rc.Top + (p.H()-iconSize)/2,
@@ -2200,31 +2994,34 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if f := xui.FontHandle(th.FontDefault); f != 0 {
 		p.Draw.SetFont(f)
 	}
-	text, col := t.Text(), fore
-	focused := st.Focused && xui.FocusedByKeyboard()
-	showClear := t.clear && !t.empty && !st.Disabled && (st.Hover || focused || t.IsOpen() || t.hoverClear)
-	if t.empty {
-		// 未设置: 占位符用 muted 前景, 与输入框的 placeholder 同口径.
-		text, col = t.placeholder, th.MutedForeground
-		if st.Disabled {
-			col = fore
-		}
-	}
-	if preview := t.previewText(); preview != "" && !st.Disabled {
-		// 悬停预览: 淡色显示候选时间, 不写值
-		text, col = preview, fore.Mix(bg, 0.55)
-	}
 	trc := xc.RECT{
 		Left:   icon.Right + 6,
 		Top:    p.Rc.Top,
 		Right:  p.Rc.Left + tpTextRight(p.W(), p.H(), showClear),
 		Bottom: p.Rc.Bottom,
 	}
-	// NoWrap + 裁剪: 窄列里时间 / 占位符只占一行, 放不下就截断 —— 折成两行会把
-	// 28 高的触发区撑破(与 ColorPicker 触发区同一个处理).
-	p.Draw.SetClipRect(&trc)
-	p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
-	p.Draw.ClearClip()
+	if preview := t.previewText(); preview != "" && !st.Disabled {
+		// 悬停预览: 淡色显示候选时间, 不写值(范围模式为 "起点 - 终点")
+		p.Draw.SetClipRect(&trc)
+		p.Text(preview, &trc, fore.Mix(bg, 0.55), xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+		p.Draw.ClearClip()
+	} else if t.rangeMode {
+		t.paintRangeText(p, th, trc, fore, st.Disabled)
+	} else {
+		text, col := t.Text(), fore
+		if t.empty {
+			// 未设置: 占位符用 muted 前景, 与输入框的 placeholder 同口径.
+			text, col = t.placeholder, th.MutedForeground
+			if st.Disabled {
+				col = fore
+			}
+		}
+		// NoWrap + 裁剪: 窄列里时间 / 占位符只占一行, 放不下就截断 —— 折成两行会把
+		// 28 高的触发区撑破(与 ColorPicker 触发区同一个处理).
+		p.Draw.SetClipRect(&trc)
+		p.Text(text, &trc, col, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+		p.Draw.ClearClip()
+	}
 	if showClear {
 		t.paintClearButton(p, th, hEle, t.clearButtonRect(), st.Disabled)
 	}

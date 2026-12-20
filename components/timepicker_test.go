@@ -176,13 +176,13 @@ func TestTPOptionDisabled(t *testing.T) {
 		},
 	}
 	tp.rebuildDisabled()
-	if !tp.optionDisabled(tpColHour, 13) || tp.optionDisabled(tpColHour, 12) {
+	if !tp.optionDisabled(0, tpColHour, 13) || tp.optionDisabled(0, tpColHour, 12) {
 		t.Fatal("24h hour disable mismatch")
 	}
-	if !tp.optionDisabled(tpColMinute, 30) || tp.optionDisabled(tpColMinute, 15) {
+	if !tp.optionDisabled(0, tpColMinute, 30) || tp.optionDisabled(0, tpColMinute, 15) {
 		t.Fatal("minute disable mismatch")
 	}
-	if !tp.optionDisabled(tpColSecond, 5) || tp.optionDisabled(tpColSecond, 0) {
+	if !tp.optionDisabled(0, tpColSecond, 5) || tp.optionDisabled(0, tpColSecond, 0) {
 		t.Fatal("second disable mismatch")
 	}
 
@@ -193,12 +193,12 @@ func TestTPOptionDisabled(t *testing.T) {
 	}
 	tp.hour = 15
 	tp.rebuildDisabled()
-	if !tp.optionDisabled(tpColHour, 3) {
+	if !tp.optionDisabled(0, tpColHour, 3) {
 		t.Fatal("12h PM 3 should be disabled")
 	}
 	tp.hour = 3
 	tp.rebuildDisabled()
-	if tp.optionDisabled(tpColHour, 3) {
+	if tp.optionDisabled(0, tpColHour, 3) {
 		t.Fatal("12h AM 3 should not be disabled")
 	}
 
@@ -211,7 +211,7 @@ func TestTPOptionDisabled(t *testing.T) {
 		return hs, nil, nil
 	}
 	tp.rebuildDisabled()
-	if !tp.optionDisabled(tpColMeridiem, 1) || tp.optionDisabled(tpColMeridiem, 0) {
+	if !tp.optionDisabled(0, tpColMeridiem, 1) || tp.optionDisabled(0, tpColMeridiem, 0) {
 		t.Fatal("meridiem disable mismatch")
 	}
 }
@@ -376,5 +376,222 @@ func TestTPSnapEnabled(t *testing.T) {
 	secFn := func(h, m, s int) ([]int, []int, []int) { return nil, nil, []int{0, 1} }
 	if h, m, s, _, _, _ = tpSnapEnabled(secFn, 10, 5, 0); h != 10 || m != 5 || s != 2 {
 		t.Fatalf("秒 0/1 被禁应顺延到 2, got %02d:%02d:%02d", h, m, s)
+	}
+}
+
+func TestTPParseTimeText(t *testing.T) {
+	cases := []struct {
+		name    string
+		formats []string
+		layout  string
+		in      string
+		h, m, s int
+		ok      bool
+	}{
+		{"default hm", nil, "15:04", "09:30", 9, 30, 0, true},
+		{"single digit hour", nil, "15:04", "9:30", 9, 30, 0, true},
+		{"full width colon", nil, "15:04", "09：30", 9, 30, 0, true},
+		{"hms layout", []string{"15:04:05"}, "15:04:05", "09:30:45", 9, 30, 45, true},
+		{"multiple layouts", []string{"15:04", "15:04:05"}, "15:04", "09:30:15", 9, 30, 15, true},
+		{"12h chinese pm", []string{"PM 03:04"}, "PM 03:04", "下午 03:04", 15, 4, 0, true},
+		{"12h chinese am 12", []string{"PM 03:04"}, "PM 03:04", "上午 12:04", 0, 4, 0, true},
+		{"12h lower pm", []string{"3:04 pm"}, "3:04 pm", "9:04 下午", 21, 4, 0, true},
+		{"12h ascii PM", []string{"PM 03:04"}, "PM 03:04", "PM 03:04", 15, 4, 0, true},
+		{"invalid hour", nil, "15:04", "25:00", 0, 0, 0, false},
+		{"invalid text", nil, "15:04", "abc", 0, 0, 0, false},
+		{"empty", nil, "15:04", "  ", 0, 0, 0, false},
+		{"no seconds layout rejects", []string{"15:04"}, "15:04", "09:30:15", 0, 0, 0, false},
+	}
+	for _, c := range cases {
+		tp := &TimePicker{formats: c.formats, layout: c.layout}
+		h, m, s, ok := tp.parseTimeText(c.in)
+		if ok != c.ok || (ok && (h != c.h || m != c.m || s != c.s)) {
+			t.Fatalf("%s: parseTimeText(%q) = %d:%d:%d %v, want %d:%d:%d %v", c.name, c.in, h, m, s, ok, c.h, c.m, c.s, c.ok)
+		}
+	}
+}
+
+func TestTPNormalizeRange(t *testing.T) {
+	from := [3]int{18, 0, 0}
+	to := [3]int{9, 0, 0}
+	// order=true: 结束早于起点自动交换.
+	f, tt := tpNormalizeRange(from, to, true, 0)
+	if f != to || tt != from {
+		t.Fatalf("order=true swap: %v %v", f, tt)
+	}
+	// order=false: 不交换, 改动的端夹到另一端.
+	f, tt = tpNormalizeRange(from, to, false, 0)
+	if f != to || tt != to {
+		t.Fatalf("order=false end0 clamp: %v %v", f, tt)
+	}
+	f, tt = tpNormalizeRange(from, to, false, 1)
+	if f != from || tt != from {
+		t.Fatalf("order=false end1 clamp: %v %v", f, tt)
+	}
+	// 顺序正常时保持不动.
+	f, tt = tpNormalizeRange([3]int{9, 0, 0}, [3]int{18, 0, 0}, false, 0)
+	if f != [3]int{9, 0, 0} || tt != [3]int{18, 0, 0} {
+		t.Fatalf("ordered preserve: %v %v", f, tt)
+	}
+}
+
+func TestTPApplyRangeOption(t *testing.T) {
+	var rangeCalls, calCalls, lastEnd int
+	var fh, fm, th, tm int
+	tp := &TimePicker{
+		layout: "15:04", rangeMode: true, rangeOrder: true,
+		rangeFrom: [3]int{9, 0, 0}, rangeTo: [3]int{18, 0, 0},
+		hourStep: 1, minuteStep: 1, secondStep: 1,
+		onRangeChange: func(a, b, c, d int) {
+			rangeCalls++
+			fh, fm, th, tm = a, b, c, d
+		},
+		onCalendarChange: func(a, b, c, d, e int) {
+			calCalls++
+			lastEnd = e
+			fh, fm, th, tm = a, b, c, d
+		},
+	}
+	colS := &tpColumn{idx: 0, kind: tpColHour, end: 0, opts: tpBuildOptions(tpColHour, false, 1)}
+	colS.shown = colS.opts
+	colE := &tpColumn{idx: 1, kind: tpColHour, end: 1, opts: tpBuildOptions(tpColHour, false, 1)}
+	colE.shown = colE.opts
+	tp.columns = []*tpColumn{colS, colE}
+	tp.rebuildDisabled()
+	// 改终点小时为 20: 范围 09:00 - 20:00, 回调带端别 1.
+	tp.applyOption(colE, colE.shown[20], false)
+	if rangeCalls != 1 || calCalls != 1 || lastEnd != 1 || fh != 9 || fm != 0 || th != 20 || tm != 0 {
+		t.Fatalf("apply end hour 20: range=%d cal=%d end=%d %d:%d-%d:%d", rangeCalls, calCalls, lastEnd, fh, fm, th, tm)
+	}
+	// 改起点小时为 21, order=true 自动交换 → 20:00 - 21:00.
+	tp.applyOption(colS, colS.shown[21], false)
+	if rangeCalls != 2 || fh != 20 || th != 21 || lastEnd != 0 {
+		t.Fatalf("order swap: range=%d %d:%d-%d:%d end=%d", rangeCalls, fh, fm, th, tm, lastEnd)
+	}
+	// 同值再点(当前起点 20 点)不重复回调.
+	tp.applyOption(colS, colS.shown[20], false)
+	if rangeCalls != 2 {
+		t.Fatalf("same value should not callback again, range=%d", rangeCalls)
+	}
+}
+
+func TestTPApplyRangeOptionClamp(t *testing.T) {
+	tp := &TimePicker{
+		layout: "15:04", rangeMode: true, rangeOrder: false,
+		rangeFrom: [3]int{9, 0, 0}, rangeTo: [3]int{18, 0, 0},
+		hourStep: 1, minuteStep: 1, secondStep: 1,
+	}
+	colS := &tpColumn{idx: 0, kind: tpColHour, end: 0, opts: tpBuildOptions(tpColHour, false, 1)}
+	colS.shown = colS.opts
+	tp.columns = []*tpColumn{colS}
+	tp.rebuildDisabled()
+	// order=false: 起点改到 21 点不交换, 夹到终点 18 点.
+	tp.applyOption(colS, colS.shown[21], false)
+	fh, fm, th, tm := tp.Range()
+	if fh != 18 || fm != 0 || th != 18 || tm != 0 {
+		t.Fatalf("clamp start to end: %d:%d-%d:%d, want 18:00-18:00", fh, fm, th, tm)
+	}
+}
+
+func TestTPApplyRangeEmptyBase(t *testing.T) {
+	var fh, fm, th, tm int
+	tp := &TimePicker{
+		layout: "15:04", empty: true, rangeMode: true, rangeOrder: true,
+		hasOpenValue: true, openValue: [3]int{10, 20, 0},
+		hourStep: 1, minuteStep: 1, secondStep: 1,
+		onRangeChange: func(a, b, c, d int) { fh, fm, th, tm = a, b, c, d },
+	}
+	colE := &tpColumn{idx: 1, kind: tpColMinute, end: 1, opts: tpBuildOptions(tpColMinute, false, 1)}
+	colE.shown = colE.opts
+	tp.columns = []*tpColumn{colE}
+	tp.rebuildDisabled()
+	tp.applyOption(colE, colE.shown[45], false)
+	// 空态基准 10:20 铺满两端, 终点分钟改 45 → 起点 10:20 - 终点 10:45.
+	if tp.Empty() || fh != 10 || fm != 20 || th != 10 || tm != 45 {
+		t.Fatalf("empty base apply: empty=%v %d:%d-%d:%d", tp.Empty(), fh, fm, th, tm)
+	}
+}
+
+func TestTPRangeDisabledByEnd(t *testing.T) {
+	tp := &TimePicker{
+		rangeMode: true, rangeFrom: [3]int{9, 0, 0}, rangeTo: [3]int{18, 0, 0},
+		rangeDisabledTime: func(end, h, m, s int) ([]int, []int, []int) {
+			if end == 0 {
+				return []int{9}, []int{30}, nil
+			}
+			return []int{18}, []int{45}, nil
+		},
+	}
+	tp.rebuildDisabled()
+	if !tp.optionDisabled(0, tpColHour, 9) || tp.optionDisabled(0, tpColHour, 18) {
+		t.Fatal("end 0 hour disable mismatch")
+	}
+	if tp.optionDisabled(1, tpColHour, 9) || !tp.optionDisabled(1, tpColHour, 18) {
+		t.Fatal("end 1 hour disable mismatch")
+	}
+	if !tp.optionDisabled(0, tpColMinute, 30) || tp.optionDisabled(1, tpColMinute, 30) {
+		t.Fatal("end 0 minute disable mismatch")
+	}
+	if tp.optionDisabled(0, tpColMinute, 45) || !tp.optionDisabled(1, tpColMinute, 45) {
+		t.Fatal("end 1 minute disable mismatch")
+	}
+}
+
+func TestTPRangeValueText(t *testing.T) {
+	tp := &TimePicker{layout: "15:04", rangeMode: true, rangeOrder: true,
+		rangeFrom: [3]int{9, 30, 0}, rangeTo: [3]int{18, 45, 0}}
+	if got := tp.Text(); got != "09:30 - 18:45" {
+		t.Fatalf("Text() = %q, want 09:30 - 18:45", got)
+	}
+	fh, fm, th, tm := tp.Range()
+	if fh != 9 || fm != 30 || th != 18 || tm != 45 {
+		t.Fatalf("Range() = %d:%d-%d:%d", fh, fm, th, tm)
+	}
+	tp.empty = true
+	if tp.Text() != "" {
+		t.Fatalf("empty Text() = %q, want empty", tp.Text())
+	}
+	// 程序化 SetRange: order=true 时结束早于起点自动交换.
+	tp.empty = false
+	tp.SetRange(18, 0, 9, 0)
+	fh, fm, th, tm = tp.Range()
+	if fh != 9 || fm != 0 || th != 18 || tm != 0 {
+		t.Fatalf("SetRange swap = %d:%d-%d:%d, want 09:00-18:00", fh, fm, th, tm)
+	}
+	if got := tp.Text(); got != "09:00 - 18:00" {
+		t.Fatalf("Text() after SetRange = %q", got)
+	}
+}
+
+func TestTPClearRange(t *testing.T) {
+	var clearCalls, rangeCalls, rfh int
+	tp := &TimePicker{rangeMode: true, rangeFrom: [3]int{9, 0, 0}, rangeTo: [3]int{18, 0, 0}}
+	tp.OnClear(func() { clearCalls++ })
+	tp.OnRangeChange(func(a, b, c, d int) { rangeCalls++; rfh = a })
+	tp.Clear()
+	if clearCalls != 1 || rangeCalls != 1 || rfh != 0 || !tp.Empty() {
+		t.Fatalf("Clear range: clear=%d range=%d first=%d empty=%v", clearCalls, rangeCalls, rfh, tp.Empty())
+	}
+	if fh, fm, th, tm := tp.Range(); fh != 0 || fm != 0 || th != 0 || tm != 0 {
+		t.Fatalf("Range() after Clear = %d:%d-%d:%d, want zeros", fh, fm, th, tm)
+	}
+}
+
+func TestTPRangePreview(t *testing.T) {
+	tp := &TimePicker{layout: "15:04", rangeMode: true, rangeOrder: true, preview: true,
+		rangeFrom: [3]int{9, 0, 0}, rangeTo: [3]int{18, 0, 0}}
+	colS := &tpColumn{end: 0, kind: tpColHour}
+	tp.setPreviewValue(colS, 20)
+	// 悬停起点 20 点 → 预览按 order 归一到 18:00 - 20:00.
+	if got := tp.previewText(); got != "18:00 - 20:00" {
+		t.Fatalf("preview start 20 = %q, want 18:00 - 20:00", got)
+	}
+	colE := &tpColumn{end: 1, kind: tpColHour}
+	tp.setPreviewValue(colE, 7)
+	if got := tp.previewText(); got != "07:00 - 09:00" {
+		t.Fatalf("preview end 7 = %q, want 07:00 - 09:00", got)
+	}
+	if tp.Empty() || tp.Text() != "09:00 - 18:00" {
+		t.Fatalf("preview must not change value: empty=%v text=%q", tp.Empty(), tp.Text())
 	}
 }

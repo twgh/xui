@@ -215,4 +215,126 @@ func buildTimePickerPage(body *widget.LayoutEle) {
 	tpOpen.OnChange(func(h, m int) {
 		tpOpenVal.SetText("当前: " + tpOpen.Text()).Redraw()
 	})
+
+	// ---- 第三行: 可输入形态 / 范围时间 ----
+	r3 := row(body.Handle, 0, gap)
+	colL3 := xui.VStack(r3.Handle, 1, gap)
+	colR3 := xui.VStack(r3.Handle, 1, gap)
+
+	// ---- 左列: 可输入形态 ----
+	_, v20 := autoCard(colL3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "时间框: 可输入形态", v20.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"InputGroup 形态: 文字区是原生 Edit, 按 format 布局解析; 构成合法时间即回写并回调 OnChange; Enter / 失焦收尾, 解析失败恢复当前值; 清空文字走 SetEmpty + OnClear; 右侧时钟图标打开弹层", v20.Handle))
+
+	xui.ItemFill(hint(v20.Handle, "可输入 + 默认布局 HH:mm: 键入 09:30 / 9:30 即回写; 清空文字失焦 → SetEmpty + OnClear"))
+	tpEdit := ui.NewTimePicker(0, 0, 0, 0, v20.Handle,
+		ui.WithTimePickerEditable(),
+		ui.WithTimePickerValue(9, 30),
+		ui.WithTimePickerPlaceholder("09:30"))
+	xui.ItemFill(tpEdit)
+	tpEditVal := ui.NewLabel(0, 0, 0, 0, "输入值: "+tpEdit.Text(), v20.Handle).SetMuted()
+	xui.ItemFill(tpEditVal)
+	tpEdit.OnChange(func(h, m int) {
+		tpEditVal.SetText("输入值: " + tpEdit.Text()).Redraw()
+	})
+	tpEdit.OnClear(func() { tpEditVal.SetText("输入值: 已清空(OnClear)").Redraw() })
+
+	xui.ItemFill(hint(v20.Handle, "12 小时制 + 多布局解析(\"PM 03:04\", \"03:04 pm\"): 键入「下午 03:04」或「3:04 PM」"))
+	tpEdit12 := ui.NewTimePicker(0, 0, 0, 0, v20.Handle,
+		ui.WithTimePickerEditable(),
+		ui.WithTimePicker12Hours(),
+		ui.WithTimePickerFormat("PM 03:04", "03:04 pm"),
+		ui.WithTimePickerValue(15, 4),
+		ui.WithTimePickerPlaceholder("下午 03:04"))
+	xui.ItemFill(tpEdit12)
+	tpEdit12Val := ui.NewLabel(0, 0, 0, 0, "输入值: "+tpEdit12.Text(), v20.Handle).SetMuted()
+	xui.ItemFill(tpEdit12Val)
+	tpEdit12.OnChange(func(h, m int) {
+		tpEdit12Val.SetText(fmt.Sprintf("输入值: %s (Hour=%d)", tpEdit12.Text(), tpEdit12.Hour())).Redraw()
+	})
+
+	xui.ItemFill(hint(v20.Handle, "可输入 + 秒列(15:04:05) + sm(28 高): 键入 09:30:45 回写 Second"))
+	tpEditSec := ui.NewTimePicker(0, 0, 0, 0, v20.Handle,
+		ui.WithTimePickerEditable(),
+		ui.WithTimePickerSize(ui.SelectSizeSm),
+		ui.WithTimePickerFormat("15:04:05"),
+		ui.WithTimePickerValue(9, 30),
+		ui.WithTimePickerPlaceholder("09:30:45"))
+	xui.ItemFill(tpEditSec)
+	tpEditSecVal := ui.NewLabel(0, 0, 0, 0, "输入值: "+tpEditSec.Text(), v20.Handle).SetMuted()
+	xui.ItemFill(tpEditSecVal)
+	tpEditSec.OnChange(func(h, m int) {
+		tpEditSecVal.SetText(fmt.Sprintf("输入值: %s (Second=%d)", tpEditSec.Text(), tpEditSec.Second())).Redraw()
+	})
+
+	// ---- 右列: 范围时间 ----
+	_, v21 := autoCard(colR3.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "时间框: 范围时间", v21.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"单触发区分段显示「起点 - 终点」, 弹层左右两组列(起点 | 终点)点选即时生效; order 默认 true 自动交换, false 不交换并夹取; 分端禁用; OnRangeChange / OnCalendarChange(带端别)", v21.Handle))
+
+	xui.ItemFill(hint(v21.Handle, "范围 09:00 - 18:00: 点左组改起点、右组改终点; 起点超过终点时自动交换(order=true)"))
+	var tpRange *ui.TimePicker
+	var tpRangeVal *ui.Label
+	tpRange = ui.NewTimePicker(0, 0, 0, 0, v21.Handle,
+		ui.WithTimePickerRangeValue(9, 0, 18, 0),
+		ui.WithTimePickerShowNow(),
+		ui.WithTimePickerFooter(ui.CalendarFooterItem{Text: "重置", OnClick: func() {
+			tpRange.SetRange(9, 0, 18, 0)
+			tpRangeVal.SetText("范围: " + tpRange.Text()).Redraw()
+		}}))
+	xui.ItemFill(tpRange)
+	tpRangeVal = ui.NewLabel(0, 0, 0, 0, "范围: "+tpRange.Text(), v21.Handle).SetMuted()
+	xui.ItemFill(tpRangeVal)
+	rangeEnd := -1
+	refreshRange := func() {
+		line := "范围: " + tpRange.Text()
+		if rangeEnd >= 0 {
+			line += fmt.Sprintf(" · 上次改动端: %d", rangeEnd)
+		}
+		tpRangeVal.SetText(line).Redraw()
+	}
+	tpRange.OnRangeChange(func(fh, fm, th, tm int) {
+		refreshRange()
+	})
+	tpRange.OnCalendarChange(func(fh, fm, th, tm int, end int) {
+		rangeEnd = end
+		refreshRange()
+	})
+	tpRange.OnClear(func() {
+		rangeEnd = -1
+		refreshRange()
+	})
+
+	xui.ItemFill(hint(v21.Handle, "order=false(不交换, 改动的端夹到另一端) + 分端禁用(起点禁 00-07 点, 终点禁分钟 45)"))
+	tpRangeClamp := ui.NewTimePicker(0, 0, 0, 0, v21.Handle,
+		ui.WithTimePickerRangeValue(9, 30, 18, 0),
+		ui.WithTimePickerRangeOrder(false),
+		ui.WithTimePickerRangeDisabledTime(func(end, h, m, s int) ([]int, []int, []int) {
+			if end == 0 {
+				return []int{0, 1, 2, 3, 4, 5, 6, 7}, nil, nil
+			}
+			return nil, []int{45}, nil
+		}))
+	xui.ItemFill(tpRangeClamp)
+	tpRangeClampVal := ui.NewLabel(0, 0, 0, 0, "范围: "+tpRangeClamp.Text(), v21.Handle).SetMuted()
+	xui.ItemFill(tpRangeClampVal)
+	tpRangeClamp.OnRangeChange(func(fh, fm, th, tm int) {
+		tpRangeClampVal.SetText("范围: " + tpRangeClamp.Text()).Redraw()
+	})
+
+	xui.ItemFill(hint(v21.Handle, "空态占位词 + 秒列(15:04:05) + 默认打开值 09:30:00 + 悬停预览"))
+	tpRangeSec := ui.NewTimePicker(0, 0, 0, 0, v21.Handle,
+		ui.WithTimePickerRange(),
+		ui.WithTimePickerOpenValue(9, 30, 0),
+		ui.WithTimePickerFormat("15:04:05"),
+		ui.WithTimePickerPreview(true))
+	xui.ItemFill(tpRangeSec)
+	tpRangeSecVal := ui.NewLabel(0, 0, 0, 0, "范围: (空态显示占位词)", v21.Handle).SetMuted()
+	xui.ItemFill(tpRangeSecVal)
+	tpRangeSec.OnRangeChange(func(fh, fm, th, tm int) {
+		fs, ts := tpRangeSec.RangeSeconds()
+		tpRangeSecVal.SetText(fmt.Sprintf("范围: %s (秒 %d / %d)", tpRangeSec.Text(), fs, ts)).Redraw()
+	})
 }
