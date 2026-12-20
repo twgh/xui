@@ -1200,6 +1200,14 @@ func (t *TimePicker) parseTimeText(s string) (h, m, sec int, ok bool) {
 		if tm, err := time.Parse(layout, in); err == nil {
 			return tm.Hour(), tm.Minute(), tm.Second(), true
 		}
+		// Go 布局的零填充 12 小时 token "03" 要求恰好两位, 而 24 小时制的 "15"
+		// 天然接受一位: 放宽成 "3" 再试一次, 让「下午 1:04」与「9:30」行为一致.
+		// 只放宽小时, 分钟 / 秒保持两位, 避免输入到一半就被 liveParse 提前回写.
+		if lenient := strings.Replace(layout, "03", "3", 1); lenient != layout {
+			if tm, err := time.Parse(lenient, in); err == nil {
+				return tm.Hour(), tm.Minute(), tm.Second(), true
+			}
+		}
 	}
 	return 0, 0, 0, false
 }

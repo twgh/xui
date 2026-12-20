@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **TimePicker 可输入形态 12 小时制一位小时不生效(2026-12-20)**:
+  - **现象**: `PM 03:04` 布局的可输入时间框把小时 `03` 改成 `1` 得到「下午 1:04」时不解析、失焦后恢复原值; 24 小时制 `15:04` 布局的实例把小时改成 `1` 得到 `1:30` 却能生效。
+  - **根因**: Go `time.Parse` 的 24 小时 token `15` 接受 1-2 位数字, 而 12 小时零填充 token `03` 要求恰好两位; `parseTimeText` 只按原布局尝试一次。
+  - **修法**: 严格解析失败后把布局里的 `03` 放宽成 `3` 再试一次(只放宽小时, 分钟 / 秒仍要求两位, 避免输入到一半被 `liveParse` 提前回写); 单个数字 `1` 仍不解析 —— 不完整时间不回写是刻意设计, 与 DatePicker 可输入形态一致。
+  - **验收**: `TestTPParseTimeText` 新增 `lone digit incomplete` / `12h single digit hour` / `12h single digit hour lower`; `go test ./components -run TestTP` / `go vet ./components` 通过。
+
 - ✅ **TimePicker 补齐 antd 台账批次 C: 可输入形态 + 范围时间(2026-12-20)**:
   - **新增 API**: 可输入形态 `WithTimePickerEditable()`(原生 Edit + 右侧时钟图标钮; 按 `WithTimePickerFormat` 多布局解析, 构成合法时间即回写并回调 `OnChange`, Enter / 失焦收尾, 解析失败恢复当前值, 清空文字走 `SetEmpty` + `OnClear`; 范围模式退回普通触发区; 默认宽 200); 范围模式 `WithTimePickerRange()` / `WithTimePickerRangeValue` / `WithTimePickerRangeOrder`(默认 true 自动交换, false 不交换并把改动的端夹到另一端) / `WithTimePickerRangeDisabledTime(end, h, m, s)` / `Range()` / `RangeSeconds()` / `RangeMode()` / `SetRange(...)` / `OnRangeChange(...)` / `OnCalendarChange(..., end)`(默认宽 220); 范围模式 `Hour()` / `Minute()` / `Second()` 返回起点, `SetTime` / `SetHMS` 把起止都设为该值.
   - **交互**: 可输入形态复用 DatePicker 可输入形态骨架(原生 Edit 承载文字 / 光标 / IME, 根元素不抢焦点、Tab 站点是 Edit, `syncEditRect` 跟随 Size 事件; 输入可写 AM/PM 或 上午 / 下午, 全角冒号按半角处理; `liveParse` 构成合法时间即回调且不回写输入框); 范围模式单触发区分段绘制 `起点 - 终点`(空态显示淡色 `开始时间` / `结束时间`), 弹层左右两组列(起点 ｜ 终点, 中间 1px 竖分隔线, 越界自动翻转)点选 / 键盘 / 滚动即时更新对应端; 空态首次改动先以 `WithTimePickerOpenValue` 基准(逐端顺延禁用项)铺满两端再应用; 分端禁用按端独立计算; 整范围清除走 `OnClear` + `OnRangeChange(零值)`; 页脚「此刻」起止都设为当前时间且只回调 `OnRangeChange`; 悬停预览显示按 order 归一后的候选区间.
