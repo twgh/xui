@@ -118,7 +118,6 @@ const (
 	tpBtnMax      int32 = 24
 	tpBtnMin      int32 = 16
 	tpBtnRadius   int32 = 5
-	tpClearArea   int32 = 28 // 24 按钮 + 4 间距
 	tpClearIconPx int32 = 14
 
 	// 页脚规格(与 Calendar 页脚同款): 1px 分隔线 + 上 6 + 按钮 24 + 下 6,
@@ -1855,6 +1854,17 @@ func tpButtonSize(h int32) int32 {
 	return sz
 }
 
+// tpTextRight 返回触发区文字右边界(元素局部坐标). 清除钮没画出来时不预留它的
+// 位置; 画出来时只留到按钮左边 4px —— 表格单元格等窄触发区(宽 100)里, 原先恒扣
+// 8+28px 只给文字 32px, "03:00" 要 35px 会截掉最后一位, 右侧却空着隐藏按钮的位置.
+func tpTextRight(w, h int32, clearVisible bool) int32 {
+	right := w - 8
+	if clearVisible {
+		right = w - tpBtnEdge - tpButtonSize(h) - 4
+	}
+	return right
+}
+
 // clearButtonRect 返回清除钮的矩形(视觉与命中共用).
 func (t *TimePicker) clearButtonRect() xc.RECT {
 	w, h := t.GetWidth(), t.GetHeight()
@@ -1955,16 +1965,6 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if f := xui.FontHandle(th.FontDefault); f != 0 {
 		p.Draw.SetFont(f)
 	}
-	right := p.Rc.Right - 8
-	if t.clear {
-		right -= tpClearArea // 预留清除钮区域, 文字不压在 × 下面
-	}
-	trc := xc.RECT{
-		Left:   icon.Right + 6,
-		Top:    p.Rc.Top,
-		Right:  right,
-		Bottom: p.Rc.Bottom,
-	}
 	text, col := t.Text(), fore
 	focused := st.Focused && xui.FocusedByKeyboard()
 	showClear := t.clear && !t.empty && !st.Disabled && (st.Hover || focused || t.IsOpen() || t.hoverClear)
@@ -1978,6 +1978,12 @@ func (t *TimePicker) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	if preview := t.previewText(); preview != "" && !st.Disabled {
 		// 悬停预览: 淡色显示候选时间, 不写值
 		text, col = preview, fore.Mix(bg, 0.55)
+	}
+	trc := xc.RECT{
+		Left:   icon.Right + 6,
+		Top:    p.Rc.Top,
+		Right:  p.Rc.Left + tpTextRight(p.W(), p.H(), showClear),
+		Bottom: p.Rc.Bottom,
 	}
 	// NoWrap + 裁剪: 窄列里时间 / 占位符只占一行, 放不下就截断 —— 折成两行会把
 	// 28 高的触发区撑破(与 ColorPicker 触发区同一个处理).

@@ -286,3 +286,26 @@ func TestTPItemAtY(t *testing.T) {
 		t.Fatalf("n=0 -> %d, want -1", got)
 	}
 }
+
+func TestTPTextRight(t *testing.T) {
+	// 表格单元格触发区宽 100、高 28(列宽 116 - 左右 cellPadX 16):
+	// 清除钮隐藏时不预留它的位置, 文字区 60px 能放下占位符"选择时间"(56);
+	// 显示时只留到按钮左边 4px, 文字区 38px 仍能放下 "03:00"(14px 雅黑约 35px).
+	const w, h int32 = 100, 28
+	if got := tpTextRight(w, h, false); got != 92 {
+		t.Fatalf("hidden clear: right=%d, want 92", got)
+	}
+	if got := tpTextRight(w, h, true); got != 70 {
+		t.Fatalf("shown clear: right=%d, want 70", got)
+	}
+	if avail := tpTextRight(w, h, false) - 32; avail < 56 {
+		t.Fatalf("清除钮隐藏时文字区 %d, 放不下占位符 56", avail)
+	}
+	if avail := tpTextRight(w, h, true) - 32; avail < 35 {
+		t.Fatalf("清除钮显示时文字区 %d, 放不下 03:00 的 35", avail)
+	}
+	// 32 高(按钮 24): 只扣 6+24+4, 不再叠加 8px 外边距的冗余.
+	if got := tpTextRight(200, 32, true); got != 200-6-24-4 {
+		t.Fatalf("h=32 shown clear right=%d", got)
+	}
+}
