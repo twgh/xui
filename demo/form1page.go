@@ -250,7 +250,7 @@ func buildForm1Page(body *widget.LayoutEle) {
 	xui.ItemFill(hint(v3.Handle, "刻度 marks + 步进点 dots(点标签跳值; 悬停 / 拖动显示数值气泡, 自定义格式)"))
 	rowMk := xui.HStack(v3.Handle, 40, 8)
 	mk := ui.NewSlider(0, 0, 200, 0, rowMk.Handle,
-		ui.WithSliderStep(10),
+		ui.WithSliderStep(20),
 		ui.WithSliderMarks(
 			ui.SliderMark{Value: 0, Label: "0°C"},
 			ui.SliderMark{Value: 25, Label: "25°C"},
