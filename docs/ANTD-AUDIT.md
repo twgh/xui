@@ -19,6 +19,7 @@
 | 3 | Checkbox 多选框 | [checkbox-cn](https://ant.design/components/checkbox-cn) | `checkbox`(已有 Checkbox / CheckboxGroup) | 已落地 | 见第四节; 核心三态 + 组联动已有，补齐批量选项 / 横向布局 / 禁用计数 / 焦点回调 |
 | 4 | DatePicker 日期选择框 | [date-picker-cn](https://ant.design/components/date-picker-cn) | `date-picker`(已有 DatePicker / Calendar / TimePicker) | 已落地 | 见第五节; 批次 A/B/C 全部落地(粒度 / 格式 / 清除 / 边界 / 尺寸 / 页脚 / 面板控制 / 焦点 / 键盘 / 空端与端点锁定 / 悬停预览 / 周数列) |
 | 5 | Slider 滑动输入条 | [slider-cn](https://ant.design/components/slider-cn) | `slider`(已有 Slider) | 已落地 | 见第六节; 批次 A–D 全部落地(刻度 marks·dots·included / startPoint / 数值 Tooltip / keyboard 开关 / 逐 handle 禁用 / 整段拖拽 / 动态增减节点 / 焦点回调) |
+| 6 | TimePicker 时间选择框 | [time-picker-cn](https://ant.design/components/time-picker-cn) | `time-picker`(已有 TimePicker) | 待实现 | 见第七节; 已有两列时分选择 / 空态清除 / invalid / Field; 批次 A(P1) / B(P2) 待实现, 批次 C(可输入形态 / 范围选择) 待评估 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -802,6 +803,174 @@ func WithSliderEditable(minCount, maxCount int) SliderOption // 动态增减节�
 - 范围交互: `draggableTrack` 整体平移保持跨度、按 step 吸附、两端夹取、与 editable 互斥; `editable` 点击新增 / 上限退化移动 / 垂直拖出删除 / `Delete`·`Backspace` 删除 / `minCount` 与 `maxCount`、新 thumb 聚焦可拖、松手 commit 一次。
 - 焦点与开关: `WithSliderKeyboard(false)` 可聚焦不调值; `Focus()` / `Blur()` 真正移动焦点; `OnFocus` / `OnBlur` 成对触发、禁用不触发。
 - 回归与分发: 纯装饰元素无原生焦点框(见 DESIGN 210); `registry.json` 的 `slider` 闭包(如新增 Tooltip 依赖)逐组件安装 `add slider` 后 `go build ./ui` 通过, `add --all` 通过; demo 表单1 补示例卡; `go test ./...` / `go vet ./...` 全绿。
+
+## 七、TimePicker
+
+### 7.1 结论
+
+antd TimePicker 的价值在**完整的时间选择语义**: 输入或从浮层选择(`format` 决定时 / 分 / 秒 / 上午下午列)、`hourStep` / `minuteStep` / `secondStep` 步长、`disabledTime` 动态禁用与 `hideDisabledOptions`、`allowClear` / `onClear`、`showNow` 此刻与 `renderExtraFooter` 页脚、`previewValue` 悬停预览、`defaultOpenValue`、`changeOnScroll`、`needConfirm` 确认按钮、12 小时制, 以及 `size` / `status` / `placement` / `open` 与 `focus()` / `blur()`, 还有 `TimePicker.RangePicker` 范围时间(`order` 自动排序、分端 `disabledTime`)。
+
+本库已有独立 `time-picker`(与 `date-picker` 配对; DatePicker 的 `showTime` 明确不做、时间由 TimePicker 承担, 见 5.3): 触发区是 outline 按钮(时钟图标 + `HH:mm`), 弹层是 `popoverPanel` 里的两列原生 ListBox(时 / 分, 28×8 可见、选择即生效、弹层保持打开), 已覆盖基本选择 / 空态(`SetEmpty` / `Empty` / `Clear` / `OnClear` / `WithTimePickerClearable`) / invalid / Field; 视觉沿用 shadcn 令牌(触发区同 DatePicker, 条目自绘: 选中 `bg-primary` + `primary-foreground`、悬停 `bg-accent` 150ms)。
+
+结论: **不新增组件**, 缺口按 7.7 补在现有 `time-picker`(`components/timepicker.go`)上: 批次 A 为核心补齐(格式与秒列、步长、禁用时间、触发区清除钮、尺寸档、整控件禁用、键盘开层与弹层列间导航), 批次 B 为面板增强(12 小时制、开合与定位、焦点回调、悬停预览、页脚 / 此刻、默认打开值、滚动即改变), 批次 C(可输入形态、范围选择)待评估。**确认按钮 `needConfirm` 不搬**: 保持"选择即生效、弹层保持打开"的现有口径(见 7.3)。
+
+### 7.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| TP1 | 值与单选(基本 / 受控) | `value` / `defaultValue`(dayjs)、`onChange(time, timeString)`; 未选回 `null`; 默认格式 `HH:mm:ss` | 已落地(时分整数模型): `WithTimePickerValue(hour, minute)` / `Hour()` / `Minute()` / `SetTime(h, m)`(程序化不回调) / `Text()` "HH:mm" / `OnChange(func(hour, minute int))` / `Empty()`; 读写夹取 0–23 / 0–59; 未选 / 清空语义由 `Empty()` 与 `Text()==""` 表达; 秒随 TP2 补 `Second()` / `SetHMS`; 不引入 dayjs, 无 timeString 第二参数(取 `Text()`) | P0 | 已落地 |
+| TP2 | 格式与列(选择时分 / 秒) | `format` 默认 `HH:mm:ss`; 浮层中的列随 `format` 变化, 略去某部分对应列就消失(时 / 分 / 秒) | 缺口: 现固定两列(时 / 分)、无格式选项。新增 `WithTimePickerFormat(layouts ...string)`(Go 布局, 口径同 DatePicker DTP4: 第一个显示、其余供可输入解析), 由布局推导列集与顺序(时 / 分 / 秒, 省略则不出列); 默认保持 `15:04` 两列(不破坏现有 `Text()` / 表格单元格 / demo); 含秒时增第三列, 值补 `Second()` / `SetHMS(h, m, s)`; `Text()` / `FieldValue()` 按布局输出 | P1 | 待实现 |
+| TP3 | 步长选项 | `hourStep` / `minuteStep` / `secondStep`(默认 1): 列只展示步长的倍数 | 缺口: 新增 `WithTimePickerHourStep(n)` / `MinuteStep(n)` / `SecondStep(n)`(默认 1); 列内容按 `0, n, 2n…` 生成, 滚动定位按"值→索引"映射; 当前值不在网格上时保留原值显示、列表无选中项, 点选后落到网格并回调 | P1 | 待实现 |
+| TP4 | 禁用时间 | `disabledTime(now)` 返回 `disabledHours` / `disabledMinutes(selectedHour)` / `disabledSeconds(selectedHour, selectedMinute)`(可随已选时分动态变化); `hideDisabledOptions` 默认 false(禁用项显示但不可选) | 缺口: 新增 `WithTimePickerDisabledTime(fn func(hour, minute, second int) (hours, minutes, seconds []int))`(按当前值返回各列禁用项, nil = 不禁用)与 `WithTimePickerHideDisabledOptions(on ...bool)`: 禁用项默认置灰、不可选、不高亮、键盘跳过; 隐藏模式从列中移除, 并随已选小时 / 分重建下属列(选中项重定位) | P1 | 待实现 |
+| TP5 | 清除(`allowClear` / `onClear`) | `allowClear` 默认 true: 有值时悬停 / 聚焦出现 ×; 点击清空而不展开面板, `onChange(null)` 且 `onClear`(6.5); `AllowClearConfig` 可配图标 / 禁用 / 无障碍字段 | 已有: `SetEmpty` / `Empty` / `Clear()`(只回调 `OnClear`) / `OnClear` / `WithTimePickerClearable`(弹层底部"清空"按钮, 默认关)。缺口: 触发区右侧 ×(与 DatePicker DTP5 同款: 24×24 幽灵钮, 有值且悬停 / 聚焦 / 弹层打开显示, 禁用不显示); `WithTimePickerClear(on bool)` 默认 true(`false` 关); 用户点击 × 清空且不打开弹层、焦点留触发区、回调 `OnClear`(`hour/minute` 回调无法表达空值, 清空语义由 `OnClear` + `Empty()` 承担, 不强行触发 `OnChange`); 保留旧 `WithTimePickerClearable` 的页脚清空钮(点了清空并关闭弹层); `AllowClearConfig` 的无障碍 / DOM 字段不搬 | P1 | 部分落地 |
+| TP6 | 尺寸档(`size`) | `size`: `large` 40 / 默认 32 / `small` 24 | 缺口: 只取 default 32 / sm 28(输入类组件口径, 复用 `SelectSize`), 新增 `WithTimePickerSize(SelectSize)`; `cy=0` 按尺寸档高度, sm 的圆角 / 字号 / 图标 / 内边距与 DatePicker 同口径; 弹层与列保持 28 项高不随尺寸变 | P1 | 待实现 |
+| TP7 | 整控件禁用(`disabled`) | `disabled` 禁用全部操作 | 已有: 禁用观感(50% 预混)与 `SetFieldState(invalid, disabled)` 级联。缺口: 构造期 `WithTimePickerDisabled()`、运行时 `SetDisabled(bool)` / `Disabled()`(口径同 DatePicker DTP14); 禁用不可点、不可聚焦、不可开层、不显示清除钮、不触发焦点回调 | P1 | 部分落地 |
+| TP8 | 校验状态与表单 | `status: error / warning / success / validating`; `Form.Item` 受控 | 已落地: `WithTimePickerInvalid()` / `SetInvalid(bool)`(destructive 边框 + 红环, 暗色不同浓度) + Field 集成(`SetFieldState` 级联校验 / 禁用、`FieldValue()` "HH:mm"、`FieldDisabled()`); warning / success / validating 不搬(7.3) | P1 | 已落地 |
+| TP9 | 键盘(触发区 + 弹层列) | 输入框 / 面板可键盘操作(上下换项、确认 / 关闭) | 已有: 触发区是 Tab 站点(`xui.AttachWindow`)、弹层两列是原生 ListBox(点击 / 原生方向键选中)。缺口: 触发区 `Enter` / `Space` / `↓` 开层与 focus-visible 环(同 DatePicker DTP16)、`Esc` 关层归还焦点; 打开后焦点交给第一列, `↑↓` 换项(跳过禁用)、`←→` / `Tab` 在时 / 分 / 秒 / 上午下午列间切换、`Enter` 选中、最后一列 `Tab` 或 `Esc` 关闭; 程序化 `Open()` 不显示键盘环 | P1 | 待实现 |
+| TP10 | 12 小时制(`use12Hours`) | `use12Hours` 默认 false; 开启后默认 format `h:mm:ss a`, 浮层增上午 / 下午列 | 缺口: `WithTimePicker12Hours()`; 内部仍存 0–23, 小时列展示 `12, 01..11` + `上午 / 下午` 列(选 12 上午 = 00、12 下午 = 12); 默认显示 `下午 03:04` 口径(配 `WithTimePickerFormat` 时按布局的 `03` / `PM` 输出); `Text()` 与解析往返一致 | P2 | 待实现 |
+| TP11 | 开合与定位(`open` / `placement`) | `open` / `onOpenChange(open)`; `placement` 四角(默认 `bottomLeft`), 空间不足翻转 | 已有: `Open()` / `Close()` / `IsOpen()`、弹层默认下方左对齐间距 4 并翻转 / 夹进工作区。缺口: `OnOpenChange(func(bool))`(ESC / 失焦 / 主动关都走, 状态真变化才回调一次)、`WithTimePickerDefaultOpen()`、`WithTimePickerSide(PopoverSide)` / `WithTimePickerAlign(PopoverAlign)`(口径同 DatePicker DTP13) | P2 | 待实现 |
+| TP12 | 焦点方法与回调 | 方法 `focus()` / `blur()`(通用属性含 `onFocus` / `onBlur`) | 缺口: `OnFocus(func())` / `OnBlur(func())`(挂 `SetFocus` / `KillFocus`, 成对一次, 禁用不触发)、`Focus()` / `Blur()`(作用于触发区; `Blur()` 归还宿主窗口焦点); 可输入形态由原生 Edit 焦点转入(TP17) | P2 | 待实现 |
+| TP13 | 悬停预览(`previewValue`) | 6.0 起默认 `hover`: 悬停面板选项时输入框值临时变为该时间, 移出恢复、不提交 | 缺口: `WithTimePickerPreview(on bool)`(默认关, 对齐 DatePicker DTP17) —— 悬停某列条目时触发区淡色显示候选时间(其余列取当前值), 移出 / 关闭恢复; 不写 `Hour()` / `Minute()` / `Text()`、不回调; 禁用条目不预览 | P2 | 待实现 |
+| TP14 | 附加内容 / 此刻(`renderExtraFooter` / `showNow`) | `renderExtraFooter` 面板底部任意内容; `showNow` 面板显示"此刻"按钮(4.4); `addon` 已废弃 | 已有: `WithTimePickerClearable` 在弹层底部放"清空"按钮(占页脚位)。缺口: 泛化页脚 `WithTimePickerFooter(items ...CalendarFooterItem)`(文本 / 按钮 / 禁用项, 与 DatePicker DTP12 同款, 自动换行并通知弹层重算高度)与 `WithTimePickerShowNow()`(页脚"此刻"幽灵钮: 把值设为当前系统时间并回调 `OnChange`, 弹层保持打开); "清空" / "此刻" / 自定义页脚项共用一行; `addon` 不搬 | P2 | 部分落地 |
+| TP15 | 默认打开值(`defaultOpenValue`) | 未选值时打开面板的初始时间(demo 用 `defaultOpenValue` 把空值面板定位到 `00:00:00`) | 已有: 未选值打开固定定位 00:00。缺口: `WithTimePickerOpenValue(hour, minute, second int)` 只改无值打开时各列的定位 / 高亮, 不写值、不触发回调; 有值时始终以当前值为准 | P2 | 待实现 |
+| TP16 | 滚动即改变(`changeOnScroll`) | `changeOnScroll` 默认 false: 滚动列时改变值(官方与 `needConfirm` 搭配) | 缺口: `WithTimePickerChangeOnScroll()`(默认关) —— 滚动停止后把列中心项写为值并回调 `OnChange`、弹层保持打开(本库无确认钮, 直接生效); 程序化 `scrollTo`(打开定位 / `SetTime` / 重建列)不触发 | P2 | 待实现 |
+| TP17 | 可输入形态(输入或选择 / `inputReadOnly`) | 基本 demo 可直接在输入框键入时间; `inputReadOnly` 让输入框只读(避免移动端虚拟键盘); `needConfirm=false` 时失焦即提交 | 缺口: 现触发区是自绘按钮, 不可输入。新增 `WithTimePickerEditable()`(复用 DatePicker 可输入形态骨架: 原生 Edit 承载文字 / 光标 / IME + 右侧时钟图标钮开弹层; 按 `format` 多布局解析, 构成合法时间即回写并回调、Enter / 失焦收尾、解析失败恢复当前值、清空文字 → `SetEmpty` + `OnClear`); `inputReadOnly` 由普通 / 可输入形态二选一自然表达, 不另开选项 | P2 | 待评估 |
+| TP18 | 范围时间(`RangePicker`) | `TimePicker.RangePicker`: 属性同 DatePicker RangePicker + 分端 `disabledTime`(`type: start / end`) + `order` 默认 true 自动排序; `onCalendarChange` 给待选区间与端别 | 缺口: 现无范围模式。若落地按本库范围口径(单触发区 `起点 - 终点`, 不拆双输入框): `WithTimePickerRange()` / `WithTimePickerRangeValue(...)` / `Range()` / `OnRangeChange(...)`, 弹层左右两组列(起点 时 / 分 [/ 秒] ｜ 终点 时 / 分 [/ 秒])点选即时生效; `WithTimePickerRangeOrder(on bool)` 默认 true(结束早于起点自动交换, false 不交换并夹取); `WithTimePickerRangeDisabledTime(fn(end int, hour, minute, second int) (hours, minutes, seconds []int))` 分端禁用; `OnCalendarChange` 给本次改动的端别; 逐端留空暂不做(整范围清除沿用 TP5) | P2 | 待评估 |
+
+### 7.3 不搬
+
+- **antd 视觉与 token**: `#1677ff` 选中底、32px 条目高、6px 圆角、蓝色 hover / 清除钮、三档尺寸里的 40 / 24、`filled / borderless / underlined` 形态变体、`status` 的 warning / success 配色、页脚按钮样式 —— 全部换成 shadcn 令牌(触发区同 DatePicker / outline Button, 弹层 `popoverPanel`, 条目沿用现有 ListBox 自绘: 选中 `bg-primary` + `text-primary-foreground`、悬停 `bg-accent` 150ms; 尺寸只取 default 32 / sm 28)。
+- **确认按钮 `needConfirm`**: 与现有"选择即生效、弹层保持打开(继续改另一列)"的口径冲突; 不做"确认前暂存、点确定才提交"的弹层形态, 也不加确定 / 取消页脚; 提交时机由 `OnChange` 承接, `changeOnScroll` 在本库直接即时生效(TP16)。
+- **`status: warning / success / validating`**: shadcn 只有 `aria-invalid`(destructive), 不做 warning 等其余状态; 校验只留 invalid(TP8)。
+- **形态变体 `variant`(outlined / filled / borderless / underlined)**: 本库输入类组件只有 outline 形态(+ sm 尺寸), 不做其余三种变体。
+- **自定义 `prefix` / `suffix` / 废弃的 `suffixIcon` / `clearIcon`**: 固定 lucide(`clock` / `x`), 不开放 ReactNode 插槽或自定义图标名参数(同 DatePicker / Cascader 口径)。
+- **`AllowClearConfig` 的无障碍 / DOM 字段**: `label` / `tabIndex` / `clearIcon` 是 DOM a11y 概念, Go 侧不引入; 清除只保留开关(TP5)。
+- **React / DOM 专属 API 与自定义渲染**: `classNames` / `styles` 语义 DOM、`cellRender(current, info{subType})`、`components`(自定义面板 / 输入框 / `nowButton` / `okButton`)、`getPopupContainer`、`id` / `name` / `aria*`、原生键盘 / 焦点事件对象、已废弃的 `addon` / `popupClassName` / `popupStyle`、dayjs / Moment.js 自定义日期库与 `locale` 对象(界面中文固定; 格式用 Go 布局)—— Go 侧不作等价物; 复杂单元格外观后续如确有需求再开绘制钩子。
+- **双输入框范围形态 / 逐端留空**: 本库范围统一单触发区(与 DatePicker 的 5.3 / DTP7 同一决定); TimePicker 范围若落地(TP18 待评估)也只用 `起点 - 终点` 单触发区, 不拆双框、不逐端留空。
+- **`disabledTime` 的 `disabledMilliseconds`**: 本库时间精度到秒, 不做毫秒列与毫秒禁用。
+
+### 7.4 shadcn 映射
+
+```
+┌────────────────────────────┐
+│ 🕐 09:30                 × │ ← 触发区: outline 按钮(同 DatePicker); 有值且悬停/聚焦显清除钮
+└────────────────────────────┘
+   ┌────────┬────────┬────────┬────────┐
+   │   08   │   29   │   00   │  下午  │ ← 列随 format: 时 / 分 / 秒 / 上午下午
+   │   09 ✓ │   30 ✓ │   01   │  上午  │   每列 64 宽、8 项可见(28×8)、列间 8
+   │   10   │   31   │   02   │        │   选中 bg-primary + primary-foreground; 悬停 bg-accent
+   ├────────┴────────┴────────┴────────┤
+   │ 此刻   清空                        │ ← 页脚(可选): 幽灵按钮, 放不下自动换行
+   └────────────────────────────────────┘
+```
+
+| 部位 | 规格 |
+|---|---|
+| 触发区 | 同 DatePicker 普通形态 / outline Button: h-8(sm h-7)、rounded-lg、border-input、bg-background、px-2.5、左侧 Clock 图标 16、text-sm、未选占位符 muted(默认"选择时间"); 悬停 / 弹层打开 bg-accent + accent-foreground; invalid destructive 边框 + ring-3 ring-destructive/20(暗色 /40); disabled 50%; 键盘 focus-visible ring-3 ring-ring/50(TP9); 窄容器 NoWrap + 裁剪 |
+| 清除钮 | 同 DatePicker / Input 清除钮: X 图标 16、24×24 幽灵钮、右侧 8; 有值且悬停 / 聚焦 / 弹层打开显示, 禁用不显示; 点击命中优先于开层 |
+| 弹层 | 复用 `popoverPanel`: bg-popover、rounded-lg、ring-foreground/10、shadow-md、p-3 内边距; 默认下方左对齐间距 4, 放不下翻转并夹进工作区; 列数 / 页脚变化时 `resize` + 重定位, 不闪不跳 |
+| 列 / 条目 | 沿用现有原生 ListBox + `DrawItem` 自绘: 每列 64 宽、8 项可见(28×8)、滚动单位为行步进(项高+1, 保证多列选中项同高, 见 DESIGN 第八节 72)、容器 p-1; 条目 h-7(28) rounded-md、text-sm; 选中 bg-primary + primary-foreground、悬停 bg-accent 150ms(`HoverItem`)、禁用 opacity-50 且不高亮; 秒列 / 上午下午列同规格 |
+| 页脚 | 顶部 1px 分隔线; 项为幽灵按钮(h-6 / 24、px-2、rounded-md、悬停 accent), 一行放不下自动换行并通知弹层重算高度; "此刻" / "清空"(`WithTimePickerClearable`) / 自定义页脚项共用 |
+| 图标 / 装饰 | 固定 lucide(clock / x); 分隔线、空白、列容器等纯装饰元素关焦点三件套(`EnableMouseThrough(true)` + `EnableFocus(false)` + `EnableDrawFocus(false)`, 见 DESIGN 210) |
+
+### 7.5 建议 API
+
+```go
+// 已有(保持不变)
+func NewTimePicker(x, y, cx, cy int32, hParent int, opts ...TimePickerOption) *TimePicker
+WithTimePickerPlaceholder(s string)     // 默认 "选择时间"
+WithTimePickerValue(hour, minute int)   // 初始值; 秒默认 0
+WithTimePickerInvalid()
+WithTimePickerClearable()               // 弹层底部"清空"按钮(保留)
+Hour() / Minute() int
+SetTime(hour, minute int) *TimePicker   // 程序化写入不回调; 秒保持不变(TP2 的 SetHMS)
+SetEmpty() / Empty() / Clear() / Text() / FieldValue()
+OnChange(func(hour, minute int)) / OnClear(func())
+SetInvalid(v bool) / SetFieldState(invalid, disabled bool) / FieldDisabled() bool
+Open() / Close() / IsOpen()
+
+// 新增(批次 A, 待实现): 格式 / 步长 / 禁用时间 / 清除 / 尺寸 / 禁用 / 键盘(TP2–TP7, TP9)
+WithTimePickerFormat(layouts ...string)       // Go 布局: 第一个显示、其余供可输入解析; 空 = "15:04"; 决定列
+WithTimePickerHourStep(n int) / WithTimePickerMinuteStep(n int) / WithTimePickerSecondStep(n int)
+WithTimePickerDisabledTime(fn func(hour, minute, second int) (hours, minutes, seconds []int)) // nil = 不禁用
+WithTimePickerHideDisabledOptions(on ...bool) // 默认 false: 禁用项置灰可见; true: 从列中移除
+WithTimePickerClear(on bool)                  // allowClear: 默认 true
+WithTimePickerSize(SelectSize)                // default 32 / sm 28
+WithTimePickerDisabled()
+Second() int
+SetHMS(hour, minute, second int) *TimePicker
+SetDisabled(v bool) *TimePicker / Disabled() bool
+
+// 新增(批次 B, 待实现): 12 小时制 / 开合定位 / 焦点 / 预览 / 页脚 / 默认打开值 / 滚动即改(TP10–TP16)
+WithTimePicker12Hours()
+WithTimePickerDefaultOpen()
+WithTimePickerSide(s PopoverSide) / WithTimePickerAlign(a PopoverAlign)
+WithTimePickerPreview(on bool)                     // previewValue: 默认 false(对齐 DatePicker)
+WithTimePickerFooter(items ...CalendarFooterItem) // renderExtraFooter; 自动换行
+WithTimePickerShowNow()                            // showNow: 页脚"此刻"幽灵钮
+WithTimePickerOpenValue(hour, minute, second int)  // defaultOpenValue: 无值打开时列定位
+WithTimePickerChangeOnScroll()                     // changeOnScroll: 滚动落稳即回调
+OnOpenChange(fn func(open bool)) *TimePicker
+OnFocus(fn func()) / OnBlur(fn func()) *TimePicker
+Focus() / Blur() *TimePicker
+
+// 新增(批次 C, 待评估)
+WithTimePickerEditable()                      // 可输入形态: 原生 Edit + 时钟图标钮; inputReadOnly 由形态表达
+WithTimePickerRange()                         // 范围时间: 单触发区"起点 - 终点"
+WithTimePickerRangeValue(fromHour, fromMinute, toHour, toMinute int)
+WithTimePickerRangeOrder(on bool)             // order: 默认 true 自动排序; false 不交换并夹取
+WithTimePickerRangeDisabledTime(fn func(end int, hour, minute, second int) (hours, minutes, seconds []int)) // end: 0=起点 1=终点
+Range() (fromHour, fromMinute, toHour, toMinute int)
+OnRangeChange(fn func(fromHour, fromMinute, toHour, toMinute int)) *TimePicker
+OnCalendarChange(fn func(fromHour, fromMinute, toHour, toMinute int, end int)) *TimePicker
+```
+
+### 7.6 交互与键盘
+
+- **值模型与提交**: 内部存 `hour 0–23 / minute 0–59 / second 0–59`(秒未显式设置恒 0); 触发区未设置时画 muted 占位符; 点列条目立即写值、重绘触发区并回调 `OnChange`, 弹层保持打开(继续改另一列); `SetTime` / `SetHMS` / `SetEmpty` 程序化写入不回调, `SetTime` 的夹取保持现状; `Text()` / `FieldValue()` 按 `format` 输出(默认 `HH:mm`), 未设置返回空串。
+- **格式与列(TP2 / TP10)**: 列由 `format` 决定(时 / 分 / 秒 / 上午下午, 省略的列不出现); 默认 `"15:04"` 两列; `WithTimePicker12Hours()` 后小时列 `12, 01..11` + `上午 / 下午` 列, 内部仍存 0–23(12 上午 = 00、12 下午 = 12), `Text()` 默认 `下午 03:04` 口径; 列数变化时弹层宽度重算并重定位。
+- **步长(TP3)**: 时 / 分 / 秒列只列步长倍数(`0, n, 2n…`); 选中项按值映射到索引定位; 值不在网格上时触发区仍显示原值、列里无选中项, 用户点选后落到网格; 步长与 12 小时制 / 秒列可叠加。
+- **禁用时间(TP4)**: `disabledTime` 回调按当前已选时 / 分 / 秒返回三列禁用项; 禁用项默认置灰、不可选、不高亮、键盘跳过; `hideDisabledOptions` 为 true 时直接从列中移除, 已选小时 / 分变化后重建下属列并恢复选中项定位; 当前值本身落进禁用集合时不强改值(只影响可选项)。
+- **清除(TP5)**: 有值且悬停 / 聚焦 / 弹层打开时触发区显示 ×; 点击 × 清空不打开弹层、焦点留触发区, `Empty()` 变 true、`Text()` 空串, 回调 `OnClear` 一次(不触发 `OnChange`, hour/minute 回调无法表达空值); 程序化 `Clear()` 只回调 `OnClear`、`SetEmpty()` 静默; 禁用不显示 ×; `WithTimePickerClearable` 的页脚"清空"点了 `Clear()` 并关闭弹层。
+- **开合(TP11)**: 点触发区 / `Enter` / `Space` / `↓` 打开, `Open()` 程序化打开不画键盘焦点环; 打开时各列滚到当前值居中(无值滚到 `WithTimePickerOpenValue`, 默认 00:00); 点外部 / `Esc` / `Close()` 关闭, 关闭时焦点在弹层内则归还触发区; `OnOpenChange` 只在状态真变化时回调一次(ESC / 失焦 / 主动关都走); `defaultOpen` 只初始展开一次; `side` / `align` 放不下翻转并夹进工作区。
+- **键盘与焦点(TP9 / TP12)**: 触发区是 Tab 站点, `Enter` / `Space` / `↓` 开层并画 focus-visible 环, `Esc` 关层归还焦点, `Tab` 离开关层; 弹层打开后焦点交给第一列, `↑↓` 换项(跳过禁用)、`←→` / `Tab` 在列间移动、`Enter` 选中、最后一列 `Tab` 或 `Esc` 关闭并归还焦点; `OnFocus` / `OnBlur` 只在焦点进入 / 离开各触发一次(禁用不触发), `Focus()` / `Blur()` 移动 / 归还焦点。
+- **悬停预览(TP13)**: `WithTimePickerPreview(true)` 时悬停某列条目, 触发区淡色临时显示候选时间(其余列取当前值); 移出列 / 关闭弹层恢复; 不写值、不回调、不写可输入形态 Edit; 禁用条目悬停不预览。
+- **页脚 / 此刻(TP14)**: `WithTimePickerFooter` 文本 / 按钮项与"此刻" / "清空"共用页脚, 放不下自动换行并通知弹层重算高度; "此刻"把时 / 分 / 秒换成当前系统时间并回调 `OnChange`(弹层保持打开, 与点选列条目一致); 按钮禁用项不可点。
+- **滚动即改变(TP16)**: 开启后列滚动落稳时取该列中心项写值并回调 `OnChange`, 弹层保持打开; 程序化 `scrollTo`(打开定位 / `SetTime` / 重建列)不触发; 与点到某条目的冲突时以最后落稳状态为准、同一次滚动只回调一次。
+- **可输入形态(TP17, 待评估)**: 原生 Edit 承载文字 / 光标 / IME, 右侧时钟图标钮开弹层; 按 `format` 多布局解析, 构成合法时间即回写并回调(同 DatePicker 可输入形态口径), Enter / 失焦收尾, 解析失败恢复当前值, 清空文字走 `SetEmpty` + `OnClear`; `inputReadOnly` 不另开选项(普通触发区就是只读形态)。
+- **范围模式(TP18, 待评估)**: 单触发区分段绘制 `起点 - 终点`(空态显示占位词); 弹层左右两组列(起点 时 / 分 [/ 秒] ｜ 终点 时 / 分 [/ 秒])点选即时更新对应端; `order` 默认 true(结束早于起点自动交换), false 不交换并夹取; `disabledTime` 按端区分; 整范围清除走 `OnClear`(+ `OnRangeChange(零值)`); `OnCalendarChange` 给本次改动端别。
+
+### 7.7 落地批次
+
+1. **批次 A(P1 核心补齐)** — 待实现: TP2 格式与列(秒列 + 列显隐)、TP3 步长、TP4 禁用时间 / `hideDisabledOptions`、TP5 触发区清除钮(`allowClear` 默认开 + `OnClear`)、TP6 尺寸档、TP7 整控件禁用、TP9 触发区键盘开层 + 弹层列间导航 + focus-visible 环。
+2. **批次 B(P2 面板增强)** — 待实现: TP10 12 小时制、TP11 开合回调与定位、TP12 焦点方法与回调、TP13 悬停预览、TP14 页脚 / 此刻、TP15 默认打开值、TP16 滚动即改变。
+3. **批次 C(P2 结构扩展)** — 待评估: TP17 可输入形态、TP18 范围选择。
+4. 其余按 7.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
+
+### 7.8 实现前探针验证
+
+- 多列与列数变化: 秒列 / 上午下午列加入后弹层宽度增加; `ensurePopup` 现为一次性尺寸, 需改成按列数与页脚重算并 `resize` + `Relocate` 重定位 —— 验证切换格式 / 12 小时制 / 页脚显隐时不闪、不跳位、旧边框与条目无残影; 两列 / 三列 / 四列的选中项同高与滚动落点(行步进 = 项高 + 1, 见 DESIGN 第八节 72)。
+- 步长 / 动态列: 列项重建(变长 / 变短)后的滚动条、居中定位与值→索引映射; 值不在网格上时无选中项的表现; `hideDisabledOptions` 下选小时重建分钟列后选中项不丢、定位正确; 12 小时制 0 / 12 / 13 / 23 点的下午 / 上午映射与 12 上午 = 00 / 12 下午 = 12 边界。
+- 禁用项: 核实原生 ListBox 是否有项级禁用; 没有则在 `ListBox_Select` 事件里拒绝并把原生当前项回退(组件选中态由 `DrawItem` 按自身值画, 注意两者偏差), 禁用项置灰不高亮、键盘上下跳过。
+- 清除钮: 触发区 × 的显隐条件(悬停 / 键盘焦点 / 弹层打开 / 禁用)与命中优先于开层; 点击清空后焦点留触发区、弹层不弹; 与页脚"清空"按钮、`WithTimePickerClearable` 并存不冲突; `TimePickerCell`(DataTable)复用不受影响。
+- 键盘 / 焦点: 触发区 `AddEvent_KeyDown`(`VK_Enter / VK_Space / VK_Down` 开层、`Esc` 关层)与 DatePicker 同款接线; 弹层窗口打开后聚焦第一列 ListBox 不能触发弹层窗口 `KillFocus` 自关(参考 DatePicker 打开后聚焦内嵌月历); ListBox 原生方向键与弹层窗口 `OnKeyDown` 的分工(Tab / 左右键切列、Enter 选中、Esc 关层、焦点归还触发区), 避免列表吞键或焦点掉出弹层导致关闭。
+- 页脚 / 此刻 / 预览: 页脚幽灵按钮自动换行撑高后弹层 `resize` + 重定位, 列表高度固定 8 项不随页脚变、不越工作区; 悬停条目驱动触发区淡色预览时不抖、移出 / 关闭恢复、不写值不回调; 悬停靠 ListBox 条目 `NState` / MouseMove 取, 禁用项不预览。
+- 滚动即改变: ListBox 滚动事件与程序化 `ScrollPosYV` 的区分(打开定位 / `SetTime` / 重建列不能触发 `OnChange`); 用户滚轮停止后取中心项的判定与去抖; 两列同时滚动时回调合并。
+- 可输入形态(若进批次 C): 原生 Edit 叠在自绘触发区上(同 DatePicker `createEdit`)、弹层用非激活窗 / 焦点切换不抢输入; 解析往返、中文 IME 中间态、失焦恢复当前值; `syncEditRect` / 清除钮位置。
+- 范围(若进批次 C): 四列 / 六列并排的弹层宽度与工作区夹取; 两组列点选即时更新对应端、`order` 自动交换不跳; 分端 `disabledTime` 只影响对应端; 分段绘制与整范围清除回调口径。
+- 150% DPI / 暗色主题 / 切主题: sm 28 高触发区、图标 / 清除钮 / 条目对齐; 弹层开着切主题自建弹层窗要自己订阅重绘(见 DESIGN 8.58); 纯装饰元素关焦点三件套(见 DESIGN 210)。
+- 逻辑单测: 格式→列集合推导、步长→索引映射、12 小时↔24 小时换算、`disabledTime` 合并、范围 `order` 交换与夹取、`Text()` / `FieldValue()` 格式化。
+- 分发: `WithTimePickerSize` 需要 `SelectSize`(`select_model.go`)进入 `time-picker` 闭包(参考 `date-picker` 闭包); `WithTimePickerFooter` 若复用 `CalendarFooterItem`(定义在 `calendar.go`)需把 `calendar.go` 加入 `time-picker` 闭包或把类型抽到公共文件并同步各闭包; 逐组件 `add time-picker` 后 `go build ./ui` 通过, `add --all` 通过; demo 表单4 时间框卡片补示例(秒 / 步长 / 禁用 / 清除 / sm / 亮暗)。
+
+### 7.9 验收要点
+
+- 既有能力不回归: 时 / 分两列选择、选择即生效且弹层保持打开、`SetEmpty` / `Empty` / `Clear` / `OnClear` / `WithTimePickerClearable`、invalid 红边红环、Field 必填与禁用级联、占位符、`Text()` / `FieldValue()`、点外部 / ESC 关闭、暗色主题、150% DPI。
+- 格式与列: `format` 决定列集(秒列 / 列显隐)且 `Text()` / `FieldValue()` 一致; 默认仍为 `HH:mm` 两列; 12 小时制小时列与上午 / 下午列、0 / 12 边界、文本往返一致。
+- 步长与禁用时间: 步长列只出倍数、值不在网格的表现; `disabledTime` 动态禁用置灰不可选 / 不高亮 / 键盘跳过; `hideDisabledOptions` 移除后重建列选中项正确。
+- 触发区: 清除钮显隐 / 命中 / 回调次数; sm 28 高; 整控件禁用不可点、不可聚焦、不可开层且 50%; focus-visible 环; `Enter` / `Space` / `↓` 开层、`Esc` / 最后一列 `Tab` 关层并归还焦点; 弹层内方向键 / 列间切换 / Enter 选中。
+- 增强: `OnOpenChange` 只在状态变化时一次、`defaultOpen` 生效一次、`side` / `align` 翻转与工作区夹取; `OnFocus` / `OnBlur` 成对、`Focus()` / `Blur()` 真实移动焦点; 悬停预览改显示不改值不回调; 页脚项 / 此刻 / 自动换行与弹层高度重算; 默认打开值只影响未选值定位; 滚动即改变不因程序化滚动误触发。
+- 可输入 / 范围(若落地): 解析往返与失败恢复 / IME; 单触发区分段与占位、`order` 自动排序与不交换夹取、分端禁用、整范围清除与 `OnCalendarChange` 端别。
+- 回归与分发: `TimePickerCell` 与 demo 表单4 不回归; `registry.json` 的 `time-picker` 闭包(新增 `select_model.go` / 可能的 `calendar.go`、`button` 依赖)逐组件单独安装 + `go build ./ui` 通过; demo 补示例卡; `go test ./...` / `go vet ./...` 全绿; 纯装饰元素无原生焦点框、弹层开着切主题重绘。
 
 ## 附录、新组件记录模板
 
