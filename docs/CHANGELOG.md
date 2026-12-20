@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **TimePicker 悬停预览在条目行缝上闪烁 / 高亮与预览不同源(2026-12-20)**:
+  - **现象**: 鼠标在时间列条目上上下移动时, 触发区悬停预览文字在灰色候选与黑色当前值之间来回切换, 表现为闪烁; 指针落在两行之间的行缝上时预览已换成相邻项(如 07:30), 列表里却没有任何一项高亮。
+  - **根因**: 列表条目高 28、行步进 29, 相邻两项之间有 1px 行缝; 预览用 `ListBox.HitTestOffset` 取条目(行缝返回 -1, 于缝隙处被清掉、移回条目又亮起), 而条目高亮又来自原生 `NState`(行缝上同样不高亮) —— 两者口径不一致, 与月历格子 `indexAt` 的"间隙归到最近一格"是同一问题。
+  - **修法**: `components/timepicker.go` 新增 `tpItemAtY(y, scroll, n)`(首项 top=7 含内边距内缩, 行步进 29; 行缝与顶部内缩归到最近一项, 越过末项底边的空白返回 -1), 列 MouseMove 用它同时更新组件自跟踪的 `col.hoverIdx` 与悬停预览; DrawItem 的高亮改用 `idx == col.hoverIdx`(不再看原生 `NState`), 高亮与预览永远同源; 鼠标移出列 / 关闭弹层 / 列项重建 / 列滚动时清空 `hoverIdx`。
+  - **验收**: 新增 `TestTPItemAtY`(条目带内每一像素含行缝都不返回 -1、行缝归到相邻项、滚动偏移换算、短列表空白区 -1); demo 表单4 悬停分钟 28 时触发区预览 `09:28` 且该行同步出现 accent 高亮; `go test ./components -run TestTP` / `go build ./...` / `go vet ./components` 全绿。
+
 - ✅ **TimePicker 补齐 antd 台账批次 A/B(2026-12-20)**:
   - **新增 API**: 格式与秒列 `WithTimePickerFormat`(Go 布局决定时 / 分 / 秒 / 上午下午列与显隐, 默认 `15:04` 两列)+ `Second()` / `SetHMS`; 步长 `WithTimePickerHourStep` / `WithTimePickerMinuteStep` / `WithTimePickerSecondStep`; 禁用时间 `WithTimePickerDisabledTime` / `WithTimePickerHideDisabledOptions`; 触发区清除钮 `WithTimePickerClear`(默认开, 点 × 清空不弹层、焦点留触发区、只回调 `OnClear`); 尺寸 `WithTimePickerSize`(default 32 / sm 28); 整控件禁用 `WithTimePickerDisabled` / `SetDisabled` / `Disabled`; 12 小时制 `WithTimePicker12Hours`; 开合与定位 `OnOpenChange` / `WithTimePickerDefaultOpen` / `WithTimePickerSide` / `WithTimePickerAlign`; 焦点 `OnFocus` / `OnBlur` / `Focus` / `Blur`; 悬停预览 `WithTimePickerPreview`; 页脚 `WithTimePickerFooter` / `WithTimePickerShowNow`; 默认打开值 `WithTimePickerOpenValue`; 滚动即改变 `WithTimePickerChangeOnScroll`.
   - **实现**: 列按布局 token 推导并生成 12 小时制 / 步长候选, `disabledTime` 按当前时 / 分 / 秒缓存禁用项(默认置灰不可点、键盘跳过), `hideDisabledOptions` 重建可见列并保留滚动位置; 12 小时制小时列 `12, 01..11` + `上午 / 下午` 列, 内部仍存 0-23, 文本默认 `下午 03:04`; 点击改走元素 `LButtonUp + HitTestOffset`(不依赖原生选中项), 弹层键由窗口 `OnKeyDown` 统一处理(↑↓ 换项、←→ / Tab 切列、Home / End、Enter、最后一列 Tab 或 Esc 关闭并归还触发区), 触发区 `Enter` / `Space` / `↓` 开层 + focus-visible 环; 页脚幽灵按钮按可用宽换行并撑高弹层; 悬停预览只在触发区淡色显示不写值不回调; `changeOnScroll` 取 `GetViewPosV()` 换算中心项, 并记录程序化落点屏蔽打开定位 / `SetTime` / 重建列触发的滚动; 关闭经 `OnHide` 清预览、还原触发区并回调 `OnOpenChange`.

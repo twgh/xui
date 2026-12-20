@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -165,6 +166,7 @@ type tpColumn struct {
 	x         int32
 	progPos   int32 // 最近一次程序化滚动落点(区分用户滚动, 见 onColumnScroll)
 	progValid bool
+	hoverIdx  int // 组件自己跟踪的悬停项(与预览同源, 不依赖原生条目的 Stay 状态)
 }
 
 // tpDisabledSet 是缓存下来的当前禁用项集合.
@@ -868,6 +870,32 @@ func tpCenterIndex(pos int32, n int) int {
 	return idx
 }
 
+// tpItemAtY 把列表客户区 y 换算成条目索引; 条目之间 1px 的行缝与顶部内缩都归到
+// 最近一项, 超出末项底边返回 -1(空白区不算悬停).
+// 与月历格子 indexAt 的"间隙归到最近一格"同口径: 列表条目之间没有可停留的
+// "死区", 否则鼠标上下移动落在行缝上时悬停预览会被清掉、移到下一行又亮起,
+// 预览文字在黑 / 灰之间来回闪.
+// 实测 ListBox: 首项 top = 内边距 4 + 3 = 7, 行步进 = 项高 + 1 = 29.
+func tpItemAtY(y, scroll int32, n int) int {
+	if n <= 0 {
+		return -1
+	}
+	contentY := y + scroll
+	top := int32(7)
+	bottom := top + int32(n)*tpLineStep - 1
+	if contentY < 0 || contentY > bottom {
+		return -1
+	}
+	row := int(math.Round((float64(contentY) - float64(top) - float64(tpItemH)/2) / float64(tpLineStep)))
+	if row < 0 {
+		row = 0
+	}
+	if row >= n {
+		row = n - 1
+	}
+	return row
+}
+
 // ===== 内部状态 =====
 
 // effectiveHMS 返回列选中态 / 禁用计算使用的时间: 未设置时用默认打开值(缺省 00:00:00).
@@ -1005,6 +1033,7 @@ func (t *TimePicker) syncColumnItems(col *tpColumn, preserveScroll bool) {
 	was := t.syncing
 	t.syncing = true
 	col.shown = shown
+	col.hoverIdx = -1 // 列项重建后旧索引失效, 悬停态等下一次 MouseMove 重算
 	col.lb.DeleteItemAll()
 	for _, opt := range col.shown {
 		col.lb.AddItemText(opt.Label)
@@ -1133,10 +1162,11 @@ func (t *TimePicker) ensurePopup() bool {
 	cols := make([]*tpColumn, len(t.colKinds))
 	for i, kind := range t.colKinds {
 		cols[i] = &tpColumn{
-			idx:  i,
-			kind: kind,
-			opts: tpBuildOptions(kind, t.use12, t.stepFor(kind)),
-			x:    tpPad + int32(i)*(tpColW+tpGap),
+			idx:      i,
+			kind:     kind,
+			opts:     tpBuildOptions(kind, t.use12, t.stepFor(kind)),
+			x:        tpPad + int32(i)*(tpColW+tpGap),
+			hoverIdx: -1,
 		}
 	}
 	cw := t.popupWidth(len(cols))
@@ -1179,6 +1209,7 @@ func (t *TimePicker) ensurePopup() bool {
 	// 弹层被关掉(点外部 / ESC / 点"清空"): 触发区的"打开中"底色要跟着褪回去.
 	panel.OnHide = func() {
 		t.clearPreview()
+		t.resetColumnHover()
 		t.activeCol = -1
 		if t.Element != nil {
 			t.Redraw(false)
@@ -1440,7 +1471,10 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		h, m, s := t.effectiveHMS()
 		isSel := tpColumnValue(col.kind, h, m, s, t.use12) == opt.Value
 		disabledOpt := t.optionDisabled(col.kind, opt.Value)
-		hover := pItem.NState == xcc.List_Item_State_Stay && !disabledOpt
+		// 悬停高亮用组件自己跟踪的 hoverIdx(与预览同源), 不用原生 NState:
+		// 原生条目高亮不含行缝, 指针落在两行之间的 1px 缝上时 NState 消失,
+		// 而预览已按 tpItemAtY 换成相邻项, 会出现"预览变灰、却没有高亮"的错位.
+		hover := !disabledOpt && idx == col.hoverIdx
 		switch {
 		case isSel:
 			p.FillRound(&pItem.RcItem, th.Primary, th.RadiusSm())
@@ -1497,8 +1531,18 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		return 0
 	})
 	lb.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-		if t.preview && !t.syncing {
-			idx := int(lb.HitTestOffset(pPt))
+		if t.syncing {
+			return 0
+		}
+		// 不用 HitTestOffset / 原生 NState: 指针落在两行之间 1px 的行缝时前者返回 -1、
+		// 后者没有高亮, 预览会被清掉再亮起(上下移动闪烁), 或出现"预览换了项但没高亮".
+		// 这里用 tpItemAtY 把行缝归到最近一项(同月历格子), 预览与条目高亮共用该索引.
+		idx := tpItemAtY(pPt.Y, lb.GetViewPosV(), len(col.shown))
+		if idx != col.hoverIdx {
+			col.hoverIdx = idx
+			lb.Redraw(false)
+		}
+		if t.preview {
 			if idx >= 0 && idx < len(col.shown) {
 				opt := col.shown[idx]
 				if !t.optionDisabled(col.kind, opt.Value) {
@@ -1512,6 +1556,7 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 	})
 	lb.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
 		t.clearPreview()
+		t.resetColumnHover()
 		return 0
 	})
 	lb.AddEvent_ScrollView_Scroll_V(func(hEle int, pos int32, pbHandled *bool) int {
@@ -1556,6 +1601,19 @@ func (t *TimePicker) scrollToSelected(col *tpColumn) {
 	t.scrollTo(col, t.selectedIndex(col))
 }
 
+// resetColumnHover 清掉各列的悬停项高亮(鼠标移出列 / 关闭弹层 / 列表滚动时).
+func (t *TimePicker) resetColumnHover() {
+	for _, col := range t.columns {
+		if col == nil || col.hoverIdx == -1 {
+			continue
+		}
+		col.hoverIdx = -1
+		if col.lb != nil {
+			col.lb.Redraw(false)
+		}
+	}
+}
+
 // onColumnScroll 处理列滚动: 开启滚动即改变时, 落稳后把中心项写为值并回调.
 // 滚动位置取 GetViewPosV()(Scroll_V 回调的 pos 参数不是像素偏移); 程序化滚动
 // 落点与记录的 progPos 相同则忽略, 避免打开定位 / SetTime / 重建列误改值.
@@ -1569,6 +1627,14 @@ func (t *TimePicker) onColumnScroll(col *tpColumn) {
 		if pos == col.progPos {
 			return
 		}
+	}
+	// 滚动后光标下的条目已经变了, 悬停高亮 / 预览按旧索引会指错行: 清掉, 等鼠标再移动重算.
+	if col.hoverIdx != -1 {
+		col.hoverIdx = -1
+		if col.lb != nil {
+			col.lb.Redraw(false)
+		}
+		t.clearPreview()
 	}
 	if !t.changeOnScroll || t.syncing || t.panel == nil || !t.panel.IsOpen() {
 		return

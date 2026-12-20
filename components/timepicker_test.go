@@ -248,3 +248,41 @@ func TestTPApplyOption(t *testing.T) {
 		t.Fatalf("disabled option should be ignored: minute=%d calls=%d", tp.Minute(), calls)
 	}
 }
+
+func TestTPItemAtY(t *testing.T) {
+	// 60 项、未滚动: 首项从 y=7 起, 行步进 29(项高 28 + 1px 行缝);
+	// 整个条目带内每一像素(含行缝)都归到合法项, 不出现 -1 的"死区".
+	const n = 60
+	lastBottom := int32(7 + n*tpLineStep - 1)
+	for y := int32(7); y <= lastBottom && y < tpListH; y++ {
+		if idx := tpItemAtY(y, 0, n); idx < 0 {
+			t.Fatalf("tpItemAtY(y=%d, scroll=0, n=%d) = -1, 不应有死区", y, n)
+		}
+	}
+	// 相邻两行之间的 1px 行缝归到上一项或下一项, 不返回 -1.
+	for i := 0; i < n-1; i++ {
+		gapY := 7 + int32(i)*tpLineStep + tpItemH
+		got := tpItemAtY(gapY, 0, n)
+		if got != i && got != i+1 {
+			t.Fatalf("行缝 y=%d 归到 %d, 应在 %d / %d", gapY, got, i, i+1)
+		}
+	}
+	// 滚动偏移参与换算: scroll=170 时视口顶部 contentY=170(第 5 项中段).
+	if got := tpItemAtY(0, 170, n); got != 5 {
+		t.Fatalf("scroll=170 y=0 -> %d, want 5", got)
+	}
+	// 末项底边之后是空白, 返回 -1; 不足一屏的短列表同样识别空白区.
+	if got := tpItemAtY(lastBottom+1, 0, n); got != -1 {
+		t.Fatalf("越过末项底边应为 -1, got %d", got)
+	}
+	shortBottom := int32(7 + 2*tpLineStep - 1)
+	if got := tpItemAtY(shortBottom, 0, 2); got != 1 {
+		t.Fatalf("短列表末项底边 -> %d, want 1", got)
+	}
+	if got := tpItemAtY(shortBottom+1, 0, 2); got != -1 {
+		t.Fatalf("短列表空白区应为 -1, got %d", got)
+	}
+	if got := tpItemAtY(0, 0, 0); got != -1 {
+		t.Fatalf("n=0 -> %d, want -1", got)
+	}
+}
