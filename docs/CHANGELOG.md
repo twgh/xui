@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **TimePicker 滚动即改变: 首 / 尾项滚不到 + 改取首项 + 可选滚轮逐行(2026-12-20)**:
+  - **现象**: `WithTimePickerChangeOnScroll` 按视口中心项写值, 列表滚动上限把最前几项 / 最后几项钳住, 滚到顶时中心停在 03(00-02 选不到)、滚到底时也选不到末尾几项; 且应按视口首项(顶部第一行)取选中项, 不是中心项。需要逐项对准时原生滚轮一格 3 行又偏快, 但默认交互仍要保留原生步进。
+  - **根因**: 选中项居中依赖 `pos = 7 + idx*29 - (224-28)/2`, 首项与末项都无法居中(负值 / 超上限被 ListBox 钳到 0 / max); 首项规则下又需要把最后一项滚到首行, 但 ListBox 滚动上限 = 内容高 - 视口高, 列尾没有额外滚动空间, 且直接追加 7 行占位时上限会比 `(n-1)*步进` 多出 18px, 又把末项顶出半截。滚轮每格走 3 行是 xcgui 原生行为: 每格滚动 3 倍滚动单位(Windows 默认 3 行), `SetLineSize(20, 行步进)` 下一格 = 3 行。
+  - **修法**: 选中项与 `changeOnScroll` 统一改为"视口首项对齐": `tpCenterIndex` 换成 `tpTopIndex`(`pos/步进` 四舍五入并夹到 0..n-1), `scrollTo` 落点改为 `idx*步进`; `syncColumnItems` 末尾追加 6 个空占位项 + ListBox 底内边距设为 15(默认 4 多 11), 实测滚动上限正好 = `(n-1)*步进`, 首尾项都能停在首行; 占位项在 DrawItem / LButtonUp / 悬停判定按 `len(col.shown)` 截断, 不参与交互。逐行滚动做成可选 `WithTimePickerWheelOneRow()`(默认关: 原生每格 3 行不变); 开启时列 `AddEvent_MouseWheel` 拦下原生滚动, 按增量累计每满 120 走一行(`tpLineStep`), 滚动仍走 `ScrollPosYV` 保持 changeOnScroll / 悬停清理链路一致。
+  - **验收**: `TestTPTopIndex` 替换中心索引测试; demo 时间框「滚动即改变」实测默认滚轮一格小时 09→12(原生 3 行), 开启 `WithTimePickerWheelOneRow()` 后一格 09→10→11 逐行(向上 12→11); 小时列滚到顶 00、滚到尾 23 且选中项贴首行不被裁切, 预览 / 悬停 / 键盘定位不回归; `go test ./...` / `go vet ./...` / `go build ./demo` 全绿。
+
 - ✅ **demo 时间框(TimePicker)演示单开一页(2026-12-20)**:
   - **改动**: 原分散在「表单4」的 TimePicker 示例(基础、格式 / 步长 / 12 小时制 / 尺寸 / 禁用、禁用时间 / 清除 / 页脚、预览 / 键盘 / 关闭动作、滚动即改变 / 默认打开值)整理到独立「时间框」页(`demo/timepickerpage.go`, 页签排在表单7之后); 「表单4」保留日期框 / 月历 / 范围与预设, 卡名改为「日期框」。
   - **附带**: `pageTitles` / `pageCount` / `buildPages` 与 `XUI_HOME_PAGE=0..27` 序列同步, HANDOFF 图标页入口同步改为 `XUI_HOME_PAGE=27`。

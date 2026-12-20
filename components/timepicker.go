@@ -36,7 +36,8 @@ import (
 //   - 页脚(WithTimePickerFooter / WithTimePickerShowNow / WithTimePickerClearable):
 //     弹层底部一行幽灵按钮, 放不下自动换行, "此刻"把值设为当前系统时间;
 //   - 悬停预览(WithTimePickerPreview): 悬停列条目时触发区淡色显示候选时间, 移出恢复;
-//   - 滚动即改变(WithTimePickerChangeOnScroll): 列滚动落稳后取中心项写值并回调;
+//   - 滚动即改变(WithTimePickerChangeOnScroll): 列滚动落稳后取视口首项(顶部第一行)写值并回调;
+//   - 滚轮逐行(WithTimePickerWheelOneRow): 默认原生每格 3 行, 开启后每格只走一行;
 //   - 默认打开值(WithTimePickerOpenValue): 未选值时打开面板的列定位 / 高亮, 不写值;
 //   - 开合 / 定位 / 焦点 / 禁用: Open / Close / IsOpen / OnOpenChange / DefaultOpen,
 //     Side / Align, Focus / Blur / OnFocus / OnBlur, SetDisabled / Disabled;
@@ -86,6 +87,7 @@ type TimePicker struct {
 	showNow         bool
 	showCloseButton bool
 	changeOnScroll  bool
+	wheelOneRow     bool // 滚轮每格只走一行(默认关: 原生每格 3 行)
 	defaultOpen     bool
 	side            PopoverSide
 	align           PopoverAlign
@@ -117,6 +119,12 @@ const (
 	tpItemTop  int32 = 7 // 首项顶部内缩 = 内边距 4 + 3(实测 ListBox)
 	tpGapY     int32 = 4 // 弹层与触发区的垂直间距(sideOffset)
 	tpLineStep int32 = tpItemH + 1
+	// 选中项对齐首行后, 最后一项要能滚到首行需要尾部多出 (可见行数-1)=7 行滚动空间.
+	// 实测 ListBox 内容高 = 项数*步进 + 10(顶缩 7 - 末行缝 1 + 底内边距 4), 上限 =
+	// 内容高 - tpListH; 6 个空占位行(6*29) + 底内边距 15(比默认 4 多 11) 恰好让
+	// 滚动上限 = (项数-1)*步进, 最后一项不会因上限多出十几像素而被顶边裁掉半截.
+	tpTailRows int32 = 6
+	tpTailPadB int32 = 15
 
 	// 触发区内嵌按钮(清除钮, 口径同 DatePicker): 32 高用 24, sm 28 缩到 20,
 	// 上下各留 4px(环带 3px + 1px 余量).
@@ -196,6 +204,7 @@ type tpColumn struct {
 	hoverIdx  int   // 组件自己跟踪的悬停项(与预览同源, 不依赖原生条目的 Stay 状态)
 	itemL     int32 // 条目矩形左右边界(ListBox 客户区坐标, 取自 DrawItem 的 RcItem)
 	itemR     int32
+	wheelAcc  int32 // 高精度滚轮增量累计(每满 120 走一行, 见 MouseWheel 拦截)
 }
 
 // tpDisabledSet 是缓存下来的当前禁用项集合.
@@ -366,10 +375,23 @@ func WithTimePickerOpenValue(hour, minute, second int) TimePickerOption {
 	}
 }
 
-// WithTimePickerChangeOnScroll 开启滚动即改变(默认关): 列滚动落稳后取中心项写值
-// 并回调 OnChange; 程序化滚动(打开定位 / SetTime / 重建列)不触发.
+// WithTimePickerChangeOnScroll 开启滚动即改变(默认关): 列滚动落稳后取视口首项
+// (顶部第一行)写值并回调 OnChange; 程序化滚动(打开定位 / SetTime / 重建列)不触发.
 func WithTimePickerChangeOnScroll() TimePickerOption {
 	return func(t *TimePicker) { t.changeOnScroll = true }
+}
+
+// WithTimePickerWheelOneRow 让时间列的滚轮每格只走一行(默认关: 用原生滚轮步进,
+// xcgui 每格滚 3 倍滚动单位 = 3 行). 开启后拦下原生滚动, 每 120 增量走一行,
+// 高精度触摸板按增量累计满 120 才走一行; 适合需要逐项精确对准的场景.
+func WithTimePickerWheelOneRow(on ...bool) TimePickerOption {
+	return func(t *TimePicker) {
+		if len(on) == 0 {
+			t.wheelOneRow = true
+			return
+		}
+		t.wheelOneRow = on[0]
+	}
 }
 
 // NewTimePicker 创建时间框. cy 传 0 用尺寸档高度(默认 32 / sm 28), cx 传 0 用默认宽度 160.
@@ -897,15 +919,14 @@ func tpApplyColumn(kind tpColKind, val, h, m, s int, use12 bool) (int, int, int)
 	return h, m, s
 }
 
-// tpCenterIndex 由 ListBox 滚动位置换算居中项索引(滚动单位为行步进,
-// scrollTo 落点 = 7 + idx*步进 - (列表高-项高)/2).
-func tpCenterIndex(pos int32, n int) int {
+// tpTopIndex 由 ListBox 滚动位置换算首项(视口顶部第一行)索引: scrollTo 把选中项
+// 对齐到首行, 落点 = idx*步进(滚动单位即行步进, 首项内缩 7px 在滚动前后抵消).
+func tpTopIndex(pos int32, n int) int {
 	if n <= 0 {
 		return -1
 	}
-	num := pos + (tpListH-tpItemH)/2 - 7
-	idx := int((num + tpLineStep/2) / tpLineStep)
-	if num < 0 || idx < 0 {
+	idx := int((pos + tpLineStep/2) / tpLineStep)
+	if idx < 0 {
 		idx = 0
 	}
 	if idx >= n {
@@ -1169,6 +1190,12 @@ func (t *TimePicker) syncColumnItems(col *tpColumn, preserveScroll bool) {
 	for _, opt := range col.shown {
 		col.lb.AddItemText(opt.Label)
 	}
+	// 末尾追加空白占位行 + 底内边距, 让最后一项也能滚到首行且停在首行位置
+	// (tpTopIndex 与 scrollTo 都按真实项算, 占位行不参与悬停 / 点击 ——
+	// DrawItem 与 LButtonUp 按 len(col.shown) 截断).
+	for i := int32(0); i < tpTailRows; i++ {
+		col.lb.AddItemText("")
+	}
 	if preserveScroll {
 		col.progPos, col.progValid = saved, true
 		col.lb.ScrollPosYV(saved)
@@ -1201,7 +1228,7 @@ func (t *TimePicker) refreshValueUI(recenter bool) {
 	}
 }
 
-// applyOption 应用用户点选 / 键盘选中的候选项; fromKeyboard 时把该列滚到选中项居中.
+// applyOption 应用用户点选 / 键盘选中的候选项; fromKeyboard 时把该列滚到选中项首行.
 func (t *TimePicker) applyOption(col *tpColumn, opt tpOption, fromKeyboard bool) {
 	if col == nil || t.optionDisabled(col.kind, opt.Value) {
 		return
@@ -1624,7 +1651,7 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 	lb.EnableDrawFocus(false)
 	lb.EnableFocus(false)
 	lb.EnableSwitchFocus(false)
-	lb.SetPadding(4, 4, 4, 4) // p-1
+	lb.SetPadding(4, 4, 4, tpTailPadB) // 左 / 上 / 右 p-1, 底边距把末尾滚动上限对齐行网格
 	lb.SetItemHeightDefault(tpItemH, tpItemH)
 	lb.SetDrawItemBkFlags(0) // 原生项背景全弃, 交给 DrawItem
 	lb.SetScrollBarSize(scrollBarW)
@@ -1736,15 +1763,52 @@ func (t *TimePicker) newList(parent int, col *tpColumn) *widget.ListBox {
 		t.onColumnScroll(col)
 		return 0
 	})
+	// 原生滚轮每格滚动 3 倍滚动单位(Windows 默认行数) = 3 行. 开启 WithTimePickerWheelOneRow
+	// 时拦下原生滚动, 每 120 增量只走一行; 高精度触摸板按增量累计, 满 120 才走一行.
+	// 滚动本身仍交给 ScrollPosYV, 保持与滚动条 / changeOnScroll / 悬停清理同一套回调链路.
+	if t.wheelOneRow {
+		lb.AddEvent_MouseWheel(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+			delta := int32(int16(uint16(uint32(nFlags) >> 16)))
+			if delta == 0 {
+				return 0
+			}
+			*pbHandled = true
+			if col.wheelAcc != 0 && (delta > 0) != (col.wheelAcc > 0) {
+				col.wheelAcc = delta
+			} else {
+				col.wheelAcc += delta
+			}
+			rows := col.wheelAcc / 120
+			if rows == 0 {
+				return 0
+			}
+			col.wheelAcc -= rows * 120
+			n := len(col.shown)
+			if n <= 0 {
+				return 0
+			}
+			cur := tpTopIndex(col.lb.GetViewPosV(), n)
+			next := cur - int(rows) // 增量正 = 向上滚, 首项索引减小
+			if next < 0 {
+				next = 0
+			}
+			if next >= n {
+				next = n - 1
+			}
+			if pos := int32(next) * tpLineStep; pos != col.lb.GetViewPosV() {
+				col.lb.ScrollPosYV(pos)
+			}
+			return 0
+		})
+	}
 	return lb
 }
 
 // ===== 滚动 =====
 
-// scrollTo 让第 idx 项滚动到列表可见区中间.
-// 首项顶部还有固有内缩 3 + 内边距 4(实测 ListBox: 首项 top = pad+3, 行步进 = 项高+1),
-// 少算这 7px 会让目标项偏上、露不全; 目标位置对齐到行网格(滚动单位 = 行步进, 见
-// newList), 落点精确且各列一致.
+// scrollTo 让第 idx 项滚动到列首行(首项). 首项顶部固有内缩 7px(内边距 4 + 3),
+// 滚到 pos = idx*步进 时第 idx 项正好落在首行位置; 滚动单位即行步进(见 newList),
+// 落点天然对齐行网格, 各列一致. 列尾有 tpTailRows 行空占位兜底, 最后一项也能滚到首行.
 func (t *TimePicker) scrollTo(col *tpColumn, idx int) {
 	if col == nil || col.lb == nil {
 		return
@@ -1753,11 +1817,7 @@ func (t *TimePicker) scrollTo(col *tpColumn, idx int) {
 	t.syncing = true
 	pos := int32(0)
 	if idx >= 0 {
-		pos = 7 + int32(idx)*tpLineStep - (tpListH-tpItemH)/2
-		pos = pos / tpLineStep * tpLineStep // 对齐行网格
-		if pos < 0 {
-			pos = 0
-		}
+		pos = int32(idx) * tpLineStep
 	}
 	// 记录程序化落点: ScrollView_Scroll_V 事件里的 pos 参数不是像素滚动位置,
 	// 且未必同步到达; 用落点比对屏蔽自己触发的滚动(见 onColumnScroll).
@@ -1766,7 +1826,7 @@ func (t *TimePicker) scrollTo(col *tpColumn, idx int) {
 	t.syncing = was
 }
 
-// scrollToSelected 把某列滚到当前选中项居中(无选中项滚到顶部).
+// scrollToSelected 把某列滚到当前选中项落在首行(无选中项滚到顶部).
 func (t *TimePicker) scrollToSelected(col *tpColumn) {
 	if col == nil || col.lb == nil {
 		return
@@ -1787,7 +1847,7 @@ func (t *TimePicker) resetColumnHover() {
 	}
 }
 
-// onColumnScroll 处理列滚动: 开启滚动即改变时, 落稳后把中心项写为值并回调.
+// onColumnScroll 处理列滚动: 开启滚动即改变时, 落稳后把视口首项(顶部第一行)写为值并回调.
 // 滚动位置取 GetViewPosV()(Scroll_V 回调的 pos 参数不是像素偏移); 程序化滚动
 // 落点与记录的 progPos 相同则忽略, 避免打开定位 / SetTime / 重建列误改值.
 func (t *TimePicker) onColumnScroll(col *tpColumn) {
@@ -1812,7 +1872,7 @@ func (t *TimePicker) onColumnScroll(col *tpColumn) {
 	if !t.changeOnScroll || t.syncing || t.panel == nil || !t.panel.IsOpen() {
 		return
 	}
-	idx := tpCenterIndex(pos, len(col.shown))
+	idx := tpTopIndex(pos, len(col.shown))
 	if idx < 0 || idx >= len(col.shown) {
 		return
 	}

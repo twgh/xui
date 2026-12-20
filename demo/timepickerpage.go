@@ -192,7 +192,7 @@ func buildTimePickerPage(body *widget.LayoutEle) {
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
 		"changeOnScroll 滚动落稳写值并保持弹层打开; defaultOpenValue 空态默认打开位置; side=top 顶部展开", v19.Handle))
 
-	xui.ItemFill(hint(v19.Handle, "滚动即改变(changeOnScroll): 滚轮滚动列落稳后取中心项写值并回调, 弹层保持打开"))
+	xui.ItemFill(hint(v19.Handle, "滚动即改变(changeOnScroll): 滚轮滚动列, 落稳后取视口首项(顶部第一行)写值并回调; 默认原生每格 3 行, 加 WithTimePickerWheelOneRow() 可逐行"))
 	tpScroll := ui.NewTimePicker(0, 0, 0, 0, v19.Handle,
 		ui.WithTimePickerValue(9, 30),
 		ui.WithTimePickerChangeOnScroll())

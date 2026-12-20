@@ -147,18 +147,19 @@ func TestTPFormatHMS(t *testing.T) {
 	}
 }
 
-func TestTPCenterIndex(t *testing.T) {
-	// 滚到顶时列表首项不居中, 视口中线落在第 3 项上.
-	if got := tpCenterIndex(0, 60); got != 3 {
-		t.Fatalf("center(0) = %d, want 3", got)
+func TestTPTopIndex(t *testing.T) {
+	// 滚到顶时首项就是第 0 项; scrollTo 把第 idx 项对齐到首行(pos = idx*29).
+	if got := tpTopIndex(0, 60); got != 0 {
+		t.Fatalf("top(0) = %d, want 0", got)
 	}
-	// scrollTo 公式: pos = 7 + idx*29 - (224-28)/2
-	pos := 7 + 9*29 - (tpListH-tpItemH)/2
-	if got := tpCenterIndex(pos, 60); got != 9 {
-		t.Fatalf("center(pos9) = %d, want 9", got)
+	if got := tpTopIndex(9*tpLineStep, 60); got != 9 {
+		t.Fatalf("top(pos9) = %d, want 9", got)
 	}
-	if got := tpCenterIndex(1<<20, 5); got != 4 {
-		t.Fatalf("center(huge) = %d, want 4", got)
+	if got := tpTopIndex(59*tpLineStep, 60); got != 59 {
+		t.Fatalf("top(last) = %d, want 59", got)
+	}
+	if got := tpTopIndex(1<<20, 5); got != 4 {
+		t.Fatalf("top(huge) = %d, want 4", got)
 	}
 }
 
