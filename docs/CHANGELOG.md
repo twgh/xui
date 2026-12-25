@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **分页跳转失焦不跳 + 连续点下一页发顿 + demo 键盘说明位置(2026-12-25)**:
+  - **现象**: ① `DataTable` 页脚「跳至 [ ] 页」输入页码后直接点别处(失焦)不跳转, 只有按回车才跳; ② 独立 `Pagination` 连续点「下一页」响应发顿、像有延迟; ③ demo 导航2 的分页键盘说明放在数据表下方, 容易被误认为只对表格有效。
+  - **根因**: ① 快速跳转只挂了 `KeyDown` 回车, 没有失焦提交; ② `Pagination` 翻页在 `setPage` / `LButtonUp` / 键盘激活里只调 `Redraw(false)`, 延迟重绘会被合并到约 65ms/帧(见 DESIGN 第八节 53), 连点一页慢一帧; 而直接对元件 `Redraw(true)` 又会吞掉调用方在 `OnChange` 里更新 Label 的待重绘区域; `DataTable` 页脚按钮同理只走延迟重绘。
+  - **修法**: ① `jumpInput` 补 `KillFocus` 调 `applyQuickJump`, 回车与失焦共用同一提交路径(非法 / 空串 / 原页回填当前页; 失焦回调里先校验句柄有效); ② `Pagination` 在鼠标点击 / 键盘激活的 `OnChange` **之后**统一做一次整窗立即重绘(`redrawNow` → `XWnd_Redraw(hw, true)`), 分页新状态与调用方文字同帧落屏; 键盘焦点移动 / 焦点环改元件立即重绘; `DataTable` 页脚四向翻页与快速跳转改用 `setPageNow`(翻页后整窗立即重绘); ③ demo 把该说明移到独立分页示例之后、数据表示例之前。
+  - **验收**: `go test ./components -run "TestPagination|TestDataQuickJump|TestDataTablePageRange"` / `go build ./...` / `go vet ./...` 全绿; 实机 demo 点击验收仍待做(失焦跳页、连点下一页观感、说明位置)。
+
 - ✅ **Pagination / DataTable 补齐 antd 台账批次 A: 整体禁用 / 单页隐藏 / 快速跳转 / 总数区间(2026-12-25)**:
   - **新增 API**: `Pagination`: `WithPaginationDisabled()` / `SetDisabled(bool)` / `Disabled()`、`WithPaginationHideOnSinglePage()` / `SetHideOnSinglePage(bool)`; `DataTable` 页脚: `WithDataTableQuickJumper(on ...bool)`(默认关; 页脚「跳至 [ ] 页」输入框, 聚焦全选、回车跳转、越界夹取到 `[1, PageCount]`、非数字 / 空串回填当前页、原页不重复触发回调)、`WithDataTableTotalFormatter(fn func(total, from, to int) string)`(自定义总数 / 区间文本: 回调拿当前数据集总数(本地筛选后 / 远程 `remoteTotal` / 虚拟单页全量)与当前页起止序号 1 起, 空数据 0/0, 返回空串清空; 勾选统计仍优先).
   - **实现**: 整体禁用按 `disabled:opacity-50` 口径把前景 / 边框 / 省略号颜色与宿主底色 `Card` 对半预混, 无悬停 / 按压位移 / 焦点环, `Enable` + `EnableFocus` + `EnableSwitchFocus` 关闭并置 not-allowed 指针, 程序化 `SetTotal` / `SetPageSize` / `SetPage` 仍生效; 单页隐藏(页数 ≤ 1)不绘制条目且无命中 / 键盘 / Tab, 记住元素高与布局项高度声明后把两者收为 0 并逐级重排祖先(不用 `Show(false)`, 规避布局项声明被重置, 见 DESIGN 第八节 197), 恢复时原样写回; `DataTable.pageRange` 统一算本地 / 远程 / 虚拟页的起止序号, 快速跳转解析抽纯函数 `dataQuickJumpPage`; 「跳至」复用 `Input` 的前缀 / 后缀弱化文字, 不增 Tab 站点.

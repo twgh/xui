@@ -213,10 +213,10 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 			g.activate(g.items[idx])
 			g.focus = idx // 键盘操作从这里接着走(浏览器里点过的链接也保持焦点)
 		}
-		// 延迟重绘(**不要**用立即重绘): OnChange 里调用方通常还要更新自己的
-		// 文本/列表, 立即重绘这一个元素会把窗口的待重绘区域一起清掉, 调用方改的
-		// 文字要等下一次无关重绘才出现(实测: demo 的页码说明滞后一帧)。
-		ele.Redraw(false)
+		// 翻页回调会在 OnChange 里更新调用方的文字(Label 等): 元件级再延迟重绘会掉到
+		// 约 65ms/帧(见 DESIGN 第八节 53), 连点下一页明显发顿; 这里在回调之后做一次
+		// **整窗立即重绘**, 分页新状态与调用方已写的文字同帧落屏。
+		g.redrawNow()
 		return 0
 	})
 	// 焦点进出: 只在"进入"时把焦点放到当前页(没有则第一个可点条目), 并重绘焦点环。
@@ -224,11 +224,11 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 		if g.focus < 0 || g.focus >= len(g.items) {
 			g.focusIntoView()
 		}
-		ele.Redraw(false)
+		ele.Redraw(true)
 		return 0
 	})
 	ele.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
-		ele.Redraw(false)
+		ele.Redraw(true)
 		return 0
 	})
 	xui.AttachWindow(ele.Handle, true)
@@ -282,6 +282,7 @@ func (g *Pagination) onKeyDown(wParam uintptr, pbHandled *bool) int {
 	case 0x0D, 0x20: // VK_RETURN / VK_SPACE
 		if g.focus >= 0 && g.focus < len(g.items) {
 			g.activate(g.items[g.focus])
+			g.redrawNow()
 		}
 	default:
 		return 0
@@ -313,7 +314,7 @@ func (g *Pagination) focusMove(right bool) {
 	g.refreshItems()
 	if g.focus < 0 || g.focus >= len(g.items) {
 		g.focusIntoView()
-		g.Redraw(false)
+		g.Redraw(true)
 		return
 	}
 	step := 1
@@ -322,7 +323,7 @@ func (g *Pagination) focusMove(right bool) {
 	}
 	if i := pagSeek(len(g.items), g.focus+step, step, g.clickable); i >= 0 {
 		g.focus = i
-		g.Redraw(false)
+		g.Redraw(true)
 	}
 }
 
@@ -335,7 +336,7 @@ func (g *Pagination) focusMoveToEdge(last bool) {
 	}
 	if i := pagSeek(len(g.items), from, step, g.clickable); i >= 0 {
 		g.focus = i
-		g.Redraw(false)
+		g.Redraw(true)
 	}
 }
 
@@ -574,11 +575,27 @@ func (g *Pagination) setPage(page int, notify bool) {
 		return
 	}
 	g.page = page
-	// 延迟重绘: 见 LButtonUp 里的说明(调用方常要在 OnChange 里同步更新自己的界面)
-	g.Element.Redraw(false)
+	// 这里不重绘: 鼠标点击 / 键盘激活的调用方在回调之后自己做整窗立即重绘(redrawNow),
+	// 避免元件级延迟重绘(~65ms)与"立即重绘元件会吞掉调用方待重绘区域"两头问题。
 	if notify && g.cb != nil {
 		g.cb(page)
 	}
+}
+
+// redrawNow 在翻页回调之后整窗立即重绘一次: 分页新状态与调用方在 OnChange 里写入的
+// 原生控件文字(Label / 表格等)同帧落屏, 连点下一页没有延迟感(口径同 DESIGN 第八节 53)。
+// 无窗口句柄时回退到元素延迟重绘。
+func (g *Pagination) redrawNow() {
+	if g == nil || g.Element == nil {
+		return
+	}
+	if hwnd := xc.XWidget_GetHWND(g.Handle); hwnd != 0 {
+		if hw := xc.XC_hWindowFromHWnd(hwnd); hw != 0 {
+			xc.XWnd_Redraw(hw, true)
+			return
+		}
+	}
+	g.Element.Redraw(false)
 }
 
 // clampPage 把当前页夹回 [1, PageCount]。

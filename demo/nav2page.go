@@ -156,6 +156,7 @@ func buildNav2Page(body *widget.LayoutEle) {
 		pagHideInfo.Redraw(false)
 		return 0
 	})
+	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	// DataTable 页脚: 快速跳转 + 总数区间格式化
 	xui.ItemFill(hint(v5.Handle, "数据表页脚: 跳至 [ ] 页 + 总数区间(WithDataTableQuickJumper / WithDataTableTotalFormatter)"))
@@ -175,8 +176,6 @@ func buildNav2Page(body *widget.LayoutEle) {
 		jumpRows = append(jumpRows, []string{fmt.Sprintf("T-%02d", i), fmt.Sprintf("示例记录 %d", i)})
 	}
 	jumpDT.SetRows(jumpRows)
-
-	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	// ---- 列 2: 面包屑 ----
 	_, vbc := autoCard(xui.VStack(r.Handle, 1, gap).Handle, 10)
