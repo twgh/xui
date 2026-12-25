@@ -1081,7 +1081,7 @@ WithDataTableKeepPageOnResize(on ...bool) DataTableOption                       
 - **鼠标与焦点(现有)**: 悬停走 `HoverItem`(150ms + 缓动, 下标为键); 当前页 outline、其余 ghost; 按下位移 1px; 键盘焦点 `focus-visible` 环画在当前条目上(鼠标点击不画); 点击后焦点落在被点条目。
 - **键盘(现有)**: 整块是单个 Tab 站点(与 antd 每个链接一个 Tab 站点的浏览器口径不同, 省 Tab 次数); 进入后 ← / → / ↑ / ↓ 在可点条目间移动(跳过省略号与边界禁用项)、Home / End 到首末、Enter / Space 激活, 到端点不循环; 键盘处理挂窗口级 `KeyDown`(元素开 `EnableSwitchFocus` 后框架会先吃掉方向键, 故不能在元素回调里拦, 见源码注释)。
 - **DataTable 页脚(现有)**: 左侧总行数(筛选中「筛选出 x / y 行」, 勾选时显示已选统计); 右侧「每页」Select + 「第 x / y 页」+ 首页 / 上一页 / 下一页 / 末页(到端点禁用); 排序 / 筛选 / 改每页行数回第一页; 服务端分页下翻页 / 改行数 / 排序 / 筛选统一回调 `OnQueryChange(DataTableQuery{Page(0 起), PageSize, Filter, Sorts})`。
-- **批次 A 新增(已落地)**: `disabled` 整条 50% 预混且不可点 / 不可键盘 / 退出 Tab / 无焦点环, 程序化 `SetTotal` / `SetPageSize` / `SetPage` 仍生效(PAG8); `hideOnSinglePage` 在页数 ≤ 1 时整块无条目无命中、元素高与布局项高度收为 0, 页数回到 ≥ 2 恢复原高并重排祖先(PAG9); `DataTable` 页脚快速跳转聚焦全选当前页码, 回车或失焦提交并夹取到 `[1, PageCount]`, 非数字 / 空串回填当前页, 合法跳页 / 非法输入都同步回填当前页码, 原页不重复触发回调(PAG5); 总数格式化回调拿数据集总数与当前页起止序号(空数据 0/0, 末页 to 夹到 total), 返回空串清空, 勾选统计仍优先(PAG6); 翻页(独立 Pagination 点击 / 键盘与 DataTable 页脚按钮 / 跳转)在回调后整窗立即重绘, 避免只标记延迟重绘约 65ms 一帧的延迟感; 改每页行数保位(PAG4)仍未做。
+- **批次 A 新增(已落地)**: `disabled` 整条 50% 预混且不可点 / 不可键盘 / 退出 Tab / 无焦点环, 程序化 `SetTotal` / `SetPageSize` / `SetPage` 仍生效(PAG8); `hideOnSinglePage` 在页数 ≤ 1 时整块无条目无命中、元素高与布局项高度收为 0, 页数回到 ≥ 2 恢复原高并重排祖先(PAG9); `DataTable` 页脚快速跳转聚焦全选当前页码, 回车或失焦提交并夹取到 `[1, PageCount]`, 非数字 / 空串回填当前页, 合法跳页 / 非法输入都同步回填当前页码, 原页不重复触发回调(PAG5); 总数格式化回调拿数据集总数与当前页起止序号(空数据 0/0, 末页 to 夹到 total), 返回空串清空, 勾选统计仍优先(PAG6); 独立 `Pagination` 翻页(鼠标点击 / 键盘激活)在 `OnChange` 回调之后对元件立即重绘(不整窗重绘), 连点下一页即时响应; 改每页行数保位(PAG4)仍未做。
 
 ### 8.7 落地批次
 

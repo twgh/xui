@@ -896,10 +896,10 @@ func (d *DataTable) buildFooter() {
 	d.nextBtn = newDataTableNav(f.Handle, icons.IconChevronRight)
 	d.lastBtn = newDataTableNav(f.Handle, icons.IconChevronsRight)
 
-	d.firstBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.setPageNow(0); return 0 })
-	d.prevBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.setPageNow(d.page - 1); return 0 })
-	d.nextBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.setPageNow(d.page + 1); return 0 })
-	d.lastBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.setPageNow(d.PageCount() - 1); return 0 })
+	d.firstBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(0); return 0 })
+	d.prevBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.page - 1); return 0 })
+	d.nextBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.page + 1); return 0 })
+	d.lastBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.PageCount() - 1); return 0 })
 
 	if d.quickJump {
 		// 「跳至 [ ] 页」用一个带前后缀的 Input 承载: 前缀 / 后缀走 Input 的弱化文字,
@@ -2347,21 +2347,10 @@ func (d *DataTable) applyQuickJump() {
 		return
 	}
 	if n, ok := dataQuickJumpPage(d.jumpInput.Value(), d.PageCount()); ok && n-1 != d.page {
-		d.setPageNow(n - 1) // render -> syncFooter 会回填新的页码
+		d.SetPage(n - 1) // render -> syncFooter 会回填新的页码
 		return
 	}
 	d.jumpInput.SetValue(strconv.Itoa(d.page + 1))
-}
-
-// setPageNow 翻页并立即整窗重绘(页脚按钮 / 快速跳转用): 只走 render 的延迟重绘会把
-// 页脚文字与表格刷新合并到约 65ms/帧(见 DESIGN 第八节 53), 连续点下一页会发顿。
-func (d *DataTable) setPageNow(p int) {
-	d.SetPage(p)
-	if hwnd := xc.XWidget_GetHWND(d.Handle); hwnd != 0 {
-		if hw := xc.XC_hWindowFromHWnd(hwnd); hw != 0 {
-			xc.XWnd_Redraw(hw, true)
-		}
-	}
 }
 
 // canHide 报告该列能否隐藏: 显式 NoHide 的列不行, 最后一列也不能(表格会变空壳)。

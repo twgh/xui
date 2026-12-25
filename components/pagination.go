@@ -213,9 +213,9 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 			g.activate(g.items[idx])
 			g.focus = idx // 键盘操作从这里接着走(浏览器里点过的链接也保持焦点)
 		}
-		// 翻页回调会在 OnChange 里更新调用方的文字(Label 等): 元件级再延迟重绘会掉到
-		// 约 65ms/帧(见 DESIGN 第八节 53), 连点下一页明显发顿; 这里在回调之后做一次
-		// **整窗立即重绘**, 分页新状态与调用方已写的文字同帧落屏。
+		// 翻页回调会在 OnChange 里更新调用方的文字(Label 等): 这里在回调之后对分页元件
+		// 做立即重绘(只刷自身区域, 不整窗重绘), 连点下一页即时响应, 调用方 Label 仍会在
+		// 下一帧落地(实测 ~7ms)。
 		g.redrawNow()
 		return 0
 	})
@@ -575,27 +575,21 @@ func (g *Pagination) setPage(page int, notify bool) {
 		return
 	}
 	g.page = page
-	// 这里不重绘: 鼠标点击 / 键盘激活的调用方在回调之后自己做整窗立即重绘(redrawNow),
-	// 避免元件级延迟重绘(~65ms)与"立即重绘元件会吞掉调用方待重绘区域"两头问题。
+	// 这里不重绘: 鼠标点击 / 键盘激活的调用方在回调之后对元件做立即重绘(redrawNow),
+	// 避免元件延迟重绘合并到下一帧带来的发顿。
 	if notify && g.cb != nil {
 		g.cb(page)
 	}
 }
 
-// redrawNow 在翻页回调之后整窗立即重绘一次: 分页新状态与调用方在 OnChange 里写入的
-// 原生控件文字(Label / 表格等)同帧落屏, 连点下一页没有延迟感(口径同 DESIGN 第八节 53)。
-// 无窗口句柄时回退到元素延迟重绘。
+// redrawNow 在翻页回调之后对分页元件做一次立即重绘: 只刷分页自身区域, 不整窗重绘;
+// 实测调用方在 OnChange 里 SetText + Redraw(false) 的 Label 仍会在下一帧(~7ms)落地
+// (元件立即重绘不会吞掉回调之后才标记的待重绘区域), 连续点下一页即时响应不发顿。
 func (g *Pagination) redrawNow() {
 	if g == nil || g.Element == nil {
 		return
 	}
-	if hwnd := xc.XWidget_GetHWND(g.Handle); hwnd != 0 {
-		if hw := xc.XC_hWindowFromHWnd(hwnd); hw != 0 {
-			xc.XWnd_Redraw(hw, true)
-			return
-		}
-	}
-	g.Element.Redraw(false)
+	g.Element.Redraw(true)
 }
 
 // clampPage 把当前页夹回 [1, PageCount]。

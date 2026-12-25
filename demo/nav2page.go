@@ -90,6 +90,7 @@ func buildNav2Page(body *widget.LayoutEle) {
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "分页", v5.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
 		"折叠采用恒定 7 槽位: 首段/中段/末段占位宽度一致, 连点同一坐标不会点空", v5.Handle))
+	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	pagInfo := ui.NewLabel(0, 0, 0, 0, "", v5.Handle).SetMuted()
 	xui.ItemFill(pagInfo)
@@ -156,7 +157,6 @@ func buildNav2Page(body *widget.LayoutEle) {
 		pagHideInfo.Redraw(false)
 		return 0
 	})
-	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	// DataTable 页脚: 快速跳转 + 总数区间格式化
 	xui.ItemFill(hint(v5.Handle, "数据表页脚: 跳至 [ ] 页 + 总数区间(WithDataTableQuickJumper / WithDataTableTotalFormatter)"))
