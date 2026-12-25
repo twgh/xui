@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Pagination 快速连点下一页丢点击(点 5 下只翻到第 4 页)(2026-12-25)**:
+  - **现象**: 连续快速点「下一页」5 下, 页码只前进 3 页(到第 4 页); 同样的速度 antd 能翻到第 6 页。挨得越近丢得越多。
+  - **根因**: 连点同一位置时, 第 2 / 4… 次按下的窗口消息是 `WM_LBUTTONDBLCLK`, xcgui 不会派发 `LButtonDown`(同 `input.go` 吞双击的说明); Pagination 的 `pressed` 只在 `LButtonDown` 里记录, 双击那次按下没写 `pressed`, 随后的 `LButtonUp` 因 `pressed == -1` 不激活 —— 每两次快速点击丢一次(见 DESIGN 第八节 53)。
+  - **修法**: `NewPagination` 把按下逻辑抽成共用回调, 同时注册 `AddEvent_LButtonDown` 与 `AddEvent_LButtonDBClick`; 双击按下同样记录 `pressed` / 悬停 / 按下位移, 抬起照常命中激活。
+  - **验收**: `go build ./...` / `go vet ./...` / `go test ./...` 全绿; 实机连点验收仍待做。
+
 - ✅ **分页翻页改元件级立即重绘(不整窗重绘) + demo 键盘说明移到分页卡片标题下方(2026-12-25)**:
   - **改动**: `Pagination.redrawNow` 从整窗立即重绘改为只对分页元件 `Redraw(true)` —— 点击 / 键盘激活在 `OnChange` 回调之后立即重绘分页自身; 探针实测调用方在回调里 `SetText + Redraw(false)` 的 Label 仍在下一帧(~7ms)落地, 不需要整窗重绘; 同时撤掉上一笔给 `DataTable` 页脚按钮 / 跳转加的整窗重绘(`setPageNow`), 恢复普通 `SetPage`; demo 导航2「Tab 进入后…」说明移到分页卡片标题与描述下方(第一个分页示例之前), 不再放在数据表下方。
   - **验收**: 探针分别测了延迟重绘与元件立即重绘在 50ms 连续翻页下的绘制时序(元件立即重绘 0ms 响应、Label 约 7ms 后补绘); `go test ./...` / `go vet ./...` / `go build ./...` 全绿; DESIGN-PITFALLS 53 与 ANTD-AUDIT 第八节口径同步。

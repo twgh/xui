@@ -191,7 +191,7 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 		g.setHover(-1)
 		return 0
 	})
-	ele.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	press := func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		if g.disabled || g.hidden {
 			return 0
 		}
@@ -200,7 +200,12 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 		g.setHover(g.pressed)
 		ele.Redraw(true)
 		return 0
-	})
+	}
+	ele.AddEvent_LButtonDown(press)
+	// 连点同一位置时, 第 2 / 4... 次按下的窗口消息是 WM_LBUTTONDBLCLK, xcgui 不会
+	// 派发 LButtonDown(同 input.go 吞双击的说明): 不接双击的话快速连点会丢一半, 点 5 下
+	// 只翻 3 页。按下逻辑必须与 LButtonDown 共用, 抬起才能照常命中并翻页。
+	ele.AddEvent_LButtonDBClick(press)
 	ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		if g.disabled || g.hidden {
 			g.pressed = -1

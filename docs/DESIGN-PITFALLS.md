@@ -573,6 +573,7 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
 53. **Pagination: 折叠必须"恒定槽位", 且组件在 OnChange 前不要用立即重绘**(`pagination.go`):
     - **组件路线 = 纯自绘单元素**(同 slider, 不拼 Button 子元素): 页码数量随数据变化, 拼子元素要反复增删/重排; 条目 = `[上一页][1][2]…[n][下一页]`, 内容居中(justify-center), 页码 32 方形(ghost / 当前页 outline), 上一页/下一页 = `chevron(size-4)` + 文字; 悬停 `xui.HoverItem` 逐项过渡、按下 `active:translate-y-px` 下沉 1px; 到边界时上一页/下一页按禁用画(50% 透明且不响应鼠标)。API `NewPagination / SetTotal / SetPageSize / SetPage / Page / PageCount / OnChange`(`SetPage` 不回调, 供调用方同步数据游标)。
     - **折叠策略必须"恒定 7 个槽位"** —— 首段 `1 2 3 4 5 … n` / 中段 `1 … p-1 p p+1 … n` / 末段 `1 … n-4 … n`。shadcn 文档那版三段分别占 6/7/7 个槽位, 翻页跨段时整行**宽出一个页码位**, 居中排布下"下一页"跟着右移 —— 同一坐标连点会点不到; 恒定槽位后同坐标连点 10 次稳定到第 11 页。
+    - **自绘单元素自己认点击时必须同时接 `LButtonDown` 与 `LButtonDBClick`**: 连点同一位置的第 2 / 4… 次按下在 Windows 里是 `WM_LBUTTONDBLCLK`, xcgui 不会派发 `LButtonDown`(同 `input.go` 吞双击的说明) —— 只挂 `LButtonDown` 的话快速连点会丢一半点击(实测点 5 下只翻 3 页); 两者共用同一段按下逻辑, 抬起照常按 `pressed == hit` 激活。
     - **组件在 `OnChange` 之前用 `Redraw(true)` 会吞掉调用方的待重绘区域** → 调用方在回调里改的原生控件文字(Label 等)滞后到下一次无关重绘才出现; 原生控件自己改完文字仍要显式 `Redraw(false)`(同第 48 条)。反过来, 只给元件 `Redraw(false)` 会被延迟重绘合并, 连续点下一页像有一帧延迟 —— 鼠标点击 / 键盘激活在 `OnChange` **之后**对分页元件做一次立即重绘(`XEle_Redraw(ele, true)`, 不整窗重绘), 分页即时响应, 调用方在回调里 `SetText + Redraw(false)` 的 Label 实测仍在下一帧(~7ms)落地; 程序化 `SetPage` / `SetTotal` 仍走 `Redraw(false)`。
 54. **元素销毁事件会为子元素逐个触发(含嵌套), 顺序在窗口 `XE_DESTROY` 之后**:
     - **三种销毁路径都触发** `XE_DESTROY`(33) + `XE_DESTROY_END`(42): ① 元素显式 `Destroy`; ② 直接挂在窗口上的元素随 `CloseWindow` 连带销毁; ③ **嵌套在子容器(LayoutEle)里的元素同样触发**。
