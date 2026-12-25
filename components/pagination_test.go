@@ -157,3 +157,54 @@ func TestPaginationFocusReset(t *testing.T) {
 		t.Fatalf("focus out of range = %d, want -1", g.focus)
 	}
 }
+
+// PAG8 / PAG9: 整体禁用与单页隐藏时条目全部不可点、键盘寻址无结果。
+func TestPaginationDisabledAndHidden(t *testing.T) {
+	g := &Pagination{total: 120, pageSize: 10, page: 2}
+	g.items = g.sequence()
+	if !g.clickable(1) {
+		t.Fatal("page item must be clickable when enabled")
+	}
+
+	g.disabled = true
+	for i := range g.items {
+		if g.clickable(i) {
+			t.Fatalf("disabled item %d must not be clickable", i)
+		}
+	}
+	if got := pagSeek(len(g.items), 0, 1, g.clickable); got != -1 {
+		t.Fatalf("disabled seek = %d, want -1", got)
+	}
+
+	g.disabled = false
+	if !g.clickable(1) {
+		t.Fatal("page item must be clickable after re-enable")
+	}
+
+	g.hidden = true
+	for i := range g.items {
+		if g.clickable(i) {
+			t.Fatalf("hidden item %d must not be clickable", i)
+		}
+	}
+}
+
+// PAG9: 只有一页(含 0 条)且开启 hideOnSinglePage 才折叠; 多页不折叠。
+func TestPaginationShouldHide(t *testing.T) {
+	cases := []struct {
+		hide  bool
+		pages int
+		want  bool
+	}{
+		{true, 0, true},
+		{true, 1, true},
+		{true, 2, false},
+		{false, 1, false},
+		{false, 3, false},
+	}
+	for _, c := range cases {
+		if got := pagShouldHide(c.hide, c.pages); got != c.want {
+			t.Errorf("pagShouldHide(%v, %d) = %v, want %v", c.hide, c.pages, got, c.want)
+		}
+	}
+}

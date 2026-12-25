@@ -162,6 +162,22 @@ func WithDataTableNoSearch() DataTableOption {
 	return func(d *DataTable) { d.searchOn = false }
 }
 
+// WithDataTableQuickJumper 在页脚末尾加一个「跳至 [ ] 页」输入框(对应 antd showQuickJumper):
+// 键入页码回车跳转, 越界按 [1, PageCount] 夹取, 非数字 / 空串回填当前页; 默认关闭,
+// 不传参或无参调用即开启(传 false 可显式关闭)。输入框带全选, 聚焦后直接键入替换。
+func WithDataTableQuickJumper(on ...bool) DataTableOption {
+	return func(d *DataTable) {
+		d.quickJump = len(on) == 0 || on[0]
+	}
+}
+
+// WithDataTableTotalFormatter 自定义页脚左侧总数文本(对应 antd showTotal(total, range)):
+// 回调拿到当前数据集总数(本地筛选后 / 服务端 remoteTotal)与当前页起止序号(1 起; 空数据
+// 0, 0), 返回空串即清空该文本。有行勾选时仍优先显示「已选 x / y 行」。
+func WithDataTableTotalFormatter(fn func(total, from, to int) string) DataTableOption {
+	return func(d *DataTable) { d.totalFormatter = fn }
+}
+
 // WithDataTablePageSize 设置初始每页行数(默认 10, 推荐 20~50)。
 // 表格体只装当前页; 排序/筛选仍按全部数据在 Go 侧计算。虚拟滚动模式忽略本选项。
 func WithDataTablePageSize(n int) DataTableOption {
@@ -316,6 +332,9 @@ type DataTable struct {
 	pageSize  int
 	pageSizes []int
 
+	quickJump      bool                             // 页脚「跳至 [ ] 页」输入框
+	totalFormatter func(total, from, to int) string // 页脚总数自定义文本(showTotal)
+
 	searchOn          bool
 	searchPlaceholder string
 	searchSyncing     bool
@@ -330,10 +349,11 @@ type DataTable struct {
 	pageLabel    *Label
 	sizeSel      *Select
 
-	firstBtn *Button
-	prevBtn  *Button
-	nextBtn  *Button
-	lastBtn  *Button
+	firstBtn  *Button
+	prevBtn   *Button
+	nextBtn   *Button
+	lastBtn   *Button
+	jumpInput *Input // 「跳至 [ ] 页」(WithDataTableQuickJumper)
 
 	suppressSearch bool
 
@@ -880,6 +900,24 @@ func (d *DataTable) buildFooter() {
 	d.prevBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.page - 1); return 0 })
 	d.nextBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.page + 1); return 0 })
 	d.lastBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int { d.SetPage(d.PageCount() - 1); return 0 })
+
+	if d.quickJump {
+		// 「跳至 [ ] 页」用一个带前后缀的 Input 承载: 前缀 / 后缀走 Input 的弱化文字,
+		// 不额外建元素, 也不增加 Tab 站点; 全选开启, 聚焦后直接键入替换当前页码。
+		d.jumpInput = NewInput(0, 0, 104, 28, f.Handle,
+			WithPrefixText("跳至"),
+			WithSuffixText("页"),
+			WithInputAutoSelect())
+		xui.ItemSize(d.jumpInput, 104, 28)
+		d.jumpInput.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+			if wParam != 0x0D { // VK_RETURN
+				return 0
+			}
+			d.applyQuickJump()
+			*pbHandled = true
+			return 0
+		})
+	}
 }
 
 func newDataTableNav(parent int, icon string) *Button {
@@ -2210,6 +2248,16 @@ func (d *DataTable) syncFooter() {
 		if d.filtersActive() {
 			text = fmt.Sprintf("筛选出 %d / %d 行", len(d.view), total)
 		}
+		if d.totalFormatter != nil {
+			// 当前数据集总数(本地 = 筛选后的 view / 虚拟滚动同样; 远程 = remoteTotal)
+			// 与当前页起止序号(1 起, 空数据 0,0); 返回空串即清空左侧文本。
+			dataTotal := len(d.view)
+			if d.remote {
+				dataTotal = d.remoteTotal
+			}
+			from, to := d.pageRange(dataTotal)
+			text = d.totalFormatter(dataTotal, from, to)
+		}
 		// 有勾选时优先显示"已选 x / y 行"(tasks 示例页脚的 "{n} of {m} row(s) selected"),
 		// y 取筛选后的行数: 筛选把行藏起来了, 拿总数当分母对不上。
 		if d.selectOn {
@@ -2244,6 +2292,60 @@ func (d *DataTable) syncFooter() {
 	if d.sizeSel != nil {
 		d.sizeSel.SetValue(strconv.Itoa(d.pageSize))
 	}
+	if d.jumpInput != nil {
+		d.jumpInput.SetValue(strconv.Itoa(d.page + 1))
+	}
+}
+
+// pageRange 返回当前页在数据集里的起止序号(1 起, 空数据 0,0)。
+// 虚拟滚动没有页: 视作单页全量; 服务端分页按 remoteTotal 与 page/pageSize 计算。
+func (d *DataTable) pageRange(total int) (from, to int) {
+	if total <= 0 {
+		return 0, 0
+	}
+	if d.virtual {
+		return 1, total
+	}
+	from = d.page*d.pageSize + 1
+	if from > total {
+		from = total
+	}
+	to = (d.page + 1) * d.pageSize
+	if to > total {
+		to = total
+	}
+	return from, to
+}
+
+// dataQuickJumpPage 解析快速跳转输入: 返回 1 起的页码(已夹到 [1, pages]);
+// ok=false 表示不是整数(含空串 / 非数字), 调用方应回填当前页。
+func dataQuickJumpPage(text string, pages int) (int, bool) {
+	n, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil {
+		return 0, false
+	}
+	if pages < 1 {
+		pages = 1
+	}
+	if n < 1 {
+		n = 1
+	}
+	if n > pages {
+		n = pages
+	}
+	return n, true
+}
+
+// applyQuickJump 处理「跳至」输入框回车: 合法页码跳页, 非法或原地则回填当前页。
+func (d *DataTable) applyQuickJump() {
+	if d == nil || d.jumpInput == nil || d.virtual {
+		return
+	}
+	if n, ok := dataQuickJumpPage(d.jumpInput.Value(), d.PageCount()); ok && n-1 != d.page {
+		d.SetPage(n - 1) // render -> syncFooter 会回填新的页码
+		return
+	}
+	d.jumpInput.SetValue(strconv.Itoa(d.page + 1))
 }
 
 // canHide 报告该列能否隐藏: 显式 NoHide 的列不行, 最后一列也不能(表格会变空壳)。

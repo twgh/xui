@@ -73,6 +73,15 @@ type Pagination struct {
 	mode     pagMode // 显示形态(完整 / 只有页码 / 只有上一页下一页)
 	hideText bool    // 上一页/下一页只显示 chevron(文字隐藏)
 
+	disabled         bool // 整体禁用(对应 antd disabled): 50% 透明、不可交互
+	hideOnSinglePage bool // 只有一页时隐藏(对应 antd hideOnSinglePage)
+	hidden           bool // 当前因 hideOnSinglePage 折叠(元素高度已收为 0)
+
+	// 折叠前的尺寸声明: 恢复时原样写回(隐藏只改元素高与布局项高声明, 不动宽)
+	savedHT     xcc.Layout_Size_
+	savedHParam int32
+	savedEleH   int32
+
 	hover   int // 鼠标悬停的条目下标(-1 = 无)
 	pressed int // 按下的条目下标(-1 = 无)
 	focus   int // 键盘焦点所在条目下标(-1 = 还没进过聚焦态)
@@ -119,6 +128,19 @@ func WithPaginationHideText() PaginationOption {
 	return func(g *Pagination) { g.hideText = true }
 }
 
+// WithPaginationDisabled 整体禁用分页(对应 antd disabled): 整条按 50% 透明绘制,
+// 不响应鼠标 / 键盘, 不进 Tab 焦点; 程序化 SetTotal / SetPageSize / SetPage 仍生效。
+func WithPaginationDisabled() PaginationOption {
+	return func(g *Pagination) { g.disabled = true }
+}
+
+// WithPaginationHideOnSinglePage 只有一页时隐藏分页器(对应 antd hideOnSinglePage):
+// 页数 ≤ 1 时不绘制条目、不响应命中与键盘, 并把元素高度收为 0(流式布局随之收缩);
+// 页数回到 ≥ 2 时自动恢复折叠前的高度。
+func WithPaginationHideOnSinglePage() PaginationOption {
+	return func(g *Pagination) { g.hideOnSinglePage = true }
+}
+
 // NewPagination 创建分页组件。cx 是元素宽度(内容在其中居中, 可传布局填充后的宽度),
 // cy 传 0 时使用默认高度(pagLinkH + 按下位移预留)。
 func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *Pagination {
@@ -158,6 +180,9 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 	// 悬停条目判定: MouseStay 不带坐标, 用 MouseMove 做命中测试
 	// (只在命中项变化时重绘, 见 iconTile 的同款处理)
 	ele.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if g.disabled || g.hidden {
+			return 0
+		}
 		g.setHover(g.hit(pPt.X, pPt.Y))
 		return 0
 	})
@@ -167,6 +192,9 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 		return 0
 	})
 	ele.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if g.disabled || g.hidden {
+			return 0
+		}
 		xui.NotePointerPress() // 鼠标操作标记焦点来源, 保持 focus-visible 语义
 		g.pressed = g.hit(pPt.X, pPt.Y)
 		g.setHover(g.pressed)
@@ -174,6 +202,10 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 		return 0
 	})
 	ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if g.disabled || g.hidden {
+			g.pressed = -1
+			return 0
+		}
 		idx := g.pressed
 		g.pressed = -1
 		// 按下与抬起必须落在同一个条目上才算点击(与按钮语义一致)
@@ -227,14 +259,19 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 			})
 		}
 	}
+	g.refreshHidden()
+	g.syncState()
 	return g
 }
 
 // onKeyDown 处理键盘: ←/→(以及 ↑/↓) 在条目间移动焦点, Home/End 首末, Enter/Space 激活。
 //
 // 跳过省略号与到边界的禁用条目(同 hit 的可点击口径), 到底后不循环 —— 分页是有序
-// 列表, 循环会让人分不清走到了哪一端。
+// 列表, 循环会让人分不清走到了哪一端。整体禁用 / 单页隐藏时整块不响应键盘。
 func (g *Pagination) onKeyDown(wParam uintptr, pbHandled *bool) int {
+	if g.disabled || g.hidden {
+		return 0
+	}
 	switch wParam {
 	case 0x25, 0x27, 0x26, 0x28: // VK_LEFT / VK_RIGHT / VK_UP / VK_DOWN
 		// ↑/↓ 也当"上一项/下一项": 分页只有一条横向的条目序列, 且方向键被框架默认
@@ -328,7 +365,7 @@ func (g *Pagination) refreshItems() {
 
 // clickable 报告条目下标是否可点(省略号与到边界的上一页/下一页不可点)。
 func (g *Pagination) clickable(i int) bool {
-	if i < 0 || i >= len(g.items) {
+	if g.disabled || g.hidden || i < 0 || i >= len(g.items) {
 		return false
 	}
 	it := g.items[i]
@@ -345,13 +382,14 @@ func (g *Pagination) clickable(i int) bool {
 	return true
 }
 
-// SetTotal 设置总条目数(0 也占一页)。
+// SetTotal 设置总条目数(0 也占一页)。开启 hideOnSinglePage 时页数回到 1 会自动折叠。
 func (g *Pagination) SetTotal(total int) *Pagination {
 	if total < 0 {
 		total = 0
 	}
 	g.total = total
 	g.clampPage()
+	g.refreshHidden()
 	g.Redraw(false)
 	return g
 }
@@ -363,6 +401,7 @@ func (g *Pagination) SetPageSize(size int) *Pagination {
 	}
 	g.pageSize = size
 	g.clampPage()
+	g.refreshHidden()
 	g.Redraw(false)
 	return g
 }
@@ -374,6 +413,132 @@ func (g *Pagination) SetPage(page int) *Pagination {
 	g.clampPage()
 	g.Redraw(false)
 	return g
+}
+
+// SetDisabled 设置整体禁用(对应 antd disabled): 50% 透明、不响应鼠标 / 键盘 / 焦点;
+// 程序化 SetTotal / SetPageSize / SetPage 仍生效。
+func (g *Pagination) SetDisabled(v bool) *Pagination {
+	if g == nil {
+		return g
+	}
+	g.disabled = v
+	if v {
+		g.hover, g.pressed, g.focus = -1, -1, -1
+	}
+	g.syncState()
+	g.Redraw(false)
+	return g
+}
+
+// Disabled 返回是否整体禁用。
+func (g *Pagination) Disabled() bool { return g == nil || g.disabled }
+
+// SetHideOnSinglePage 设置"只有一页时隐藏"(对应 antd hideOnSinglePage):
+// 页数 ≤ 1 时不绘制条目、不响应命中与键盘, 并把元素高度收为 0; 页数回到 ≥ 2 时恢复。
+func (g *Pagination) SetHideOnSinglePage(v bool) *Pagination {
+	if g == nil {
+		return g
+	}
+	g.hideOnSinglePage = v
+	g.refreshHidden()
+	g.Redraw(false)
+	return g
+}
+
+// refreshHidden 按当前页数收敛 hideOnSinglePage 的折叠状态。
+//
+// 折叠不用 Show(false): 它会把布局项高度声明重置成 Layout_Size_Disable 且 Show(true)
+// 不恢复(见 DESIGN 第八节 197)。这里改为记住元素高与布局项高度声明, 折叠时把元素高与
+// 布局项高度都改成 0, 恢复时原样写回并逐级重排祖先。
+func (g *Pagination) refreshHidden() {
+	if g == nil || g.Element == nil {
+		return
+	}
+	want := pagShouldHide(g.hideOnSinglePage, g.PageCount())
+	if want == g.hidden {
+		return
+	}
+	if want {
+		var old xc.RECT
+		xc.XEle_GetWndClientRect(g.Handle, &old)
+		g.hidden = true
+		g.hover, g.pressed, g.focus = -1, -1, -1
+		g.items = g.items[:0]
+		g.LayoutItem_GetHeight(&g.savedHT, &g.savedHParam)
+		g.savedEleH = g.GetHeight()
+		if g.savedEleH <= 0 {
+			g.savedEleH = pagLinkH + pagPressShift
+		}
+		g.SetHeight(0)
+		g.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 0)
+		g.syncState()
+		pagReflow(g.Handle, old)
+	} else {
+		var old xc.RECT
+		xc.XEle_GetWndClientRect(g.Handle, &old)
+		g.hidden = false
+		g.SetHeight(g.savedEleH)
+		g.LayoutItem_SetHeight(g.savedHT, g.savedHParam)
+		g.syncState()
+		pagReflow(g.Handle, old)
+		g.Redraw(false)
+	}
+}
+
+// pagShouldHide 报告是否应因 hideOnSinglePage 折叠(页数 ≤ 1)。
+// 抽成纯函数便于单测(不需要真实元素)。
+func pagShouldHide(hideOnSinglePage bool, pages int) bool {
+	return hideOnSinglePage && pages <= 1
+}
+
+// syncState 把禁用 / 折叠状态同步到原生元素: 禁用关 Enable, 禁用或折叠都不进 Tab。
+func (g *Pagination) syncState() {
+	if g == nil || g.Element == nil {
+		return
+	}
+	g.Enable(!g.disabled)
+	g.EnableFocus(!g.disabled && !g.hidden)
+	g.EnableSwitchFocus(!g.disabled && !g.hidden)
+	g.SetCursor(controlCursor(g.disabled))
+}
+
+// pagReflow 在元素高度变化后逐级通知祖先重排, 并把整窗重绘一次(擦掉折叠 / 恢复前的
+// 旧像素; 口径同 group.go 的 reflowAfterResize, 这里保留局部实现以免把按钮组一并拉进
+// pagination 闭包)。
+func pagReflow(hEle int, oldRc xc.RECT) {
+	if hEle == 0 || !xc.XC_IsHXCGUI(hEle, xcc.XC_ELE) {
+		return
+	}
+	xc.XEle_AdjustLayout(hEle)
+	for p := xc.XWidget_GetParentEle(hEle); p != 0; p = xc.XWidget_GetParentEle(p) {
+		if xc.XC_IsHXCGUI(p, xcc.XC_LAYOUT_FRAME) {
+			xc.XEle_AdjustLayout(p)
+			break
+		}
+		if pp := xc.XWidget_GetParentEle(p); pp != 0 && xc.XC_IsHXCGUI(pp, xcc.XC_LAYOUT_FRAME) {
+			xc.XEle_AdjustLayout(pp)
+			break
+		}
+		if xc.XC_IsHXCGUI(p, xcc.XC_ELE) {
+			xc.XEle_AdjustLayout(p)
+			continue
+		}
+		if xc.XC_IsHXCGUI(p, xcc.XC_WINDOW) {
+			xc.XWnd_AdjustLayout(p)
+		}
+		break
+	}
+	var newRc xc.RECT
+	xc.XEle_GetWndClientRect(hEle, &newRc)
+	if oldRc.Left == newRc.Left && oldRc.Top == newRc.Top &&
+		oldRc.Right == newRc.Right && oldRc.Bottom == newRc.Bottom {
+		return
+	}
+	if hwnd := xc.XWidget_GetHWND(hEle); hwnd != 0 {
+		if hw := xc.XC_hWindowFromHWnd(hwnd); hw != 0 {
+			xc.XWnd_Redraw(hw, true)
+		}
+	}
 }
 
 // Page 返回当前页(1 起)。
@@ -478,6 +643,9 @@ func (g *Pagination) links() []int {
 
 // hit 返回客户区内 (x,y) 命中的条目下标, 未命中(或落在不可点击条目上)返回 -1。
 func (g *Pagination) hit(x, y int32) int {
+	if g.disabled || g.hidden {
+		return -1
+	}
 	var rc xc.RECT
 	xc.XEle_GetClientRect(g.Handle, &rc)
 	g.build(rc)
@@ -518,6 +686,10 @@ func (g *Pagination) sequence() []pagItem {
 
 // build 计算条目矩形(绘制与命中测试共用)。origin 是元素客户区矩形。
 func (g *Pagination) build(origin xc.RECT) {
+	if g.hidden {
+		g.items = g.items[:0]
+		return
+	}
 	g.refresh()
 	g.items = append(g.items[:0], g.sequence()...)
 
@@ -625,6 +797,9 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	// 先铺宿主底色: 本组件只画局部形状(悬停底色/描边), 不铺底的话上一帧的像素会残留
 	// (透明元素重绘不擦底, 见 DESIGN 第八节 28)。默认用 Card —— 分页通常放在卡片上。
 	p.FillRound(&p.Rc, t.Card, 0)
+	if g.hidden {
+		return 0
+	}
 
 	g.build(p.Rc)
 	fontH := xui.FontHandle(t.FontDefault)
@@ -633,12 +808,20 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	// focus-visible: 只有键盘获得的焦点才画环(鼠标点击不画, 同 shadcn 的 :focus-visible)。
 	// 环画在**当前条目**上而不是整块元素上 —— 分页是多链接并列, 整块环会看不出是哪一项。
-	focusedByKey := xui.StateOf(hEle).Focused && xui.FocusedByKeyboard()
+	focusedByKey := xui.StateOf(hEle).Focused && xui.FocusedByKeyboard() && !g.disabled
 	pages := g.PageCount()
+	fg, border, ellipCol := t.Foreground, t.Border, t.MutedForeground
+	if g.disabled {
+		// 整体禁用按 disabled:opacity-50: 各颜色与宿主底色(Card)对半预混(同 Button),
+		// 不直接加 alpha —— 文字叠在半透明壳体上会二次透出底色。
+		fg = fg.Mix(t.Card, 0.5)
+		border = border.Mix(t.Card, 0.5)
+		ellipCol = ellipCol.Mix(t.Card, 0.5)
+	}
 
 	for i := range g.items {
 		it := g.items[i]
-		hv := xui.HoverItem(hEle, int32(i), i == g.hover)
+		hv := xui.HoverItem(hEle, int32(i), i == g.hover && !g.disabled)
 		// 按下 active:translate-y-px: 壳体下沉; 内容跟随壳体在**物理像素**上的实际
 		// 位移(1 逻辑像素在 150% DPI 下会被取整成 1 或 2 物理像素, 文字与图标各自
 		// 取整相位不同, 会显得没一起动, 见 button.go 的 shellPressShift / DESIGN 88)。
@@ -646,7 +829,7 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		baseShell.Bottom -= pagPressShift
 		shell := baseShell
 		contentDy := int32(0)
-		if i == g.pressed {
+		if i == g.pressed && !g.disabled {
 			shell.Top += pagPressShift
 			shell.Bottom += pagPressShift
 			contentDy = shellPressShift(p, baseShell, shell)
@@ -671,29 +854,36 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		switch it.kind {
 		case pagEllipsis:
 			// size-8 + more-horizontal(muted-foreground), 无悬停反馈
-			g.drawIcon(p, icons.IconMoreHorizontal, baseShell, t.MutedForeground, contentDy)
+			g.drawIcon(p, icons.IconMoreHorizontal, baseShell, ellipCol, contentDy)
 
 		case pagPage:
 			if it.page == g.page {
 				// 当前页 = outline 变体(bg-background + border-border hover:bg-muted)
-				p.FillRound(&bgRc, xui.Fade(t.Background, t.Muted, hv), radius)
-				p.StrokeRound(&bgRc, t.Border, radius, 1)
-			} else if bg := xui.Fade(xui.None, t.Muted, hv); !bg.IsNone() {
+				if g.disabled {
+					p.FillRound(&bgRc, t.Background.Mix(t.Card, 0.5), radius)
+					p.StrokeRound(&bgRc, border, radius, 1)
+				} else {
+					p.FillRound(&bgRc, xui.Fade(t.Background, t.Muted, hv), radius)
+					p.StrokeRound(&bgRc, t.Border, radius, 1)
+				}
+			} else if !g.disabled {
 				// 其它页 = ghost 变体(悬停才有底色)
-				p.FillRound(&bgRc, bg, radius)
-			}
-			g.drawText(p, strconv.Itoa(it.page), baseShell, t.Foreground, xcc.TextAlignFlag_Center, pagPadIn, contentDy)
-
-		case pagPrev, pagNext:
-			dis := (it.kind == pagPrev && g.page <= 1) || (it.kind == pagNext && g.page >= pages)
-			if !dis {
 				if bg := xui.Fade(xui.None, t.Muted, hv); !bg.IsNone() {
 					p.FillRound(&bgRc, bg, radius)
 				}
 			}
-			// 到边界: 按禁用绘制(50% 透明, 不响应鼠标)
-			col := t.Foreground
-			if dis {
+			g.drawText(p, strconv.Itoa(it.page), baseShell, fg, xcc.TextAlignFlag_Center, pagPadIn, contentDy)
+
+		case pagPrev, pagNext:
+			dis := (it.kind == pagPrev && g.page <= 1) || (it.kind == pagNext && g.page >= pages)
+			if !g.disabled && !dis {
+				if bg := xui.Fade(xui.None, t.Muted, hv); !bg.IsNone() {
+					p.FillRound(&bgRc, bg, radius)
+				}
+			}
+			// 到边界: 按禁用绘制(50% 透明, 不响应鼠标); 整体禁用用预混后的前景色
+			col := fg
+			if !g.disabled && dis {
 				col = t.Foreground.WithAlpha(128)
 			}
 			midY := (baseShell.Top + baseShell.Bottom) / 2

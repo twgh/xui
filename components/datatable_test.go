@@ -206,3 +206,81 @@ func TestDataTableEmptyTextOption(t *testing.T) {
 		t.Fatalf("WithDataTableEmptyText 得到 %q", d.emptyText)
 	}
 }
+
+// PAG5: 快速跳转输入解析与夹取。
+func TestDataQuickJumpPage(t *testing.T) {
+	cases := []struct {
+		text  string
+		pages int
+		want  int
+		ok    bool
+	}{
+		{"3", 12, 3, true},
+		{" 12 ", 12, 12, true},
+		{"0", 12, 1, true},
+		{"-5", 12, 1, true},
+		{"999", 12, 12, true},
+		{"", 12, 0, false},
+		{"   ", 12, 0, false},
+		{"abc", 12, 0, false},
+		{"3.5", 12, 0, false},
+	}
+	for _, c := range cases {
+		got, ok := dataQuickJumpPage(c.text, c.pages)
+		if ok != c.ok || (ok && got != c.want) {
+			t.Errorf("dataQuickJumpPage(%q, %d) = (%d, %v), want (%d, %v)",
+				c.text, c.pages, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// PAG6: 当前页起止序号(本地分页 / 末页不满 / 空数据 / 虚拟滚动单页)。
+func TestDataTablePageRange(t *testing.T) {
+	d := &DataTable{page: 2, pageSize: 10}
+	if from, to := d.pageRange(35); from != 21 || to != 30 {
+		t.Fatalf("middle page range = %d-%d, want 21-30", from, to)
+	}
+	d.page = 3
+	if from, to := d.pageRange(35); from != 31 || to != 35 {
+		t.Fatalf("last page range = %d-%d, want 31-35", from, to)
+	}
+	if from, to := d.pageRange(0); from != 0 || to != 0 {
+		t.Fatalf("empty range = %d-%d, want 0-0", from, to)
+	}
+	d = &DataTable{page: 0, pageSize: 10, remote: true}
+	if from, to := d.pageRange(8); from != 1 || to != 8 {
+		t.Fatalf("short range = %d-%d, want 1-8", from, to)
+	}
+	d = &DataTable{page: 1, pageSize: 25, remote: true}
+	if from, to := d.pageRange(60); from != 26 || to != 50 {
+		t.Fatalf("remote range = %d-%d, want 26-50", from, to)
+	}
+	d = &DataTable{page: 0, pageSize: 10, virtual: true}
+	if from, to := d.pageRange(42); from != 1 || to != 42 {
+		t.Fatalf("virtual range = %d-%d, want 1-42", from, to)
+	}
+}
+
+// PAG5 / PAG6: 两个新增选项的默认值与开关。
+func TestDataTableQuickJumpAndFormatterOptions(t *testing.T) {
+	d := &DataTable{}
+	if d.quickJump {
+		t.Fatal("quickJump must be off by default")
+	}
+	WithDataTableQuickJumper()(d)
+	if !d.quickJump {
+		t.Fatal("WithDataTableQuickJumper() must enable")
+	}
+	WithDataTableQuickJumper(false)(d)
+	if d.quickJump {
+		t.Fatal("WithDataTableQuickJumper(false) must disable")
+	}
+	if d.totalFormatter != nil {
+		t.Fatal("totalFormatter must be nil by default")
+	}
+	fn := func(total, from, to int) string { return "x" }
+	WithDataTableTotalFormatter(fn)(d)
+	if d.totalFormatter == nil {
+		t.Fatal("WithDataTableTotalFormatter must set the formatter")
+	}
+}

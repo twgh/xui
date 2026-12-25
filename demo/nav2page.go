@@ -121,6 +121,61 @@ func buildNav2Page(body *widget.LayoutEle) {
 	pagIcon := ui.NewPagination(0, 0, 0, 0, v5.Handle, ui.WithPaginationHideText())
 	xui.ItemFill(pagIcon)
 	pagIcon.SetTotal(120)
+
+	// 整体禁用 / 单页隐藏(antd disabled / hideOnSinglePage)
+	xui.ItemFill(hint(v5.Handle, "整体禁用(WithPaginationDisabled)"))
+	pagDis := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationDisabled(), ui.WithPrevText("上一页"), ui.WithNextText("下一页"))
+	xui.ItemFill(pagDis)
+	pagDis.SetTotal(120)
+	pagDis.SetPage(3)
+
+	xui.ItemFill(hint(v5.Handle, "单页隐藏: 条数 5 ↔ 50(WithPaginationHideOnSinglePage)"))
+	pagHideInfo := ui.NewLabel(0, 0, 0, 0, "共 5 条 · 1 页 · 已隐藏", v5.Handle).SetMuted()
+	xui.ItemFill(pagHideInfo)
+	pagHide := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationHideOnSinglePage(), ui.WithPrevText("上一页"), ui.WithNextText("下一页"))
+	xui.ItemFill(pagHide)
+	pagHide.SetTotal(5)
+	toggleHide := ui.NewButton(0, 0, 0, 0, "切换条数(5 / 50)", v5.Handle,
+		ui.WithSize(ui.ButtonSizeXs), ui.WithVariant(ui.ButtonOutline))
+	xui.ItemWidth(toggleHide, 148)
+	hideTotal := 5
+	toggleHide.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if hideTotal == 5 {
+			hideTotal = 50
+		} else {
+			hideTotal = 5
+		}
+		pagHide.SetTotal(hideTotal)
+		if pagHide.PageCount() <= 1 {
+			pagHideInfo.SetText("共 5 条 · 1 页 · 已隐藏")
+		} else {
+			pagHideInfo.SetText(fmt.Sprintf("共 %d 条 · %d 页 · 分页条已展开", hideTotal, pagHide.PageCount()))
+		}
+		pagHideInfo.Redraw(false)
+		return 0
+	})
+
+	// DataTable 页脚: 快速跳转 + 总数区间格式化
+	xui.ItemFill(hint(v5.Handle, "数据表页脚: 跳至 [ ] 页 + 总数区间(WithDataTableQuickJumper / WithDataTableTotalFormatter)"))
+	jumpDT := ui.NewDataTable(0, 0, 0, 0, v5.Handle, []ui.DataColumn{
+		{Title: "编号", Width: 72},
+		{Title: "名称"},
+	}, ui.WithDataTableNoSearch(),
+		ui.WithDataTablePageSize(5),
+		ui.WithDataTablePageSizes(5, 10),
+		ui.WithDataTableQuickJumper(),
+		ui.WithDataTableTotalFormatter(func(total, from, to int) string {
+			return fmt.Sprintf("第 %d-%d 条 / 共 %d 条", from, to, total)
+		}))
+	xui.ItemFill(jumpDT)
+	jumpRows := make([][]string, 0, 23)
+	for i := 1; i <= 23; i++ {
+		jumpRows = append(jumpRows, []string{fmt.Sprintf("T-%02d", i), fmt.Sprintf("示例记录 %d", i)})
+	}
+	jumpDT.SetRows(jumpRows)
+
 	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	// ---- 列 2: 面包屑 ----
