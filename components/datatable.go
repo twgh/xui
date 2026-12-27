@@ -178,6 +178,16 @@ func WithDataTableTotalFormatter(fn func(total, from, to int) string) DataTableO
 	return func(d *DataTable) { d.totalFormatter = fn }
 }
 
+// WithDataTableKeepPageOnResize 改每页行数时保留当前数据位置(对应 antd 6.7 的
+// recommendPage): 按旧页首行序号换算新页码 `(page*oldSize)/newSize` 并夹取, 而不是
+// 回到第一页; 默认关闭(保持现有回首页口径)。只在改每页行数时生效, 排序 / 筛选仍回
+// 首页。不传参即开启(传 false 可显式关闭)。
+func WithDataTableKeepPageOnResize(on ...bool) DataTableOption {
+	return func(d *DataTable) {
+		d.keepPageOnResize = len(on) == 0 || on[0]
+	}
+}
+
 // WithDataTablePageSize 设置初始每页行数(默认 10, 推荐 20~50)。
 // 表格体只装当前页; 排序/筛选仍按全部数据在 Go 侧计算。虚拟滚动模式忽略本选项。
 func WithDataTablePageSize(n int) DataTableOption {
@@ -332,8 +342,9 @@ type DataTable struct {
 	pageSize  int
 	pageSizes []int
 
-	quickJump      bool                             // 页脚「跳至 [ ] 页」输入框
-	totalFormatter func(total, from, to int) string // 页脚总数自定义文本(showTotal)
+	quickJump        bool                             // 页脚「跳至 [ ] 页」输入框
+	totalFormatter   func(total, from, to int) string // 页脚总数自定义文本(showTotal)
+	keepPageOnResize bool                             // 改每页行数时保留当前数据位置(antd recommendPage)
 
 	searchOn          bool
 	searchPlaceholder string
@@ -1208,11 +1219,13 @@ func (d *DataTable) SetPage(p int) *DataTable {
 // PageSize 返回每页行数。虚拟滚动模式下该值不生效(仅保留配置, 初始高度按 10 行配)。
 func (d *DataTable) PageSize() int { return d.pageSize }
 
-// SetPageSize 修改每页行数, 回到第一页。虚拟滚动模式下无操作。
+// SetPageSize 修改每页行数: 默认回到第一页; 开启 WithDataTableKeepPageOnResize 后
+// 按旧页首行序号换算新页码并夹取(保留当前数据位置)。虚拟滚动模式下无操作。
 func (d *DataTable) SetPageSize(n int) *DataTable {
 	if d.virtual || n <= 0 || n == d.pageSize {
 		return d
 	}
+	oldSize := d.pageSize
 	d.pageSize = n
 	if !dataHasInt(d.pageSizes, n) {
 		d.pageSizes = append([]int{n}, d.pageSizes...)
@@ -1220,12 +1233,26 @@ func (d *DataTable) SetPageSize(n int) *DataTable {
 			d.sizeSel.SetItems(d.sizeItems())
 		}
 	}
-	d.apply(true)
+	if d.keepPageOnResize {
+		d.page = dataKeepPage(d.page, oldSize, n)
+		d.apply(false) // apply 里仍会 clampPage, 翻页回调给换算后的页码
+	} else {
+		d.apply(true)
+	}
 	if d.onPage != nil {
 		d.onPage(d.page)
 	}
 	d.notifyQuery()
 	return d
+}
+
+// dataKeepPage 按"旧页首行在新页大小下的落点"换算新页码(0 起): page 是旧页码,
+// oldSize / newSize 是改前 / 改后的每页行数; 调用方随后仍要 clampPage 夹到有效页。
+func dataKeepPage(page, oldSize, newSize int) int {
+	if page <= 0 || oldSize <= 0 || newSize <= 0 {
+		return 0
+	}
+	return page * oldSize / newSize
 }
 
 // TotalRows 返回全部行数(服务端分页模式 = SetTotalRows 给的值)。

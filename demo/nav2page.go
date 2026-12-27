@@ -89,7 +89,7 @@ func buildNav2Page(body *widget.LayoutEle) {
 	_, v5 := autoCard(body.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "分页", v5.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"折叠采用恒定 7 槽位: 首段/中段/末段占位宽度一致, 连点同一坐标不会点空", v5.Handle))
+		"折叠采用恒定槽位(默认 7 槽 / 紧凑 5 槽): 首段/中段/末段占位宽度一致, 连点同一坐标不会点空", v5.Handle))
 	xui.ItemFill(desc(v5.Handle, "Tab 进入后用 ←/→ 移动、Home/End 首末、Enter/空格翻页; 焦点环只在键盘操作时出现。"))
 
 	pagInfo := ui.NewLabel(0, 0, 0, 0, "", v5.Handle).SetMuted()
@@ -122,6 +122,33 @@ func buildNav2Page(body *widget.LayoutEle) {
 	pagIcon := ui.NewPagination(0, 0, 0, 0, v5.Handle, ui.WithPaginationHideText())
 	xui.ItemFill(pagIcon)
 	pagIcon.SetTotal(120)
+
+	// 尺寸档 / 紧凑槽位 / 对齐(antd size / showLessItems / align)
+	xui.ItemFill(hint(v5.Handle, "尺寸档 sm 28(WithPaginationSize)"))
+	pagSm := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationSize(ui.SelectSizeSm), ui.WithPrevText("上一页"), ui.WithNextText("下一页"))
+	xui.ItemFill(pagSm)
+	pagSm.SetTotal(120)
+	pagSm.SetPage(5)
+
+	xui.ItemFill(hint(v5.Handle, "紧凑槽位: 折叠从 7 槽缩到 5 槽(WithPaginationCompact)"))
+	pagCompact := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationCompact(), ui.WithPrevText("上一页"), ui.WithNextText("下一页"))
+	xui.ItemFill(pagCompact)
+	pagCompact.SetTotal(200)
+	pagCompact.SetPage(10)
+
+	xui.ItemFill(hint(v5.Handle, "对齐: 靠左 / 靠右(WithPaginationAlign)"))
+	pagStart := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationAlign(ui.PaginationAlignStart), ui.WithPaginationSimple())
+	xui.ItemFill(pagStart)
+	pagStart.SetTotal(80)
+	pagStart.SetPage(3)
+	pagEnd := ui.NewPagination(0, 0, 0, 0, v5.Handle,
+		ui.WithPaginationAlign(ui.PaginationAlignEnd), ui.WithPaginationSimple())
+	xui.ItemFill(pagEnd)
+	pagEnd.SetTotal(80)
+	pagEnd.SetPage(3)
 
 	// 整体禁用 / 单页隐藏(antd disabled / hideOnSinglePage)
 	xui.ItemFill(hint(v5.Handle, "整体禁用(WithPaginationDisabled)"))
@@ -176,6 +203,31 @@ func buildNav2Page(body *widget.LayoutEle) {
 		jumpRows = append(jumpRows, []string{fmt.Sprintf("T-%02d", i), fmt.Sprintf("示例记录 %d", i)})
 	}
 	jumpDT.SetRows(jumpRows)
+
+	// DataTable 页脚: 改每页行数保留位置(antd recommendPage)
+	xui.ItemFill(hint(v5.Handle, "数据表: 改每页行数保留位置(WithDataTableKeepPageOnResize)"))
+	keepInfo := ui.NewLabel(0, 0, 0, 0, "", v5.Handle).SetMuted()
+	xui.ItemFill(keepInfo)
+	keepDT := ui.NewDataTable(0, 0, 0, 0, v5.Handle, []ui.DataColumn{
+		{Title: "编号", Width: 72},
+		{Title: "名称"},
+	}, ui.WithDataTableNoSearch(),
+		ui.WithDataTablePageSize(5),
+		ui.WithDataTablePageSizes(5, 10, 20),
+		ui.WithDataTableKeepPageOnResize())
+	xui.ItemFill(keepDT)
+	keepRows := make([][]string, 0, 43)
+	for i := 1; i <= 43; i++ {
+		keepRows = append(keepRows, []string{fmt.Sprintf("K-%02d", i), fmt.Sprintf("保位示例 %d", i)})
+	}
+	keepDT.SetRows(keepRows)
+	updateKeepInfo := func() {
+		keepInfo.SetText(fmt.Sprintf("第 %d / %d 页 · 每页 %d 行",
+			keepDT.Page()+1, keepDT.PageCount(), keepDT.PageSize()))
+		keepInfo.Redraw(false)
+	}
+	keepDT.OnPageChange(func(p int) { updateKeepInfo() })
+	updateKeepInfo()
 
 	// ---- 列 2: 面包屑 ----
 	_, vbc := autoCard(xui.VStack(r.Handle, 1, gap).Handle, 10)

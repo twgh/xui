@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Pagination / DataTable 补齐 antd 台账批次 B: 尺寸档 / 对齐 / 紧凑槽位 / 改每页行数保留位置(2026-12-27)**:
+  - **新增 API**: `Pagination`: `WithPaginationSize(SelectSize)`(只取 default 32 / sm 28, sm 文字 13 / 图标间距 4 / 上一页下一页内边距 5、8 / 圆角 `min(--radius-md, 12)` / 隐藏文字仍是方形)、`WithPaginationAlign(PaginationAlignCenter/Start/End)`、`WithPaginationCompact()`(页数 > 5 时折叠 7 槽 → 恒定 5 槽: 靠前 `[1][2][3][…][n]` / 靠后 `[1][…][n-2][n-1][n]` / 中段 `[1][…][p][…][n]`); `DataTable` 页脚: `WithDataTableKeepPageOnResize(on ...bool)`(默认关; 改每页行数按旧页首行 `(page*oldSize)/newSize` 换算新页码并夹取).
+  - **实现**: Pagination 几何常量收成按尺寸档取值的 `pagSpec`(链接高 / 内距 / 图标 / 间距 / 按下预留 / 圆角 / 字体), `build` / `onPaint` / `refresh`(量宽字体) / `refreshHidden` 统一按规格计算; 内容起点抽成 `pagContentX`(对齐 + 窄容器夹左缘); 折叠序列抽成 `pagLinks`(7 槽) / `pagCompactLinks`(5 槽) 纯函数; `DataTable.SetPageSize` 开启保位时先 `dataKeepPage` 换算再 `apply(false)`(仍夹取有效页, 排序 / 筛选照旧回首页).
+  - **验收**: 新增 `TestPaginationCompactLinks` / `TestPaginationSizeAndAlign` / `TestDataKeepPage` / `TestDataTableKeepPageOption`; demo 导航2 页补「尺寸档 sm 28」「紧凑槽位」「对齐: 靠左 / 靠右」「数据表: 改每页行数保留位置」示例; `go test ./...` / `go vet ./...` / `go build ./...` 全绿, `registry.json` 的 `pagination` 闭包补 `select_model.go`(SelectSize), 临时项目 `add pagination` / `add data-table` / `add --all` 后 `go build ./ui` 均通过; demo 实机验证(150% DPI): 当前页方形默认 48 物理像素 / sm 42 物理像素(= 32 / 28 逻辑像素), 紧凑槽位显示 `1 … 10 … 20`, 左右对齐不裁切, 改每页 5→10 行后从第 3 / 9 页停在第 2 / 5 页且首行保持 K-11, 暗色主题正常.
+
 - ✅ **Pagination 快速连点下一页丢点击(点 5 下只翻到第 4 页)(2026-12-25)**:
   - **现象**: 连续快速点「下一页」5 下, 页码只前进 3 页(到第 4 页); 同样的速度 antd 能翻到第 6 页。挨得越近丢得越多。
   - **根因**: 连点同一位置时, 第 2 / 4… 次按下的窗口消息是 `WM_LBUTTONDBLCLK`, xcgui 不会派发 `LButtonDown`(同 `input.go` 吞双击的说明); Pagination 的 `pressed` 只在 `LButtonDown` 里记录, 双击那次按下没写 `pressed`, 随后的 `LButtonUp` 因 `pressed == -1` 不激活 —— 每两次快速点击丢一次(见 DESIGN 第八节 53)。

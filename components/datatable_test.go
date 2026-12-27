@@ -284,3 +284,38 @@ func TestDataTableQuickJumpAndFormatterOptions(t *testing.T) {
 		t.Fatal("WithDataTableTotalFormatter must set the formatter")
 	}
 }
+
+// PAG4: 改每页行数保留位置: 旧页首行在新页大小下的落点(0 起); 首页 / 非法值返回 0。
+func TestDataKeepPage(t *testing.T) {
+	cases := []struct{ page, oldSize, newSize, want int }{
+		{0, 10, 20, 0},
+		{2, 10, 20, 1}, // 第 3 页首行 20 → 每页 20 行的页 1
+		{1, 20, 10, 2}, // 第 2 页首行 20 → 每页 10 行的页 2
+		{1, 10, 30, 0}, // 首行 10 落在 0..29 → 页 0
+		{3, 10, 15, 2}, // 首行 30 → 30/15 = 2
+		{-1, 10, 20, 0},
+		{2, 0, 20, 0},
+		{2, 10, 0, 0},
+	}
+	for _, c := range cases {
+		if got := dataKeepPage(c.page, c.oldSize, c.newSize); got != c.want {
+			t.Errorf("dataKeepPage(%d,%d,%d) = %d, want %d", c.page, c.oldSize, c.newSize, got, c.want)
+		}
+	}
+}
+
+// PAG4: 选项默认关, 不传参开启, 传 false 关闭。
+func TestDataTableKeepPageOption(t *testing.T) {
+	d := &DataTable{}
+	if d.keepPageOnResize {
+		t.Fatal("keepPageOnResize must be off by default")
+	}
+	WithDataTableKeepPageOnResize()(d)
+	if !d.keepPageOnResize {
+		t.Fatal("WithDataTableKeepPageOnResize() must enable")
+	}
+	WithDataTableKeepPageOnResize(false)(d)
+	if d.keepPageOnResize {
+		t.Fatal("WithDataTableKeepPageOnResize(false) must disable")
+	}
+}

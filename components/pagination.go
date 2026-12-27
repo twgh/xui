@@ -11,28 +11,61 @@ import (
 	"github.com/twgh/xui/icons"
 )
 
-// 分页组件的几何常量(逻辑像素), 对应 shadcn pagination.tsx + button.tsx 的尺寸类。
+// 分页组件的几何规格(逻辑像素), 对应 shadcn pagination.tsx + button.tsx 的尺寸类:
+// 默认档按 size-8 / h-8(32), sm 档按 size-7 / h-7(28) 与按钮 sm 的 font 13 / gap 4。
 const (
-	pagLinkH int32 = 32 // size-8: 页码链接 32×32(上一页/下一页也是 h-8)
-	pagGap   int32 = 2  // PaginationContent 的 gap-0.5
-	// 上一页/下一页是按钮 size="default"(px-2.5) + pl-1.5!/pr-1.5! 的单侧覆盖:
-	// 上一页 = 左 6 + 图标 + 文字 + 右 10; 下一页 = 左 10 + 文字 + 图标 + 右 6。
-	pagPadOuter int32 = 6
-	pagPadInner int32 = 10
-	// pagPadIn: 页码数字到方角标边缘的呼吸量(按钮是 h-8 px-2.5, 但页码是 size-8 方形,
-	// 文字居中即可, 只给一点内缩避免两位数贴边)
-	pagPadIn int32 = 4
-	pagIcon  int32 = 16 // size-4
-	// pagIconGap 是图标与文字之间的间距(button 的 gap-1.5)。
-	pagIconGap int32 = 6
-	// pagIconOnlyW 是隐藏文字后的链接宽: 文字不占位也没有 gap, 只剩两侧内边距 + 图标 = 32。
-	pagIconOnlyW int32 = pagPadOuter + pagIcon + pagPadInner
-	// pagPressShift 是按下位移量, 对应 shadcn 的 active:translate-y-px, 语义同 button.go。
-	// 元素高度比视觉高度多这么多, 多出的部分留作位移空间(元素绘制被裁在自身客户区内)。
-	pagPressShift int32 = 1
+	pagGap int32 = 2 // PaginationContent 的 gap-0.5
 	// pagMaxLinks 是"不折叠"的最大页数: 超过它就只显示首/末页 + 当前页 ±1 + 省略号。
 	pagMaxLinks = 7
+	// pagCompactMaxLinks 是紧凑形态(WithPaginationCompact)的最大页数: 超过它折叠成 5 槽。
+	pagCompactMaxLinks = 5
 )
+
+// pagSpec 是分页某一尺寸档的几何规格。
+type pagSpec struct {
+	linkH      int32 // 链接方形边长(size-8 / size-7)
+	padOuter   int32 // 上一页/下一页靠图标一侧的内边距(pl-1.5! / 收窄)
+	padInner   int32 // 上一页/下一页靠文字一侧的内边距(pr-2.5! / 收窄)
+	padIn      int32 // 页码数字到方角标边缘的呼吸量(避免两位数贴边)
+	icon       int32 // 图标边长(size-4)
+	iconGap    int32 // 图标与文字间距(button 的 gap-1.5 / sm 的 gap-1)
+	pressShift int32 // 按下位移预留(active:translate-y-px, 语义同 button.go)
+	radiusCap  int32 // >0: rounded-[min(--radius-md, cap)]; 0 = RadiusLg
+	fontPx     int32 // >0 覆盖字号(sm = 13); 0 = 主题 FontDefault
+}
+
+var pagSpecs = map[SelectSize]pagSpec{
+	SelectSizeDefault: {linkH: 32, padOuter: 6, padInner: 10, padIn: 4, icon: 16, iconGap: 6, pressShift: 1},
+	SelectSizeSm:      {linkH: 28, padOuter: 5, padInner: 8, padIn: 3, icon: 16, iconGap: 4, pressShift: 1, radiusCap: 12, fontPx: 13},
+}
+
+// pagSpecOf 返回尺寸档的规格, 未知档按 default。
+func pagSpecOf(size SelectSize) pagSpec {
+	if sp, ok := pagSpecs[size]; ok {
+		return sp
+	}
+	return pagSpecs[SelectSizeDefault]
+}
+
+// radius 返回该尺寸档的链接圆角。
+func (sp pagSpec) radius(t *xui.Theme) int32 {
+	if sp.radiusCap <= 0 {
+		return t.RadiusLg()
+	}
+	if r := t.RadiusMd(); r < sp.radiusCap {
+		return r
+	}
+	return sp.radiusCap
+}
+
+// fontHandle 返回该尺寸档的文字字体句柄。
+func (sp pagSpec) fontHandle(t *xui.Theme) int {
+	spec := t.FontDefault
+	if sp.fontPx > 0 {
+		spec.Size = sp.fontPx
+	}
+	return xui.FontHandle(spec)
+}
 
 // Pagination 分页组件(纯自绘: 一个元素承载全部链接, 鼠标驱动)。
 //
@@ -73,6 +106,10 @@ type Pagination struct {
 	mode     pagMode // 显示形态(完整 / 只有页码 / 只有上一页下一页)
 	hideText bool    // 上一页/下一页只显示 chevron(文字隐藏)
 
+	size    SelectSize      // 尺寸档(对应 antd size): default 32 / sm 28
+	align   PaginationAlign // 内容水平对齐(对应 antd align): 默认居中
+	compact bool            // 紧凑页码槽位(对应 antd showLessItems): 折叠 7 槽 → 5 槽
+
 	disabled         bool // 整体禁用(对应 antd disabled): 50% 透明、不可交互
 	hideOnSinglePage bool // 只有一页时隐藏(对应 antd hideOnSinglePage)
 	hidden           bool // 当前因 hideOnSinglePage 折叠(元素高度已收为 0)
@@ -100,6 +137,15 @@ const (
 	pagModeFull   pagMode = iota // [上一页][1][2]…[n][下一页]
 	pagModeSimple                // 只有页码(shadcn 的"简洁"示例)
 	pagModeNav                   // 只有上一页/下一页(shadcn 的"仅图标"示例, 配合每页行数选择器)
+)
+
+// PaginationAlign 是分页条内容在容器内的水平对齐方式(对应 antd align)。
+type PaginationAlign int
+
+const (
+	PaginationAlignCenter PaginationAlign = iota // 默认: 内容居中(shadcn mx-auto justify-center)
+	PaginationAlignStart                         // 靠左
+	PaginationAlignEnd                           // 靠右
 )
 
 // PaginationOption 分页组件配置项, 构造时传入。
@@ -141,21 +187,28 @@ func WithPaginationHideOnSinglePage() PaginationOption {
 	return func(g *Pagination) { g.hideOnSinglePage = true }
 }
 
-// NewPagination 创建分页组件。cx 是元素宽度(内容在其中居中, 可传布局填充后的宽度),
-// cy 传 0 时使用默认高度(pagLinkH + 按下位移预留)。
+// WithPaginationSize 设置尺寸档(对应 antd size): 只取 default 32 / sm 28 两档;
+// sm 的链接方形、文字与图标间距一起收窄, 圆角与按钮 sm 同口径(min(--radius-md, 12))。
+func WithPaginationSize(s SelectSize) PaginationOption {
+	return func(g *Pagination) { g.size = s }
+}
+
+// WithPaginationAlign 设置链接条内容的水平对齐(对应 antd align: start / center / end):
+// 只改内容起点, 窄容器放不下时仍左对齐兜底(不裁内容)。
+func WithPaginationAlign(a PaginationAlign) PaginationOption {
+	return func(g *Pagination) { g.align = a }
+}
+
+// WithPaginationCompact 使用紧凑页码槽位(对应 antd showLessItems): 页数多时把折叠
+// 从 7 槽缩到 5 槽(靠前 / 靠后带相邻页, 中段只留首末与当前页), 槽位数仍恒定防宽度跳。
+func WithPaginationCompact() PaginationOption {
+	return func(g *Pagination) { g.compact = true }
+}
+
+// NewPagination 创建分页组件。cx 是元素宽度(内容在其中按对齐方式摆放, 默认居中,
+// 可传布局填充后的宽度), cy 传 0 时使用尺寸档的默认高度(视觉高 + 按下位移预留)。
 func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *Pagination {
-	if cy <= 0 {
-		cy = pagLinkH + pagPressShift
-	}
-	if cx <= 0 {
-		cx = pagLinkH * 6
-	}
-	ele := widget.NewElement(x, y, cx, cy, hParent)
-	if ele == nil {
-		return nil
-	}
 	g := &Pagination{
-		Element:  ele,
 		page:     1,
 		pageSize: 10,
 		prevText: "Previous",
@@ -168,6 +221,18 @@ func NewPagination(x, y, cx, cy int32, hParent int, opts ...PaginationOption) *P
 	for _, o := range opts {
 		o(g)
 	}
+	sp := pagSpecOf(g.size)
+	if cy <= 0 {
+		cy = sp.linkH + sp.pressShift
+	}
+	if cx <= 0 {
+		cx = sp.linkH * 6
+	}
+	ele := widget.NewElement(x, y, cx, cy, hParent)
+	if ele == nil {
+		return nil
+	}
+	g.Element = ele
 	ele.EnableBkTransparent(true)
 	ele.EnableDrawBorder(false)
 	// 整块是一个 Tab 站点: 链接级焦点(每个链接一个 Tab 站点)需要每个链接一个元素,
@@ -473,7 +538,8 @@ func (g *Pagination) refreshHidden() {
 		g.LayoutItem_GetHeight(&g.savedHT, &g.savedHParam)
 		g.savedEleH = g.GetHeight()
 		if g.savedEleH <= 0 {
-			g.savedEleH = pagLinkH + pagPressShift
+			sp := pagSpecOf(g.size)
+			g.savedEleH = sp.linkH + sp.pressShift
 		}
 		g.SetHeight(0)
 		g.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 0)
@@ -628,14 +694,21 @@ func (g *Pagination) setHover(i int) {
 	g.Element.Redraw(true)
 }
 
-// links 返回要显示的页码序列(0 表示省略号)。
+// links 返回要显示的页码序列(0 表示省略号); compact 形态走 5 槽折叠。
 //
 // 三段式取自 shadcn 文档里 generatePagination 的写法(首段 / 中段 / 末段), 但**三段
-// 都固定占 7 个槽位**: 官方那版首段 6 个、中段 7 个, 翻页跨段时整行会宽出一个页码位,
+// 都固定占同样多的槽位**: 官方那版首段 6 个、中段 7 个, 翻页跨段时整行会宽出一个页码位,
 // 居中排布下"下一页"会跟着往右跳(实测反馈: 点着点着就点不到了)。槽位数恒定 → 条目
 // 总宽恒定 → 每个条目的位置都不随页码变化(点击位置稳定)。
 func (g *Pagination) links() []int {
-	n := g.PageCount()
+	if g.compact {
+		return pagCompactLinks(g.page, g.PageCount())
+	}
+	return pagLinks(g.page, g.PageCount())
+}
+
+// pagLinks 是默认的 7 槽折叠(恒定 7 槽: 首段 / 中段 / 末段三种排布)。
+func pagLinks(p, n int) []int {
 	if n <= pagMaxLinks {
 		out := make([]int, 0, n)
 		for i := 1; i <= n; i++ {
@@ -643,7 +716,6 @@ func (g *Pagination) links() []int {
 		}
 		return out
 	}
-	p := g.page
 	switch {
 	case p <= 4:
 		// [1][2][3][4][5][…][n]
@@ -654,6 +726,30 @@ func (g *Pagination) links() []int {
 	default:
 		// [1][…][p-1][p][p+1][…][n]
 		return []int{1, 0, p - 1, p, p + 1, 0, n}
+	}
+}
+
+// pagCompactLinks 是紧凑形态的 5 槽折叠(对应 antd showLessItems: 5 页码减到 3 个):
+// 靠前 [1][2][3][…][n] / 靠后 [1][…][n-2][n-1][n] / 中段 [1][…][p][…][n],
+// 页数 > 5 时恒为 5 槽, 槽位数恒定 → 整行宽度与条目位置不随页码跳。
+func pagCompactLinks(p, n int) []int {
+	if n <= pagCompactMaxLinks {
+		out := make([]int, 0, n)
+		for i := 1; i <= n; i++ {
+			out = append(out, i)
+		}
+		return out
+	}
+	switch {
+	case p <= 3:
+		// [1][2][3][…][n]
+		return []int{1, 2, 3, 0, n}
+	case p >= n-2:
+		// [1][…][n-2][n-1][n]
+		return []int{1, 0, n - 2, n - 1, n}
+	default:
+		// [1][…][p][…][n]
+		return []int{1, 0, p, 0, n}
 	}
 }
 
@@ -708,8 +804,9 @@ func (g *Pagination) build(origin xc.RECT) {
 	}
 	g.refresh()
 	g.items = append(g.items[:0], g.sequence()...)
+	sp := pagSpecOf(g.size)
 
-	// 宽度: 页码/省略号是 32 方形, 上一页/下一页 = 内边距 + 图标 + 间距 + 文字 + 内边距
+	// 宽度: 页码/省略号是尺寸档方形, 上一页/下一页 = 内边距 + 图标 + 间距 + 文字 + 内边距
 	prevW, nextW := g.prevW, g.nextW
 	if g.hideText {
 		prevW, nextW = 0, 0
@@ -717,36 +814,33 @@ func (g *Pagination) build(origin xc.RECT) {
 	widths := make([]int32, len(g.items))
 	content := pagGap * int32(len(g.items)-1)
 	for i := range g.items {
-		w := pagLinkH
+		w := sp.linkH
 		switch g.items[i].kind {
 		case pagPrev:
-			w = pagPadOuter + pagIcon + prevW + pagPadInner
+			w = sp.padOuter + sp.icon + prevW + sp.padInner
 			if prevW > 0 {
-				w += pagIconGap
+				w += sp.iconGap
 			}
 			if g.hideText {
-				w = pagIconOnlyW
+				w = sp.linkH // 隐藏文字只剩方形链接(同默认档 32 方块)
 			}
 		case pagNext:
-			w = pagPadInner + nextW + pagIcon + pagPadOuter
+			w = sp.padInner + nextW + sp.icon + sp.padOuter
 			if nextW > 0 {
-				w += pagIconGap
+				w += sp.iconGap
 			}
 			if g.hideText {
-				w = pagIconOnlyW
+				w = sp.linkH
 			}
 		}
 		widths[i] = w
 		content += w
 	}
 
-	// 定位: 内容整体水平居中(justify-center), 垂直居中
-	itemH := pagLinkH + pagPressShift
+	// 定位: 按对齐方式摆放内容(默认居中), 垂直居中
+	itemH := sp.linkH + sp.pressShift
 	h := origin.Bottom - origin.Top
-	x := origin.Left + (origin.Right-origin.Left-content)/2
-	if x < origin.Left {
-		x = origin.Left // 放不下时左对齐(窄容器)
-	}
+	x := pagContentX(origin.Left, origin.Right-origin.Left, content, g.align)
 	y := origin.Top + (h-itemH)/2
 	for i := range g.items {
 		g.items[i].rc = xc.RECT{Left: x, Top: y, Right: x + widths[i], Bottom: y + itemH}
@@ -754,6 +848,24 @@ func (g *Pagination) build(origin xc.RECT) {
 	}
 
 	g.normalizeFocus()
+}
+
+// pagContentX 返回链接条内容在容器内的起点: 按 align 取左 / 居中 / 靠右,
+// 窄容器放不下时夹到左缘(左对齐兜底, 不裁条目)。
+func pagContentX(left, width, content int32, align PaginationAlign) int32 {
+	var x int32
+	switch align {
+	case PaginationAlignStart:
+		x = left
+	case PaginationAlignEnd:
+		x = left + width - content
+	default:
+		x = left + (width-content)/2
+	}
+	if x < left {
+		x = left
+	}
+	return x
 }
 
 // normalizeFocus 在条目表重建后收敛焦点下标: 页码变化的折叠可能让它越界, 或者
@@ -764,9 +876,9 @@ func (g *Pagination) normalizeFocus() {
 	}
 }
 
-// refresh 在字体变化时重新量上一页/下一页的文字宽度。
+// refresh 在字体变化时重新量上一页/下一页的文字宽度(按尺寸档字体: default = 主题字体, sm = 13)。
 func (g *Pagination) refresh() {
-	f := xui.FontHandle(xui.Current().FontDefault) // 链接文字 = text-sm = 主题字体
+	f := pagSpecOf(g.size).fontHandle(xui.Current())
 	if f == g.wFont {
 		return
 	}
@@ -818,7 +930,8 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	g.build(p.Rc)
-	fontH := xui.FontHandle(t.FontDefault)
+	sp := pagSpecOf(g.size)
+	fontH := sp.fontHandle(t)
 	if fontH != 0 {
 		p.Draw.SetFont(fontH)
 	}
@@ -842,27 +955,27 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		// 位移(1 逻辑像素在 150% DPI 下会被取整成 1 或 2 物理像素, 文字与图标各自
 		// 取整相位不同, 会显得没一起动, 见 button.go 的 shellPressShift / DESIGN 88)。
 		baseShell := it.rc
-		baseShell.Bottom -= pagPressShift
+		baseShell.Bottom -= sp.pressShift
 		shell := baseShell
 		contentDy := int32(0)
 		if i == g.pressed && !g.disabled {
-			shell.Top += pagPressShift
-			shell.Bottom += pagPressShift
+			shell.Top += sp.pressShift
+			shell.Bottom += sp.pressShift
 			contentDy = shellPressShift(p, baseShell, shell)
 		}
 
 		// 焦点项: 先铺 3px 环带, 内芯再铺回宿主底色(同 Button 的画法), 本体视觉
 		// 画在内芯上 —— 直接整块铺环色会盖掉条目自己的底色/描边。
+		radius := sp.radius(t)
 		bgRc := shell
 		if focusedByKey && i == g.focus {
-			p.FillRound(&shell, t.Ring.WithAlpha(128), t.RadiusLg())
+			p.FillRound(&shell, t.Ring.WithAlpha(128), radius)
 			inner := pagInset(shell, 3)
 			if inner.Right-inner.Left > 4 && inner.Bottom-inner.Top > 4 {
-				p.FillRound(&inner, t.Card, t.RadiusLg()-3)
+				p.FillRound(&inner, t.Card, radius-3)
 				bgRc = inner
 			}
 		}
-		radius := t.RadiusLg()
 		if bgRc != shell {
 			radius -= 3
 		}
@@ -870,7 +983,7 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		switch it.kind {
 		case pagEllipsis:
 			// size-8 + more-horizontal(muted-foreground), 无悬停反馈
-			g.drawIcon(p, icons.IconMoreHorizontal, baseShell, ellipCol, contentDy)
+			g.drawIcon(p, icons.IconMoreHorizontal, baseShell, sp.icon, ellipCol, contentDy)
 
 		case pagPage:
 			if it.page == g.page {
@@ -888,7 +1001,7 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 					p.FillRound(&bgRc, bg, radius)
 				}
 			}
-			g.drawText(p, strconv.Itoa(it.page), baseShell, fg, xcc.TextAlignFlag_Center, pagPadIn, contentDy)
+			g.drawText(p, strconv.Itoa(it.page), baseShell, fg, xcc.TextAlignFlag_Center, sp.padIn, contentDy)
 
 		case pagPrev, pagNext:
 			dis := (it.kind == pagPrev && g.page <= 1) || (it.kind == pagNext && g.page >= pages)
@@ -906,18 +1019,18 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 			midX := (baseShell.Left + baseShell.Right) / 2
 			if it.kind == pagPrev {
 				iconRc := xc.RECT{
-					Left:   baseShell.Left + pagPadOuter,
-					Top:    midY - pagIcon/2,
-					Right:  baseShell.Left + pagPadOuter + pagIcon,
-					Bottom: midY + pagIcon/2,
+					Left:   baseShell.Left + sp.padOuter,
+					Top:    midY - sp.icon/2,
+					Right:  baseShell.Left + sp.padOuter + sp.icon,
+					Bottom: midY + sp.icon/2,
 				}
 				if g.hideText {
 					// 只留 chevron: 图标在整个链接里居中(而不是贴左)
 					iconRc = xc.RECT{
-						Left:   midX - pagIcon/2,
-						Top:    midY - pagIcon/2,
-						Right:  midX + pagIcon/2,
-						Bottom: midY + pagIcon/2,
+						Left:   midX - sp.icon/2,
+						Top:    midY - sp.icon/2,
+						Right:  midX + sp.icon/2,
+						Bottom: midY + sp.icon/2,
 					}
 				}
 				p.IconRotatedOffset(icons.IconChevronLeft, &iconRc, col, 2, 0, 0, contentDy)
@@ -925,7 +1038,7 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 				// (尾部留给 pr-1.5 的余量, 文字左对齐所以观感不变)
 				if !g.hideText { // 只留 chevron 时不能画文字: 退化的矩形会留下一条竖线残影
 					textRc := xc.RECT{
-						Left:   iconRc.Right + pagIconGap,
+						Left:   iconRc.Right + sp.iconGap,
 						Top:    baseShell.Top,
 						Right:  baseShell.Right,
 						Bottom: baseShell.Bottom,
@@ -934,17 +1047,17 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 				}
 			} else {
 				iconRc := xc.RECT{
-					Left:   baseShell.Right - pagPadOuter - pagIcon,
-					Top:    midY - pagIcon/2,
-					Right:  baseShell.Right - pagPadOuter,
-					Bottom: midY + pagIcon/2,
+					Left:   baseShell.Right - sp.padOuter - sp.icon,
+					Top:    midY - sp.icon/2,
+					Right:  baseShell.Right - sp.padOuter,
+					Bottom: midY + sp.icon/2,
 				}
 				if g.hideText {
 					iconRc = xc.RECT{
-						Left:   midX - pagIcon/2,
-						Top:    midY - pagIcon/2,
-						Right:  midX + pagIcon/2,
-						Bottom: midY + pagIcon/2,
+						Left:   midX - sp.icon/2,
+						Top:    midY - sp.icon/2,
+						Right:  midX + sp.icon/2,
+						Bottom: midY + sp.icon/2,
 					}
 				}
 				p.IconRotatedOffset(icons.IconChevronRight, &iconRc, col, 2, 0, 0, contentDy)
@@ -953,7 +1066,7 @@ func (g *Pagination) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 					textRc := xc.RECT{
 						Left:   baseShell.Left,
 						Top:    baseShell.Top,
-						Right:  iconRc.Left - pagIconGap,
+						Right:  iconRc.Left - sp.iconGap,
 						Bottom: baseShell.Bottom,
 					}
 					g.drawText(p, g.nextText, textRc, col, xcc.TextAlignFlag_Right, 0, contentDy)
@@ -1000,14 +1113,14 @@ func (g *Pagination) drawText(p *xui.Painter, text string, rc xc.RECT, color xui
 }
 
 // drawIcon 在 rc 内居中绘制一枚 size-4 图标, dy 语义同 drawText(物理像素)。
-func (g *Pagination) drawIcon(p *xui.Painter, path string, rc xc.RECT, color xui.Color, dy int32) {
+func (g *Pagination) drawIcon(p *xui.Painter, path string, rc xc.RECT, size int32, color xui.Color, dy int32) {
 	midX := (rc.Left + rc.Right) / 2
 	midY := (rc.Top + rc.Bottom) / 2
 	iconRc := xc.RECT{
-		Left:   midX - pagIcon/2,
-		Top:    midY - pagIcon/2,
-		Right:  midX + pagIcon/2,
-		Bottom: midY + pagIcon/2,
+		Left:   midX - size/2,
+		Top:    midY - size/2,
+		Right:  midX + size/2,
+		Bottom: midY + size/2,
 	}
 	p.IconRotatedOffset(path, &iconRc, color, 2, 0, 0, dy)
 }

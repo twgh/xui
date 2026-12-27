@@ -156,7 +156,7 @@
       "deps": []
     },
     "pagination": {
-      "files": ["pagination.go", "textopt.go", "press.go", "cursor.go"],
+      "files": ["pagination.go", "select_model.go", "textopt.go", "press.go", "cursor.go"],
       "deps": []
     },
     "steps": {
