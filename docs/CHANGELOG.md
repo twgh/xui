@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Dropdown 台账落地: 探针确认原生菜单不可保持打开 + demo 菜单对照示例(2026-12-28)**:
+  - **探针结论(批次 B)**: 原生菜单选择事件 `XWM_MENU_SELECT`(0x700d) 在 `XWM_MENU_EXIT` 与 `XMenu_Popup` 返回之后才异步派发到宿主窗口; 在 `Menu_Select` 回调里设 `*pbHandled = true` / 返回 1 / -1 都发生在菜单已关闭之后, 无法阻止关闭; xcgui 也无 keep-open API → 台账 DD12 受控保持打开 / `selectable && multiple` 点击不关层 / `onOpenChange` 的 `source` 定为不做(常驻命令面板用 `popover`), 另发现弹出后立刻销毁宿主窗口会丢掉选择回调; 记入 DESIGN 第八节 239.
+  - **demo 导航1(批次 C)**: 新增「下拉菜单 · 对照示例」卡 —— 12 向定位按钮(Side × Align)、分裂按钮(ButtonGroup + 主按钮 + 图标触发钮 + primary loading 态)、可选菜单(Check 多选 / Radio 单选组 / 禁用子菜单)、状态 Label 显示最近菜单操作; `showDemoMenu` 补禁用子菜单条目.
+  - **台账 / 文档**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 第九节 DD12 → 不做、组件状态 → 已落地、9.7 / 9.8 / 9.9 同步探针结论与示例; [DESIGN.md](DESIGN.md) 第八节索引 + [DESIGN-PITFALLS.md](DESIGN-PITFALLS.md) 第 239 条; `menu.go` 的 `popup` 补一条注释说明条目回调在关闭通知之后异步到达.
+  - **验收**: `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo `-ldflags="-s -w -H windowsgui" -trimpath` 构建并实机(150% DPI)截图核对: 新卡 12 向按钮两行不溢出、分裂按钮 normal + loading 并排、可选菜单按钮可用; 点 `bottomLeft` 在下左弹出, 点「菜单项 A」后状态 Label 更新为「最近菜单操作: 定位 bottomLeft / A」.
+
 - ✅ **Pagination / DataTable 补齐 antd 台账批次 B: 尺寸档 / 对齐 / 紧凑槽位 / 改每页行数保留位置(2026-12-27)**:
   - **新增 API**: `Pagination`: `WithPaginationSize(SelectSize)`(只取 default 32 / sm 28, sm 文字 13 / 图标间距 4 / 上一页下一页内边距 5、8 / 圆角 `min(--radius-md, 12)` / 隐藏文字仍是方形)、`WithPaginationAlign(PaginationAlignCenter/Start/End)`、`WithPaginationCompact()`(页数 > 5 时折叠 7 槽 → 恒定 5 槽: 靠前 `[1][2][3][…][n]` / 靠后 `[1][…][n-2][n-1][n]` / 中段 `[1][…][p][…][n]`); `DataTable` 页脚: `WithDataTableKeepPageOnResize(on ...bool)`(默认关; 改每页行数按旧页首行 `(page*oldSize)/newSize` 换算新页码并夹取).
   - **实现**: Pagination 几何常量收成按尺寸档取值的 `pagSpec`(链接高 / 内距 / 图标 / 间距 / 按下预留 / 圆角 / 字体), `build` / `onPaint` / `refresh`(量宽字体) / `refreshHidden` 统一按规格计算; 内容起点抽成 `pagContentX`(对齐 + 窄容器夹左缘); 折叠序列抽成 `pagLinks`(7 槽) / `pagCompactLinks`(5 槽) 纯函数; `DataTable.SetPageSize` 开启保位时先 `dataKeepPage` 换算再 `apply(false)`(仍夹取有效页, 排序 / 筛选照旧回首页).

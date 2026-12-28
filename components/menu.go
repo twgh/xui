@@ -481,6 +481,8 @@ func (m *Menu) popup(hWindow int) {
 	m.notifyOpenChange(true) // 弹出前通知, 回调里可先把触发区置成展开态并重绘
 	m.m.Popup(xc.XWnd_GetHWND(hWindow), m.anchor.Left, m.anchor.Bottom+gap, 0,
 		xcc.Menu_Popup_Position_Left_Top)
+	// 选择通知(XWM_MENU_SELECT)在 Popup 返回之后才异步派发到宿主窗口(见 DESIGN 第八节 239):
+	// 这里先发关闭通知, 条目回调 dispatch 随后在消息循环里执行; 调用方别在弹出同一栈帧里销毁宿主窗口。
 	m.notifyOpenChange(false) // Popup 阻塞, 返回即已关闭
 }
 

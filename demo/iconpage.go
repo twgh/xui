@@ -299,6 +299,9 @@ func showDemoMenu(hEle int) {
 		s.Item("刷新", ui.MenuShortcut("F5"))
 		s.Item("另存为", ui.MenuShortcut("Ctrl+Shift+S"))
 	})
+	m.Sub("禁用的子菜单", func(s *ui.Menu) {
+		s.Item("不可展开的子项")
+	}, ui.MenuDisabled())
 	m.Separator()
 	m.Item("删除项目", ui.MenuDestructive())
 	m.Item("灰掉的选项", ui.MenuDisabled())
