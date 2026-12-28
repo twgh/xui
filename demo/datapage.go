@@ -145,3 +145,28 @@ func buildDataPage(body *widget.LayoutEle) {
 		fmt.Printf("勾选: %s = %v (共 %d 项)\n", demoTree.ItemText(id), checked, len(demoTree.CheckedKeys()))
 	})
 }
+
+// buildDemoTree 填充演示树(文件树形态, 与 shadcn App.tsx 对照卡同构), 返回默认选中项。
+func buildDemoTree(t *ui.Tree) int32 {
+	src := t.AddRoot("src")
+	comp := t.AddChild(src, "components")
+	button := t.AddChild(comp, "button.go")
+	t.AddChild(comp, "table.go")
+	treeItem := t.AddChild(comp, "tree.go")
+	demo := t.AddChild(src, "demo")
+	t.AddChild(demo, "main.go")
+	t.AddChild(src, "go.mod")
+	docs := t.AddRoot("docs")
+	t.AddChild(docs, "DESIGN.md")
+	t.AddChild(docs, "DESIGN-PITFALLS.md")
+	t.AddChild(docs, "HANDOFF.md")
+	t.AddChild(docs, "CHANGELOG.md")
+	readme := t.AddRoot("README.md")
+	// 一棵勾选了一半的树: 叶子勾一个 → components / src 自动半选; 根级叶子单独全选
+	t.SetChecked(button, true)
+	t.SetChecked(readme, true)
+	t.Expand(comp, true)
+	t.Expand(src, true)
+	t.Select(treeItem)
+	return treeItem
+}

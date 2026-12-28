@@ -1798,3 +1798,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 条目结果用 `MenuOnSelect` / `MenuOnCheck` / `MenuOnRadioGroupChange` 承接, 不要假设它发生在 `PopupAtElement` 那一行返回之前; `OnOpenChange(false)` 早于条目回调, 弹层返回后立刻恢复触发区展开态没问题; 不要在弹出同一栈帧里关闭宿主窗口或销毁回调依赖的状态(异步消息随窗口销毁丢失); antd 式受控保持打开 / 点击条目不关闭因此做不到, 常驻面板改用 `popover`。
      - **实测**: 探针(真实点按钮弹出 → 点条目)在各模式日志一致: `exit → Popup returned → host msg=0x700d → SELECT id=1`; `pbHandled=true` / `return 1` / 两者并用 / `return -1` 关闭行为都不变; demo 导航1 对照卡点击「菜单项 A」后状态 Label 异步更新为 `定位 bottomLeft / A`。
 
+240. **原生菜单禁用子菜单项仍会悬停展开子项: 禁用子菜单的后代不能 `AddItem` 进原生菜单**(`menu.go` 的 `underDisabledSub` / `build` / `applyItemWidths`):
+     - **现象**: `m.Sub("禁用", build, ui.MenuDisabled())` 给触发项加了 `Menu_Item_Flag_Disable`, 自绘灰显正常, 但鼠标悬停仍会弹出子菜单、子项可点(子菜单里出现"不可展开的子项")。
+     - **根因**: xcgui 原生菜单只按 `Disable` 标志拦截点击, 不拦截带子项的条目的悬停展开; `Sub()` 构建时子条目已经挂在它的 ID 下并被 `AddItem` 进原生菜单。
+     - **修法**: `Menu.underDisabledSub(it)` 沿 `parent` 链判断条目是否位于 `disabled` 的 `Sub`(或 `SetDisabled(true)` 整菜单)后代里, `build` 与 `applyItemWidths` 跳过这些条目(含子菜单里的分隔栏 / 嵌套子菜单) —— 原生菜单里该 Sub 没有子项就不会展开; 触发项本身仍以禁用态保留(箭头照画), 普通可用子菜单不受影响。
+     - **实测**: 单测 `TestMenuUnderDisabledSub` 覆盖禁用子菜单后代 / 嵌套子菜单 / 整菜单禁用; demo 导航1「可选菜单」的「高级选项(禁用子菜单)」灰显完整, 悬停 1.1s 不再弹出子菜单(150% DPI 截图核对)。
+

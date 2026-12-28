@@ -62,3 +62,39 @@ func TestMenuOnOpenChange(t *testing.T) {
 		t.Fatalf("OnOpenChange 收到 %v, want [true false]", got)
 	}
 }
+
+func TestMenuUnderDisabledSub(t *testing.T) {
+	m := NewMenu()
+	m.Sub("可用", func(s *Menu) { // 1
+		s.Item("子项")                   // 2
+		s.Sub("可用嵌套", func(ss *Menu) { // 3
+			ss.Item("孙项") // 4
+		})
+	})
+	m.Sub("禁用", func(s *Menu) { // 5
+		s.Item("不可展开的子项")            // 6
+		s.Separator()                // 7
+		s.Sub("嵌套", func(ss *Menu) { // 8
+			ss.Item("孙项") // 9
+		})
+	}, MenuDisabled())
+
+	hidden := func(ids ...int32) {
+		t.Helper()
+		want := map[int32]bool{}
+		for _, id := range ids {
+			want[id] = true
+		}
+		for id := int32(1); id <= 9; id++ {
+			if got := m.underDisabledSub(m.byID[id]); got != want[id] {
+				t.Errorf("underDisabledSub(item %d=%q) = %v, want %v", id, m.byID[id].text, got, want[id])
+			}
+		}
+	}
+	// 禁用子菜单本身仍要显示(只是禁用态), 其后代(含分隔栏 / 嵌套子菜单的条目)不进原生菜单
+	hidden(6, 7, 8, 9)
+
+	// 整菜单禁用时, 所有子菜单的后代都不可展开, 顶层子菜单触发项本身仍保留
+	m.SetDisabled(true)
+	hidden(2, 3, 4, 6, 7, 8, 9)
+}

@@ -912,6 +912,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **237** 刻度短线要夹进轨道两端并向轨道内叠 1px、与轨道同走 XDraw `FillRound`(`sliderTickRect`): 值在 min / max 的刻度 `[pos, pos+1]` 会整条落在轨道端点外, 胶囊轨道的圆角又向内收, 不处理就会悬空留楔形白缝; D2D `FillRectColorF` 与 XDraw `FillRound` 在非整数 DPI 下取整不同, 混用会出现 1~2px 错位
 - **238** 刻度短线要以步进点中心为轴对称画 2px、先于轨道画并伸到轨道中线, 轨道两端落在刻度线外缘(`trackDrawRect` 外扩 1px, 值轴与刻度 / 圆点 / 滑块中心不动), 步进点按 antd 的 8px 描边圆点画且后画(`sliderTickRect` / `trackDrawRect` / `paintDots` / `onPaint`): 1px 宽的 `[pos, pos+1]` 中心偏右半逻辑像素, 150% DPI 取整后压在圆点右缘, 2px 宽 `[pos-1, pos+1]` 才在任意 DPI 下同心; 短线只叠 1px 够不到胶囊圆角(端点刻度悬空留白缝), 画到中线并让轨道盖住落在轨道内的部分; 圆点 = 8px 描边色实心圆 + 4px 内芯(Card 填充, 激活 Ring / 未激活 Border 描边), 圆点在轨道之后画, 盖住短线靠近圆点的一段
 - **239** 原生菜单选择事件在 `XMenu_Popup` 返回之后才异步派发(`XWM_MENU_EXIT → Popup 返回 → 0x700d XWM_MENU_SELECT`): 回调里 `pbHandled` / 返回值拦不住关闭(keep-open 做不到), 弹出同一栈帧里立刻销毁宿主窗口或相关状态会丢掉 `MenuOnSelect` 回调
+- **240** 原生菜单给子菜单触发项加 `Menu_Item_Flag_Disable` 只拦点击、仍会悬停展开: 禁用子菜单(含整菜单禁用)的后代必须在 `build` / `applyItemWidths` 跳过不 `AddItem`, 触发项本身保留禁用态
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

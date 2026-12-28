@@ -543,6 +543,23 @@ func (m *Menu) scheduleHighlightClear(id int32) {
 	})
 }
 
+// underDisabledSub 报告条目是否位于禁用子菜单(或整菜单禁用)的后代里。
+// 原生菜单给子菜单触发项加 Menu_Item_Flag_Disable 后仍会响应悬停展开(实测),
+// 所以禁用子菜单的后代不会 AddItem 进原生菜单 —— 从源头上让它不可展开。
+func (m *Menu) underDisabledSub(it *menuItem) bool {
+	for pid := it.parent; pid != 0; {
+		p := m.byID[pid]
+		if p == nil {
+			return false
+		}
+		if p.kind == menuKindSub && (p.disabled || m.disabledAll) {
+			return true
+		}
+		pid = p.parent
+	}
+	return false
+}
+
 // build 创建原生菜单并同步条目。
 // 快捷键拼进文本("\t" 分隔): 原生按整串计算自适应宽度并为快捷键预留区域
 // (探针实测 NShortcutKeyWidth=37), 绘制时再拆开分别渲染。
@@ -557,6 +574,9 @@ func (m *Menu) build(hWindow int) *widget.Menu {
 	menu.EnableDrawBackground(true)
 	menu.EnableDrawItem(true)
 	for _, it := range m.items {
+		if m.underDisabledSub(it) {
+			continue
+		}
 		text := it.text
 		if it.shortcut != "" {
 			text += "\t" + it.shortcut
@@ -626,7 +646,7 @@ func (m *Menu) applyItemWidths(menu *widget.Menu) {
 	fixedW := m.menuTargetWidth() - menuWidthOverhead
 	seen := map[int32]bool{}
 	for _, it := range m.items {
-		if it.kind == menuKindSeparator {
+		if it.kind == menuKindSeparator || m.underDisabledSub(it) {
 			continue
 		}
 		first := !seen[it.parent]

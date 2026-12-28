@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **demo 菜单示例归位 + 禁用子菜单不可展开 + 可选菜单文案不再截断(2026-12-28)**:
+  - **文件归属**: `iconpage.go` 只留图标页(`buildIconPage` / tile / 筛选分页); `buildDemoTree` 移到 `datapage.go`; 菜单状态与 `showDemoMenu` / `contextTrigger` / `showDemoContextMenu` 移到 `nav1page.go`(原本分错文件, 图标页未用到).
+  - **禁用子菜单**: `components/menu.go` 新增 `underDisabledSub`, `build` / `applyItemWidths` 跳过禁用 `Sub`(含 `SetDisabled(true)` 整菜单)的后代(嵌套子菜单与分隔栏一并跳过) —— 原生菜单只拦点击、不拦悬停展开, 之前给触发项加 `Menu_Item_Flag_Disable` 仍能展开子项; 触发项本身仍保留禁用态与箭头. 记入 DESIGN 第八节 240; 单测 `TestMenuUnderDisabledSub`.
+  - **文案截断**: 导航1「可选菜单」宽 176 放不下 `高级选项(禁用子菜单)` + 右侧 24px 箭头位, 文字被硬裁剪成缺右括号; 改为 `Width(224)` 后完整显示(超宽文本硬裁剪是 shadcn 口径, 组件行为不变).
+  - **验收**: `gofmt` 无差异, `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 实机 150% DPI 截图: 菜单完整显示「高级选项(禁用子菜单) ›」, 悬停 1.1s 无子菜单弹出.
+
 - ✅ **antd Dropdown 台账落地: 探针确认原生菜单不可保持打开 + demo 菜单对照示例(2026-12-28)**:
   - **探针结论(批次 B)**: 原生菜单选择事件 `XWM_MENU_SELECT`(0x700d) 在 `XWM_MENU_EXIT` 与 `XMenu_Popup` 返回之后才异步派发到宿主窗口; 在 `Menu_Select` 回调里设 `*pbHandled = true` / 返回 1 / -1 都发生在菜单已关闭之后, 无法阻止关闭; xcgui 也无 keep-open API → 台账 DD12 受控保持打开 / `selectable && multiple` 点击不关层 / `onOpenChange` 的 `source` 定为不做(常驻命令面板用 `popover`), 另发现弹出后立刻销毁宿主窗口会丢掉选择回调; 记入 DESIGN 第八节 239.
   - **demo 导航1(批次 C)**: 新增「下拉菜单 · 对照示例」卡 —— 12 向定位按钮(Side × Align)、分裂按钮(ButtonGroup + 主按钮 + 图标触发钮 + primary loading 态)、可选菜单(Check 多选 / Radio 单选组 / 禁用子菜单)、状态 Label 显示最近菜单操作; `showDemoMenu` 补禁用子菜单条目.
