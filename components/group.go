@@ -146,7 +146,7 @@ func repaintResize(hEle int, oldRc xc.RECT) {
 // 缩小(与第八节 200 的缩小残影同源, 触发源是文字而不是尺寸档)。矩形没变就不重绘 —— 定宽
 // 布局槽里的标签改文字是高频操作, 每次都整窗重绘没有必要。
 func repaintTextBounds(hEle int, change func()) {
-	if hEle == 0 || change == nil {
+	if hEle == 0 || change == nil || !xc.XC_IsHXCGUI(hEle, xcc.XC_ELE) {
 		return
 	}
 	var oldRc xc.RECT
@@ -158,7 +158,7 @@ func repaintTextBounds(hEle int, change func()) {
 // repaintUnionWith 元素矩形变了就整窗重绘一次(见 repaintResize 的说明: 兄弟也会移动,
 // 只刷新旧矩形并集擦不干净)。
 func repaintUnionWith(hEle int, oldRc xc.RECT) {
-	if hEle == 0 {
+	if hEle == 0 || !xc.XC_IsHXCGUI(hEle, xcc.XC_ELE) {
 		return
 	}
 	var newRc xc.RECT

@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **DataTable 新增行双击回调与视图行下标 + Label / Group 句柄预检(2026-12-29)**:
+  - **datatable.go**: 新增 `OnRowDoubleClick(fn func(row int))`(回调给原始数据行下标, 不受翻页/排序影响)与 `ViewRows() []int`(当前筛选/排序后的原始行下标副本); 原来分开的「勾选框双击切换」与「双击进入单元格编辑」两个 `LButtonDBClick` 处理器合并为一个: 勾选框列双击只切换勾选, 可编辑列双击优先进编辑, 其余命中行触发 `OnRowDoubleClick`.
+  - **label.go / group.go**: `Label.SetText` 与 `repaintTextBounds` / `repaintUnionWith` 增加 `XC_IsHXCGUI(hEle, XC_ELE)` 句柄有效性预检(失效直接跳过, 不再调 `XEle_GetWndClientRect`); 不改视觉 / 接口.
+  - **验收**: 新增 `TestDataTableViewRowsAndDoubleClick`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿.
+
 - ✅ **antd Menu 台账批次 C 落地: 横向溢出折叠(省略号) + MaxWidth 上限(2026-12-29)**:
   - **menubar**: 新增 `WithMenubarMaxWidth(px)` / `SetMaxWidth(px)` / `MaxWidth()`; 超宽时末尾放不下的顶级菜单隐藏并出现末尾省略号触发钮(固定 lucide `Ellipsis`, sm ghost 28×28); 省略号面板把每个被收起菜单作子菜单条目并递归镜像源视图(共享 `menuItem`, 勾选 / 单选 / 回调状态同步, 子菜单最小宽 128 / 重叠 4px); 省略号槽参与 `←→` / 焦点 / 禁用与 `OnOpenChange`.
   - **navigation-menu**: `NewNavigationMenu` 加可选 opts + `WithNavigationMenuMaxWidth(px)` / `SetMaxWidth(px)` / `MaxWidth()`; 超宽时末尾顶级项隐藏(布局跳过 + 焦点跳过), 省略号触发钮 36×36 `Ellipsis` 16; 溢出面板列被收起项(当前页 `bg-muted/50` / 悬停 `muted` / 禁用 50%), 链接点击回调并收起, 菜单项在省略号下方打开共享视口(`panelAnchorHandle`), 上下键 / Home / End / Enter / Esc / ←→ 行导航; 非激活弹层行悬停走 `watchTick` 光标轮询.

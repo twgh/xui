@@ -239,6 +239,9 @@ func (l *Label) SetAutoWrap() *Label {
 // 原生按钮在 cx=0(自适应宽)时会按新文字自撑宽度, 文字变短当场缩小 —— 只重绘新矩形会把
 // 旧宽度的那一截留在画布上(同第八节 200 的缩小残影), 所以这里重绘"新旧矩形并集"。
 func (l *Label) SetText(name string) *widget.Button {
+	if l == nil || l.Button == nil || !xc.XC_IsHXCGUI(l.Handle, xcc.XC_ELE) {
+		return nil
+	}
 	var b *widget.Button
 	repaintTextBounds(l.Handle, func() { b = l.Button.SetText(name) })
 	// 等宽标签(Fill / Fixed 宽)与嵌套在 ScrollArea(LayoutFrame 子窗)里的标签: 文本

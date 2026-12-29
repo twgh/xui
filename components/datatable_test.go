@@ -319,3 +319,30 @@ func TestDataTableKeepPageOption(t *testing.T) {
 		t.Fatal("WithDataTableKeepPageOnResize(false) must disable")
 	}
 }
+
+func TestDataTableViewRowsAndDoubleClick(t *testing.T) {
+	d := &DataTable{view: []int{3, 1, 2}}
+	got := d.ViewRows()
+	if len(got) != 3 || got[0] != 3 || got[1] != 1 || got[2] != 2 {
+		t.Fatalf("ViewRows() = %v, want [3 1 2]", got)
+	}
+	got[0] = 99 // 返回副本, 改它不能改到 d.view
+	if d.view[0] != 3 {
+		t.Fatal("ViewRows should return a copy")
+	}
+	var nilD *DataTable
+	if nilD.ViewRows() != nil {
+		t.Fatal("nil DataTable ViewRows() should be nil")
+	}
+	called := -1
+	if ret := d.OnRowDoubleClick(func(row int) { called = row }); ret != d {
+		t.Fatal("OnRowDoubleClick should return the DataTable")
+	}
+	if d.onRowDbl == nil {
+		t.Fatal("OnRowDoubleClick should set onRowDbl")
+	}
+	d.onRowDbl(2)
+	if called != 2 {
+		t.Fatalf("onRowDbl called with %d, want 2", called)
+	}
+}

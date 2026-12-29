@@ -373,6 +373,7 @@ type DataTable struct {
 	onPage     func(page int)
 	onFilter   func(text string)
 	onRow      func(row int)
+	onRowDbl   func(row int)
 	onCell     func(row, col int)
 	onCellAt   func(row, col int, cell xc.RECT, x, y int32)
 	onSel      func(rows []int)
@@ -819,22 +820,34 @@ func (d *DataTable) buildTable() {
 		return 0
 	})
 
-	// 双击勾选框 = 两次点击: List 把第二次按下并进 LButtonDBClick(不再单独发
-	// LButtonDown), 这里补一次切换并吞掉消息, 否则只响应第一次(同 Tree 勾选框)。
+	// 行双击: 勾选框列补一次切换并吞掉(否则只响应第一次, 同 Tree 勾选框);
+	// 可编辑单元格进编辑; 其余交给 OnRowDoubleClick。List 把第二次按下并进
+	// LButtonDBClick, 不再单独发 LButtonDown。
 	d.table.AddEvent_LButtonDBClick(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-		if !d.selectOn || pPt == nil {
+		if pPt == nil {
 			return 0
 		}
 		var row, sub int32
-		if !d.table.HitTestOffset(pPt, &row, &sub) || sub != 0 {
+		hit := d.table.HitTestOffset(pPt, &row, &sub)
+		if hit && d.selectOn && sub == 0 {
+			raw := d.rawRow(row)
+			if raw >= 0 {
+				*pbHandled = true
+				d.toggleRowSelected(raw)
+			}
 			return 0
 		}
-		raw := d.rawRow(row)
-		if raw < 0 {
+		if d.editEnabled && d.beginCellEdit(pPt) {
+			*pbHandled = true
 			return 0
 		}
-		*pbHandled = true // 别让这次双击落到单元格编辑 / 原生默认双击
-		d.toggleRowSelected(raw)
+		if hit && d.onRowDbl != nil {
+			raw := d.rawRow(row)
+			if raw >= 0 {
+				*pbHandled = true
+				d.onRowDbl(raw)
+			}
+		}
 		return 0
 	})
 
@@ -853,13 +866,8 @@ func (d *DataTable) buildTable() {
 
 	if d.editEnabled {
 		// 文本列双击才进编辑: 单击仍走 OnRowClick / OnCellClick(与 shadcn 的"点行选行"
-		// 不冲突); 固定选项列的单击由 LButtonDown 接管为选择菜单。
-		d.table.AddEvent_LButtonDBClick(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-			if d.beginCellEdit(pPt) {
-				*pbHandled = true
-			}
-			return 0
-		})
+		// 不冲突); 固定选项列的单击由 LButtonDown 接管为选择菜单。双击统一由上面的
+		// LButtonDBClick 处理器路由(勾选框切换 → 可编辑列进编辑 → OnRowDoubleClick)。
 		// 滚动(滚轮 / 拖滚动条 / 键盘)会把行带走, 而编辑框是绝对定位的窗口子元素
 		// (不跟滚动): 先落盘再滚。挂 ScrollView 事件而不是只挂 MouseWheel。
 		d.table.AddEvent_ScrollView_Scroll_V(func(hEle int, pos int32, pbHandled *bool) int {
@@ -1288,6 +1296,21 @@ func (d *DataTable) OnFilterChange(fn func(text string)) *DataTable {
 func (d *DataTable) OnRowClick(fn func(row int)) *DataTable {
 	d.onRow = fn
 	return d
+}
+
+// OnRowDoubleClick 注册行双击回调, row 是**原始数据**的行下标(不是当前页里的下标)。
+// 双击勾选框列只切换勾选, 不会触发该回调; 开启单元格编辑时双击可编辑列优先进入编辑。
+func (d *DataTable) OnRowDoubleClick(fn func(row int)) *DataTable {
+	d.onRowDbl = fn
+	return d
+}
+
+// ViewRows 返回当前筛选/排序后的原始数据行下标(按显示顺序), 供调用方按当前显示顺序取数据。
+func (d *DataTable) ViewRows() []int {
+	if d == nil {
+		return nil
+	}
+	return append([]int(nil), d.view...)
 }
 
 // OnCellClick 注册单元格点击回调。row 是原始行下标, col 是 d.cols 下标(含隐藏列) ——
