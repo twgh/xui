@@ -34,6 +34,8 @@ const (
 	navLinkH     int32 = navLinkPd*2 + navLinkTitle + navLinkGap + navLinkTitle
 	navLinkOnlyH int32 = navLinkPd*2 + navLinkTitle
 	navSlide     int32 = 208 // 内容切换的横向滑入距离(slide-in-from-*-52 = 208)
+	navOvfW      int32 = 36  // 溢出省略号触发区宽(h-9 方形, 与触发区同高)
+	navOvfRowH   int32 = 36  // 溢出面板行高
 )
 
 // NavigationMenu 的过渡时长, 对齐 base-nova: 悬停 50ms 打开、离开 50ms 收起;
@@ -102,6 +104,16 @@ type NavigationMenu struct {
 	panel   *popoverPanel
 	content *widget.LayoutEle
 
+	maxWidth  int32         // >0: 可用宽上限; 放不下的末尾顶级项收进省略号菜单; 0 = 按内容自撑
+	ovf       *navItem      // 末尾省略号触发项(懒创建; 无溢出时隐藏)
+	ovfIdx    int           // ovf 在 items 里的下标(始终末尾); -1 = 未创建
+	ovfPanel  *popoverPanel // 溢出面板(非激活小窗, 列被收起的顶级项)
+	ovfBody   *widget.Element
+	ovfRows   []navOvfRow
+	ovfHover  int        // 溢出面板高亮行(-1 = 无)
+	ovfHidden []*navItem // 当前被收起的真实项(按原顺序; 判断隐藏集合是否变化)
+	anchor    int        // 隐藏菜单从溢出面板打开时的锚点(省略号触发钮句柄); 0 = 根容器左下方
+
 	// isOpenDelayed 对齐 radix 的 isOpenDelayed: 刚关掉后 300ms 内为 true,
 	// 此时悬停要等 200ms 才打开; 打开过一次后为 false, 悬停其它触发区立即切换。
 	isOpenDelayed bool
@@ -121,9 +133,17 @@ type NavigationMenu struct {
 type navKind int
 
 const (
-	navKindMenu navKind = iota // 带内容的菜单(chevron)
-	navKindLink                // 顶级普通链接(无弹层)
+	navKindMenu     navKind = iota // 带内容的菜单(chevron)
+	navKindLink                    // 顶级普通链接(无弹层)
+	navKindOverflow                // 横向溢出省略号(末尾; 懒创建; 有隐藏项时显示)
 )
+
+// navOvfRow 是溢出面板里的一行(局部坐标, 相对 ovfBody)。
+type navOvfRow struct {
+	idx int // 在 n.items 中的下标
+	it  *navItem
+	y   int32
+}
 
 // navItem 是一个顶级项: 触发按钮 + 它自己的内容页(仅菜单)。
 type navItem struct {
@@ -144,6 +164,7 @@ type navItem struct {
 
 	open         bool
 	active       bool // 当前页 / 所属菜单含当前页(SetActive): bg-muted/50, 悬停回 bg-muted
+	hidden       bool // 横向溢出折叠时被收进省略号菜单
 	disabled     bool
 	suppressOpen bool // ESC/Tab/点击关掉后, 指针还停在触发区上时不要被 MouseMove 立刻重开
 	chevron      float64
@@ -177,6 +198,20 @@ type NavigationMenuLink struct {
 	click  func()
 }
 
+// NavigationMenuOption 导航菜单整体配置项。
+type NavigationMenuOption func(*NavigationMenu)
+
+// WithNavigationMenuMaxWidth 设置导航菜单可用宽上限(逻辑像素): 放不下的末尾顶级项收进
+// 末尾的省略号触发菜单(等价 antd Menu 的 overflowedIndicator, 图标固定 lucide Ellipsis).
+// <=0 或不设 = 按内容自撑(默认). 运行时可用 SetMaxWidth 调整。
+func WithNavigationMenuMaxWidth(px int32) NavigationMenuOption {
+	return func(n *NavigationMenu) {
+		if px > 0 {
+			n.maxWidth = px
+		}
+	}
+}
+
 // NavigationMenuItemOption 配置顶级菜单项。
 type NavigationMenuItemOption func(*navItem)
 
@@ -200,7 +235,7 @@ func WithNavigationMenuWidth(w int32) NavigationMenuItemOption {
 
 // NewNavigationMenu 创建导航菜单。根容器宽高按触发区自撑(Fixed), 放在任意流式布局里即可;
 // 需要居中时在外面套一行容器加弹性项。
-func NewNavigationMenu(hParent int) *NavigationMenu {
+func NewNavigationMenu(hParent int, opts ...NavigationMenuOption) *NavigationMenu {
 	root := widget.NewLayoutEle(0, 0, 10, navH, hParent)
 	if root == nil {
 		return nil
@@ -218,7 +253,14 @@ func NewNavigationMenu(hParent int) *NavigationMenu {
 		hWnd:          xc.XWidget_GetHWINDOW(root.Handle),
 		root:          root,
 		open:          -1,
+		ovfIdx:        -1,
+		ovfHover:      -1,
 		isOpenDelayed: true,
+	}
+	for _, o := range opts {
+		if o != nil {
+			o(n)
+		}
 	}
 	xui.AttachWindow(root.Handle)
 	// 弹层窗口是懒创建、只隐藏不销毁的: 主窗口销毁时必须一起销毁, 否则消息循环
@@ -263,7 +305,13 @@ func NewNavigationMenu(hParent int) *NavigationMenu {
 		// 换主题可能改变字体族 → 触发区宽/根宽变化, 挂着的那层要跟着挪回列表左下方。
 		if n.open >= 0 && n.panel != nil && n.panel.IsOpen() {
 			x, y := n.panelPos()
-			n.panel.Relocate(n.root.Handle, x, y)
+			n.panel.Relocate(n.panelAnchorHandle(), x, y)
+		}
+		if n.ovfPanel != nil && n.ovfPanel.alive() && n.ovfPanel.IsOpen() {
+			n.rebuildOvfRows()
+			if n.ovfBody != nil && xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+				n.ovfBody.Redraw(false)
+			}
 		}
 	})
 	return n
@@ -275,6 +323,34 @@ func (n *NavigationMenu) Root() int {
 		return 0
 	}
 	return n.root.Handle
+}
+
+// SetMaxWidth 设置导航菜单可用宽上限(逻辑像素): 放不下的末尾顶级项收进省略号触发菜单
+// (等价 antd Menu 的 overflowedIndicator, 图标固定 lucide Ellipsis). <=0 恢复按内容自撑.
+func (n *NavigationMenu) SetMaxWidth(px int32) *NavigationMenu {
+	if n == nil {
+		return n
+	}
+	if px < 0 {
+		px = 0
+	}
+	if n.maxWidth == px {
+		return n
+	}
+	n.maxWidth = px
+	if n.open >= 0 {
+		n.closeAll(false)
+	}
+	n.relayout()
+	return n
+}
+
+// MaxWidth 返回可用宽上限(0 = 未限制, 按内容自撑)。
+func (n *NavigationMenu) MaxWidth() int32 {
+	if n == nil {
+		return 0
+	}
+	return n.maxWidth
 }
 
 // AddMenu 追加一个带内容页的菜单。build 在首次打开时执行(不需要预先构建),
@@ -338,7 +414,26 @@ func (n *NavigationMenu) addItem(it *navItem) *NavigationMenuItem {
 	btn.AddEvent_Paint(n.paintItem(it))
 
 	idx := len(n.items)
-	n.items = append(n.items, it)
+	if n.ovf != nil && n.ovfIdx >= 0 && n.ovfIdx < len(n.items) {
+		// 省略号项常驻末尾: 新项插到它前面, 保持它仍是最后一项.
+		idx = n.ovfIdx
+		n.items = append(n.items, nil)
+		copy(n.items[idx+1:], n.items[idx:])
+		n.items[idx] = it
+		n.ovfIdx++
+		if n.open == idx {
+			n.open = n.ovfIdx
+		}
+		// 新按钮是后创建的子元素, 用 z 序把省略号钮挪回末尾(布局顺序 = z 序).
+		if n.ovf.btn != nil && xc.XC_IsHXCGUI(n.ovf.btn.Handle, xcc.XC_ELE) &&
+			xc.XC_IsHXCGUI(n.root.Handle, xcc.XC_ELE) {
+			if cnt := xc.XEle_GetChildCount(n.root.Handle); cnt > 0 {
+				xc.XEle_SetZOrder(n.ovf.btn.Handle, int32(cnt-1))
+			}
+		}
+	} else {
+		n.items = append(n.items, it)
+	}
 
 	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
 		*pbHandled = true
@@ -605,13 +700,29 @@ func (l *NavigationMenuLink) Active() bool { return l != nil && l.active }
 
 // ===== 展开 / 收起 =====
 
-// openItem 打开第 idx 个菜单。keyboard=true 时打开后进入内容键盘导航。
+// openItem 打开第 idx 个菜单(或省略号溢出菜单)。keyboard=true 时打开后进入内容 / 行导航。
 func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 	if n == nil || idx < 0 || idx >= len(n.items) {
 		return
 	}
 	it := n.items[idx]
-	if it.kind != navKindMenu || it.disabled {
+	if it.disabled {
+		return
+	}
+	if it.kind == navKindOverflow {
+		if n.open == idx {
+			if keyboard && len(n.ovfRows) > 0 {
+				n.ovfHover = 0
+				if n.ovfBody != nil && xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+					n.ovfBody.Redraw(false)
+				}
+			}
+			return
+		}
+		n.openOverflow(idx, keyboard)
+		return
+	}
+	if it.kind != navKindMenu {
 		return
 	}
 	if n.open == idx {
@@ -625,6 +736,9 @@ func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 	}
 	n.stopOpenTimer()
 	n.cancelClose()
+	if !it.hidden {
+		n.anchor = 0
+	}
 
 	prev := n.open
 	var prevIt *navItem
@@ -634,7 +748,11 @@ func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 		if prevIt.btn != nil && xc.XC_IsHXCGUI(prevIt.btn.Handle, xcc.XC_ELE) {
 			prevIt.btn.SetExpanded(false)
 		}
-		n.animateChevron(prevIt, false)
+		if prevIt.kind == navKindOverflow {
+			n.hideOvfPanel()
+		} else {
+			n.animateChevron(prevIt, false)
+		}
 	}
 	if prevIt != nil {
 		n.setHoverLink(nil)
@@ -646,7 +764,7 @@ func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 	if n.panel.IsOpen() {
 		n.panel.resize(it.panelW, panelH)
 		x, y := n.panelPos()
-		n.panel.Relocate(n.root.Handle, x, y)
+		n.panel.Relocate(n.panelAnchorHandle(), x, y)
 		dir := int32(0)
 		if prev >= 0 {
 			if idx > prev {
@@ -658,7 +776,7 @@ func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 		n.animateContentIn(it, dir)
 	} else {
 		x, y := n.panelPos()
-		n.panel.ShowAt(n.root.Handle, x, y)
+		n.panel.ShowAt(n.panelAnchorHandle(), x, y)
 	}
 	n.open = idx
 	n.isOpenDelayed = false
@@ -676,6 +794,183 @@ func (n *NavigationMenu) openItem(idx int, keyboard bool) {
 	}
 }
 
+// panelAnchorHandle 返回共享视口当前锚点: 隐藏菜单从省略号打开时贴省略号触发钮,
+// 其余情况贴根容器左下方(与原行为一致)。
+func (n *NavigationMenu) panelAnchorHandle() int {
+	if n.anchor != 0 && xc.XC_IsHXCGUI(n.anchor, xcc.XC_ELE) {
+		return n.anchor
+	}
+	return n.root.Handle
+}
+
+// openOverflow 打开省略号溢出菜单(非激活列表弹层, 列出全部被收起的顶级项)。
+func (n *NavigationMenu) openOverflow(idx int, keyboard bool) {
+	if n == nil || idx < 0 || idx >= len(n.items) {
+		return
+	}
+	it := n.items[idx]
+	if it.kind != navKindOverflow || it.hidden {
+		return
+	}
+	if !n.rebuildOvfRows() {
+		return
+	}
+	n.stopOpenTimer()
+	n.cancelClose()
+	n.stopWatch()
+	prev := n.open
+	var prevIt *navItem
+	if prev >= 0 && prev < len(n.items) && prev != idx {
+		prevIt = n.items[prev]
+		prevIt.open = false
+		if prevIt.btn != nil && xc.XC_IsHXCGUI(prevIt.btn.Handle, xcc.XC_ELE) {
+			prevIt.btn.SetExpanded(false)
+		}
+		if prevIt.kind == navKindOverflow {
+			n.hideOvfPanel()
+		} else {
+			n.animateChevron(prevIt, false)
+			if n.panel != nil && n.panel.alive() && n.panel.IsOpen() {
+				xui.DropTransitions(n.panel.win.Handle)
+				if prevIt.entry != nil && prevIt.entry.ele != nil && n.content != nil &&
+					xc.XC_IsHXCGUI(prevIt.entry.ele.Handle, xcc.XC_ELE) {
+					n.content.AdjustLayout()
+				}
+				n.panel.Hide()
+			}
+			if prevIt.entry != nil && prevIt.entry.ele != nil &&
+				xc.XC_IsHXCGUI(prevIt.entry.ele.Handle, xcc.XC_ELE) {
+				xui.SetSubtreeAlpha(1, prevIt.entry.ele.Handle)
+			}
+		}
+		n.setHoverLink(nil)
+		n.setKBLink(nil)
+	}
+	it.open = true
+	if it.btn != nil && xc.XC_IsHXCGUI(it.btn.Handle, xcc.XC_ELE) {
+		it.btn.SetExpanded(true)
+	}
+	n.open = idx
+	n.anchor = 0
+	n.isOpenDelayed = false
+	if n.skipTimer != nil {
+		n.skipTimer.Stop()
+		n.skipTimer = nil
+	}
+	n.ovfHover = -1
+	if keyboard && len(n.ovfRows) > 0 {
+		n.ovfHover = 0
+	}
+	if n.ovfPanel != nil && n.ovfPanel.alive() && !n.ovfPanel.IsOpen() && it.btn != nil {
+		n.ovfPanel.Show(it.btn.Handle, navPanelGap)
+	}
+	n.everInside = n.pointerOver()
+	n.startWatch()
+	n.emit()
+	if n.ovfBody != nil && xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+		n.ovfBody.Redraw(false)
+	}
+}
+
+// ensureOvfPanel 懒创建省略号溢出面板(非激活小窗: 不抢焦点, 列被收起的顶级项)。
+func (n *NavigationMenu) ensureOvfPanel() *popoverPanel {
+	if n.ovfPanel != nil && n.ovfPanel.alive() {
+		return n.ovfPanel
+	}
+	if n == nil || n.ovf == nil || n.ovf.btn == nil {
+		return nil
+	}
+	p := newPopoverPanelEx(10, 10, n.ovf.btn.Handle, false, false)
+	if p == nil {
+		return nil
+	}
+	t := xui.Current()
+	p.paintRadius = t.RadiusLg()
+	p.paintBorderSolid = true
+	body := widget.NewElement(0, 0, 10, 10, p.Content())
+	if body == nil {
+		p.Destroy()
+		return nil
+	}
+	body.EnableBkTransparent(true)
+	body.EnableDrawBorder(false)
+	body.EnableFocus(false)
+	body.EnableSwitchFocus(false)
+	body.AddEvent_Paint(n.paintOvfPanel)
+	body.AddEvent_LButtonUp(n.onOvfClick)
+	body.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
+		n.scheduleClose()
+		return 0
+	})
+	p.win.AddEvent_MouseMove(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+		n.cancelClose()
+		return 0
+	})
+	p.win.AddEvent_MouseLeave(func(hWindow int, pbHandled *bool) int {
+		n.scheduleClose()
+		return 0
+	})
+	n.ovfPanel = p
+	n.ovfBody = body
+	return p
+}
+
+// rebuildOvfRows 按当前隐藏项重建溢出面板行与尺寸。
+func (n *NavigationMenu) rebuildOvfRows() bool {
+	if n == nil || n.ovf == nil {
+		return false
+	}
+	rows := make([]navOvfRow, 0, len(n.ovfHidden))
+	for i, it := range n.items {
+		if it == nil || it.kind == navKindOverflow || !it.hidden {
+			continue
+		}
+		rows = append(rows, navOvfRow{idx: i, it: it})
+	}
+	if len(rows) == 0 {
+		n.ovfRows = nil
+		return false
+	}
+	p := n.ensureOvfPanel()
+	if p == nil || n.ovfBody == nil {
+		return false
+	}
+	f := navFont()
+	pad := navContentPd
+	panelW := int32(160)
+	maxTextW := int32(0)
+	for _, r := range rows {
+		if tw := xui.TextWidth(r.it.title, f); tw > maxTextW {
+			maxTextW = tw
+		}
+	}
+	if need := maxTextW + 10*2 + navIconGap + navIcon + pad*2; need > panelW {
+		panelW = need
+	}
+	y := pad
+	for i := range rows {
+		rows[i].y = y
+		y += navOvfRowH
+	}
+	panelH := y + pad
+	p.resize(panelW, panelH)
+	rc := xc.RECT{Left: 0, Top: 0, Right: panelW, Bottom: panelH}
+	xc.XEle_SetRect(n.ovfBody.Handle, &rc, false, xcc.AdjustLayout_No)
+	n.ovfRows = rows
+	if n.ovfHover >= len(rows) {
+		n.ovfHover = -1
+	}
+	return true
+}
+
+// hideOvfPanel 收起溢出面板。
+func (n *NavigationMenu) hideOvfPanel() {
+	if n.ovfPanel != nil && n.ovfPanel.alive() && n.ovfPanel.IsOpen() {
+		n.ovfPanel.Hide()
+	}
+	n.ovfHover = -1
+}
+
 // closeAll 收起当前菜单。focus=true 时把焦点还给触发区(ESC 语义)。
 func (n *NavigationMenu) closeAll(focus bool) {
 	if n == nil || n.open < 0 || n.open >= len(n.items) {
@@ -688,6 +983,22 @@ func (n *NavigationMenu) closeAll(focus bool) {
 	n.stopWatch()
 	n.setHoverLink(nil)
 	n.everInside = false
+	if it.kind == navKindOverflow {
+		n.hideOvfPanel()
+		it.open = false
+		if it.btn != nil && xc.XC_IsHXCGUI(it.btn.Handle, xcc.XC_ELE) {
+			it.btn.SetExpanded(false)
+		}
+		n.setKBLink(nil)
+		n.open = -1
+		n.anchor = 0
+		n.startSkipTimer()
+		n.emit()
+		if focus {
+			n.focusLater(idx)
+		}
+		return
+	}
 	if n.panel != nil && n.panel.alive() {
 		xui.DropTransitions(n.panel.win.Handle)
 		// 内容切换动画可能被中途打断: 手动 SetRect 的横移不会自己复位,
@@ -708,6 +1019,7 @@ func (n *NavigationMenu) closeAll(focus bool) {
 	n.animateChevron(it, false)
 	n.setKBLink(nil)
 	n.open = -1
+	n.anchor = 0
 	n.startSkipTimer()
 	n.emit()
 	if focus {
@@ -882,10 +1194,11 @@ func (n *NavigationMenu) ensureContent(it *navItem) bool {
 	return true
 }
 
-// panelPos 返回视口卡片左上角的屏幕逻辑坐标: 贴列表左缘, 列表底边 + 6。
+// panelPos 返回视口卡片左上角的屏幕逻辑坐标: 贴锚点左缘, 底边 + 8。默认锚点是根容器
+// (列表左下方); 隐藏菜单从省略号打开时锚点为省略号触发钮。
 func (n *NavigationMenu) panelPos() (int32, int32) {
 	var rc, wr xc.RECT
-	xc.XEle_GetWndClientRect(n.root.Handle, &rc)
+	xc.XEle_GetWndClientRect(n.panelAnchorHandle(), &rc)
 	xc.XWnd_GetRect(n.hWnd, &wr)
 	return wr.Left + rc.Left, wr.Top + rc.Bottom + navPanelGap
 }
@@ -949,6 +1262,9 @@ func (n *NavigationMenu) pointerOver() bool {
 	if n.panel != nil && n.panel.alive() && cursorInPanel(n.panel) {
 		return true
 	}
+	if n.ovfPanel != nil && n.ovfPanel.alive() && cursorInPanel(n.ovfPanel) {
+		return true
+	}
 	var pt wapi.POINT
 	if !wapi.GetCursorPos(&pt) {
 		return false
@@ -963,7 +1279,13 @@ func (n *NavigationMenu) pointerOver() bool {
 	cx := int32(math.Round(float64(pt.X)/sc)) - wr.Left
 	cy := int32(math.Round(float64(pt.Y)/sc)) - wr.Top
 	for _, it := range n.items {
-		if it.kind != navKindMenu || it.btn == nil || !xc.XC_IsHXCGUI(it.btn.Handle, xcc.XC_ELE) {
+		if it == nil || it.hidden {
+			continue
+		}
+		if it.kind != navKindMenu && it.kind != navKindOverflow {
+			continue
+		}
+		if it.btn == nil || !xc.XC_IsHXCGUI(it.btn.Handle, xcc.XC_ELE) {
 			continue
 		}
 		var rc xc.RECT
@@ -1006,6 +1328,30 @@ func (n *NavigationMenu) watch() {
 }
 
 func (n *NavigationMenu) watchTick() {
+	it := n.openItemValue()
+	if it == nil {
+		return
+	}
+	if it.kind == navKindOverflow {
+		if n.ovfPanel == nil || !n.ovfPanel.alive() {
+			return
+		}
+		if cursorInPanel(n.ovfPanel) {
+			n.updateOvfHover()
+		} else if n.ovfHover >= 0 {
+			n.ovfHover = -1
+			if n.ovfBody != nil && xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+				n.ovfBody.Redraw(false)
+			}
+		}
+		if n.pointerOver() {
+			n.everInside = true
+			n.cancelClose()
+		} else if n.everInside && n.closeTimer == nil {
+			n.scheduleClose()
+		}
+		return
+	}
 	if n.panel == nil || !n.panel.alive() {
 		return
 	}
@@ -1115,6 +1461,9 @@ func (n *NavigationMenu) onItemKey(idx int, wParam uintptr) bool {
 	it := n.items[idx]
 	if n.kbLink != nil {
 		return n.onContentKey(wParam)
+	}
+	if it.kind == navKindOverflow {
+		return n.onOverflowKey(idx, wParam)
 	}
 	switch wParam {
 	case navVKLeft:
@@ -1265,12 +1614,19 @@ func (n *NavigationMenu) suppressHoverOnOpenItem() {
 // XWnd_SetFocusEle, 同一次按键会被重新派发给刚拿到焦点的按钮, 于是 ←→
 // 一次移动两项(实测)。推迟后按键已经处理完, 新按钮只收到下一次按键。
 func (n *NavigationMenu) focusNeighbor(idx, dir int) {
-	if len(n.items) == 0 {
+	m := len(n.items)
+	if m == 0 {
 		return
 	}
-	next := ((idx+dir)%len(n.items) + len(n.items)) % len(n.items)
-	xui.NoteKeyboard()
-	n.focusLater(next)
+	for k := 1; k <= m; k++ {
+		next := ((idx+dir*k)%m + m) % m
+		if n.items[next].hidden {
+			continue
+		}
+		xui.NoteKeyboard()
+		n.focusLater(next)
+		return
+	}
 }
 
 // focusLater 把焦点还给第 idx 个触发区。弹层隐藏后主窗口可能还没拿回激活,
@@ -1301,27 +1657,113 @@ func (n *NavigationMenu) widthOf(it *navItem) int32 {
 	return w
 }
 
-// relayout 按当前主题字体重量触发区宽度并同步根容器宽(换主题时字体族变化)。
+// relayout 按当前主题字体重量触发区宽度并同步根容器宽(换主题时字体族变化);
+// maxWidth > 0 且放不下时把末尾顶级项收进省略号触发菜单(省略号占 36 宽, 前面保留 gap).
 func (n *NavigationMenu) relayout() {
 	if n == nil || n.root == nil || !xc.XC_IsHXCGUI(n.root.Handle, xcc.XC_ELE) {
 		return
 	}
 	f := navFont()
-	total := int32(0)
-	for i, it := range n.items {
+	reals := make([]*navItem, 0, len(n.items))
+	for _, it := range n.items {
+		if it == nil || it.kind == navKindOverflow {
+			continue
+		}
 		if it.fontH != f || it.titleW <= 0 {
 			it.fontH = f
 			it.titleW = xui.TextWidth(it.title, f)
 			it.width = n.widthOf(it)
 		}
+		reals = append(reals, it)
+	}
+	natural := int32(0)
+	for i, it := range reals {
+		if i > 0 {
+			natural += navGap
+		}
+		natural += it.width
+	}
+
+	fit := len(reals)
+	overflow := false
+	if n.maxWidth > 0 && len(reals) > 0 && natural > n.maxWidth {
+		overflow = true
+		x := int32(0)
+		fit = 0
+		for i, it := range reals {
+			add := it.width
+			if i > 0 {
+				add += navGap
+			}
+			if x+add+navGap+navOvfW > n.maxWidth {
+				break
+			}
+			x += add
+			fit++
+		}
+		if fit > len(reals) {
+			fit = len(reals)
+		}
+	}
+	hidden := make([]*navItem, 0, len(reals)-fit)
+	for i, it := range reals {
+		h := i >= fit
+		it.hidden = h
+		if h {
+			hidden = append(hidden, it)
+		}
 		if it.btn != nil && xc.XC_IsHXCGUI(it.btn.Handle, xcc.XC_ELE) {
+			it.btn.Show(!h)
 			it.btn.SetWidth(it.width)
 			it.btn.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, it.width)
 		}
-		if i > 0 {
-			total += navGap
+	}
+	if overflow {
+		ovf := n.ensureOverflowItem()
+		if ovf != nil {
+			ovf.hidden = false
+			if ovf.btn != nil && xc.XC_IsHXCGUI(ovf.btn.Handle, xcc.XC_ELE) {
+				ovf.btn.Show(true)
+				ovf.btn.SetWidth(navOvfW)
+				ovf.btn.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, navOvfW)
+			}
+		} else {
+			overflow = false
 		}
-		total += it.width
+	} else if n.ovf != nil {
+		n.ovf.hidden = true
+		if n.ovf.btn != nil && xc.XC_IsHXCGUI(n.ovf.btn.Handle, xcc.XC_ELE) {
+			n.ovf.btn.Show(false)
+		}
+	}
+	oldHidden := n.ovfHidden
+	n.ovfHidden = hidden
+	hiddenChanged := !navItemsSame(oldHidden, hidden)
+	if n.open >= 0 && n.open < len(n.items) {
+		openIt := n.items[n.open]
+		if openIt.kind == navKindOverflow {
+			if !overflow || hiddenChanged {
+				n.closeAll(false)
+			}
+		} else if openIt.hidden {
+			n.closeAll(false)
+		}
+	}
+
+	total := natural
+	if overflow {
+		x := int32(0)
+		for i := 0; i < fit; i++ {
+			if i > 0 {
+				x += navGap
+			}
+			x += reals[i].width
+		}
+		if fit > 0 {
+			x += navGap
+		}
+		x += navOvfW
+		total = x
 	}
 	if total < 1 {
 		total = 1
@@ -1333,6 +1775,407 @@ func (n *NavigationMenu) relayout() {
 	if p := xc.XWidget_GetParentEle(n.root.Handle); p != 0 {
 		xc.XEle_AdjustLayout(p)
 	}
+}
+
+// navItemsSame 报告两个项列表是否相同(溢出隐藏集合变化检测用).
+func navItemsSame(a, b []*navItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ensureOverflowItem 懒创建省略号触发项(附属在 root 末尾; 无溢出时隐藏).
+func (n *NavigationMenu) ensureOverflowItem() *navItem {
+	if n.ovf != nil {
+		return n.ovf
+	}
+	if n == nil || n.root == nil {
+		return nil
+	}
+	it := &navItem{nav: n, kind: navKindOverflow, width: navOvfW, hidden: true}
+	it.chevKey = xui.NextPresenceKey()
+	f := navFont()
+	it.fontH = f
+	btn := NewButton(0, 0, navOvfW, navH, "", n.root.Handle,
+		WithVariant(ButtonGhost), WithButtonHasPopup())
+	if btn == nil {
+		return nil
+	}
+	it.btn = btn
+	btn.SetBorderSize(0, 0, 0, 0)
+	btn.EnableDrawBorder(false)
+	btn.SetTextColor(0)
+	btn.SetWidth(navOvfW)
+	btn.SetHeight(navH)
+	btn.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, navOvfW)
+	btn.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, navH)
+	btn.AddEvent_Paint(n.paintOverflow(it))
+	btn.Show(false)
+	n.ovf = it
+	n.ovfIdx = len(n.items)
+	n.items = append(n.items, it)
+	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		*pbHandled = true
+		if it.disabled || it.hidden || n.ovfIdx < 0 {
+			return 0
+		}
+		if n.open == n.ovfIdx {
+			it.suppressOpen = true
+			n.closeAll(false)
+			return 0
+		}
+		n.openItem(n.ovfIdx, false)
+		return 0
+	})
+	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if it.disabled || it.hidden || n.ovfIdx < 0 {
+			return 0
+		}
+		n.cancelClose()
+		if n.open == n.ovfIdx || it.suppressOpen {
+			return 0
+		}
+		if n.open >= 0 {
+			n.openItem(n.ovfIdx, false)
+			return 0
+		}
+		if n.isOpenDelayed {
+			n.scheduleOpen(n.ovfIdx)
+		} else {
+			n.openItem(n.ovfIdx, false)
+		}
+		return 0
+	})
+	btn.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
+		it.suppressOpen = false
+		return 0
+	})
+	btn.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
+		it.suppressOpen = false
+		n.stopOpenTimer()
+		if n.open >= 0 {
+			n.scheduleClose()
+		}
+		return 0
+	})
+	btn.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+		if n.ovfIdx < 0 {
+			return 0
+		}
+		*pbHandled = n.onItemKey(n.ovfIdx, wParam)
+		return 0
+	})
+	return it
+}
+
+// onOverflowKey 省略号触发区的键盘: 收起态 ↓/Enter/Space 打开; 展开态 ↑↓/Home/End
+// 移动行高亮, Enter 激活, Esc 关闭并还焦点, ←→ 关层并切到相邻顶级项.
+func (n *NavigationMenu) onOverflowKey(idx int, wParam uintptr) bool {
+	it := n.items[idx]
+	open := n.open == idx
+	switch wParam {
+	case navVKLeft, navVKRight:
+		if open {
+			n.closeAll(false)
+		}
+		dir := -1
+		if wParam == navVKRight {
+			dir = 1
+		}
+		n.focusNeighbor(idx, dir)
+		return true
+	case navVKDown:
+		if it.disabled {
+			return false
+		}
+		if open {
+			n.moveOvfHover(1)
+		} else {
+			n.openItem(idx, true)
+		}
+		return true
+	case navVKUp:
+		if !open {
+			return false
+		}
+		n.moveOvfHover(-1)
+		return true
+	case navVKHome:
+		if !open {
+			return false
+		}
+		n.ovfHover = -1
+		n.moveOvfHover(1)
+		return true
+	case navVKEnd:
+		if !open {
+			return false
+		}
+		n.ovfHover = len(n.ovfRows)
+		n.moveOvfHover(-1)
+		return true
+	case navVKEnter, navVKSpace:
+		if it.disabled {
+			return true
+		}
+		if !open {
+			n.openItem(idx, true)
+			return true
+		}
+		if n.ovfHover >= 0 {
+			n.activateOvfRow(n.ovfHover)
+		} else {
+			n.closeAll(true)
+		}
+		return true
+	case navVKEsc:
+		if open {
+			n.closeAll(true)
+			return true
+		}
+	case navVKTab:
+		if open {
+			n.closeAll(false)
+		}
+	}
+	return false
+}
+
+// moveOvfHover 在溢出面板行之间移动高亮(跳过禁用行).
+func (n *NavigationMenu) moveOvfHover(dir int) {
+	if len(n.ovfRows) == 0 {
+		return
+	}
+	cur := n.ovfHover
+	if cur < 0 || cur >= len(n.ovfRows) {
+		if dir < 0 {
+			cur = len(n.ovfRows)
+		} else {
+			cur = -1
+		}
+	}
+	for k := 1; k <= len(n.ovfRows); k++ {
+		i := ((cur+dir*k)%len(n.ovfRows) + len(n.ovfRows)) % len(n.ovfRows)
+		if r := n.ovfRows[i]; r.it != nil && !r.it.disabled {
+			n.ovfHover = i
+			if n.ovfBody != nil && xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+				n.ovfBody.Redraw(false)
+			}
+			return
+		}
+	}
+}
+
+// updateOvfHover 非激活弹层里元素收不到原生 hover, 按光标位置轮询行高亮.
+func (n *NavigationMenu) updateOvfHover() {
+	if n == nil || n.ovfPanel == nil || n.ovfBody == nil || len(n.ovfRows) == 0 {
+		return
+	}
+	if !xc.XC_IsHXCGUI(n.ovfBody.Handle, xcc.XC_ELE) {
+		return
+	}
+	var pt wapi.POINT
+	if !wapi.GetCursorPos(&pt) {
+		return
+	}
+	hw := n.ovfPanel.win.Handle
+	dpi := xc.XWnd_GetDPI(hw)
+	if dpi <= 0 {
+		dpi = 96
+	}
+	sc := float64(dpi) / 96
+	var wr, br xc.RECT
+	xc.XWnd_GetRect(hw, &wr)
+	xc.XEle_GetWndClientRect(n.ovfBody.Handle, &br)
+	lx := int32(math.Round(float64(pt.X)/sc)) - wr.Left - br.Left
+	ly := int32(math.Round(float64(pt.Y)/sc)) - wr.Top - br.Top
+	hover := -1
+	if lx >= 0 && lx < br.Right-br.Left {
+		for i, r := range n.ovfRows {
+			if ly >= r.y && ly < r.y+navOvfRowH {
+				if r.it != nil && !r.it.disabled {
+					hover = i
+				}
+				break
+			}
+		}
+	}
+	if hover == n.ovfHover {
+		return
+	}
+	n.ovfHover = hover
+	n.ovfBody.Redraw(false)
+}
+
+// onOvfClick 溢出面板行点击.
+func (n *NavigationMenu) onOvfClick(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	if pPt == nil {
+		return 0
+	}
+	*pbHandled = true
+	for i, r := range n.ovfRows {
+		if pPt.Y >= r.y && pPt.Y < r.y+navOvfRowH {
+			n.activateOvfRow(i)
+			break
+		}
+	}
+	return 0
+}
+
+// activateOvfRow 激活溢出面板第 i 行: 普通链接直接回调并收起; 菜单在省略号触发钮下方
+// 打开它的共享视口内容页, 离开后照常收起.
+func (n *NavigationMenu) activateOvfRow(i int) {
+	if i < 0 || i >= len(n.ovfRows) {
+		return
+	}
+	r := n.ovfRows[i]
+	it := r.it
+	if it == nil || it.disabled {
+		return
+	}
+	idx := r.idx
+	if idx < 0 || idx >= len(n.items) || n.items[idx] != it {
+		idx = -1
+		for j, cand := range n.items {
+			if cand == it {
+				idx = j
+				break
+			}
+		}
+		if idx < 0 {
+			return
+		}
+	}
+	if it.kind == navKindLink {
+		n.closeAll(false)
+		if it.onClick != nil {
+			it.onClick()
+		}
+		return
+	}
+	if it.kind == navKindMenu && n.ovf != nil && n.ovf.btn != nil {
+		n.anchor = n.ovf.btn.Handle
+		n.openItem(idx, false)
+		n.everInside = true
+	}
+}
+
+// paintOverflow 绘制省略号触发区: 与普通触发区同一套悬停 / 展开 / 当前页底色,
+// 居中画 lucide Ellipsis(16).
+func (n *NavigationMenu) paintOverflow(it *navItem) func(hEle int, hDraw int, pbHandled *bool) int {
+	return func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		t := xui.Current()
+		st := xui.StateOf(hEle)
+		host := t.Card
+		radius := t.RadiusLg()
+		p.FillRound(&p.Rc, host, 0)
+		disabled := st.Disabled || it.disabled
+		hv := xui.Hover(hEle, st.Hover && !disabled)
+		var bg xui.Color
+		if it.open || it.active {
+			bg = t.Muted.ScaleAlpha(0.5 + 0.5*hv)
+		} else if st.Pressed && !disabled {
+			bg = t.Muted
+		} else if hv > 0 {
+			bg = t.Muted.ScaleAlpha(hv)
+		}
+		if st.Focused && !disabled && xui.FocusedByKeyboard() {
+			p.FocusFrame(t.Ring, host, radius)
+			if !bg.IsNone() {
+				const inset = int32(3)
+				inner := xc.RECT{
+					Left:   p.Rc.Left + inset,
+					Top:    p.Rc.Top + inset,
+					Right:  p.Rc.Right - inset,
+					Bottom: p.Rc.Bottom - inset,
+				}
+				if inner.Right-inner.Left > 4 && inner.Bottom-inner.Top > 4 {
+					p.FillRound(&inner, bg, radius-inset)
+				}
+			}
+		} else if !bg.IsNone() {
+			p.FillRound(&p.Rc, bg, radius)
+		}
+		fore := t.Foreground
+		if disabled {
+			fore = fore.Mix(host, 0.5)
+		}
+		const isz = int32(16)
+		icRc := xc.RECT{
+			Left:   p.Rc.Left + (p.W()-isz)/2,
+			Top:    p.Rc.Top + (p.H()-isz)/2,
+			Right:  p.Rc.Left + (p.W()+isz)/2,
+			Bottom: p.Rc.Top + (p.H()+isz)/2,
+		}
+		p.Icon(icons.IconEllipsis, &icRc, fore, 2)
+		return 0
+	}
+}
+
+// paintOvfPanel 绘制溢出面板的顶级项行(标题 + 菜单项右侧 chevron; 当前页/悬停浅底).
+func (n *NavigationMenu) paintOvfPanel(hEle int, hDraw int, pbHandled *bool) int {
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	t := xui.Current()
+	if f := navFont(); f != 0 {
+		p.Draw.SetFont(f)
+	}
+	radius := t.RadiusMd()
+	rowLeft, rowRight := navContentPd, p.W()-navContentPd
+	for i, r := range n.ovfRows {
+		it := r.it
+		if it == nil {
+			continue
+		}
+		rc := xc.RECT{Left: rowLeft, Top: r.y, Right: rowRight, Bottom: r.y + navOvfRowH}
+		disabled := it.disabled
+		hover := n.ovfHover == i && !disabled
+		var bg xui.Color
+		if hover {
+			bg = t.Muted
+		} else if it.active {
+			bg = t.Muted.ScaleAlpha(0.5)
+		}
+		if !bg.IsNone() {
+			p.FillRound(&rc, bg, radius)
+		}
+		fore := t.Foreground
+		if disabled {
+			fore = fore.Mix(t.Popover, 0.5)
+		}
+		textRc := rc
+		textRc.Left += 10
+		textRc.Right -= 10
+		if it.kind == navKindMenu {
+			textRc.Right -= navIconGap + navIcon
+		}
+		p.Text(it.title, &textRc, fore,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap|xcc.TextTrimming_EllipsisCharacter)
+		if it.kind == navKindMenu {
+			cr := xc.RECT{
+				Left:   rc.Right - 10 - navIcon,
+				Top:    r.y + (navOvfRowH-navIcon)/2,
+				Right:  rc.Right - 10,
+				Bottom: r.y + (navOvfRowH+navIcon)/2,
+			}
+			p.Icon(icons.IconChevronRight, &cr, fore, 2)
+		}
+	}
+	return 0
 }
 
 // ===== 绘制 =====
@@ -1516,7 +2359,17 @@ func (n *NavigationMenu) cleanup() {
 		n.panel.Destroy()
 		n.panel, n.content = nil, nil
 	}
+	if n.ovfPanel != nil {
+		n.ovfPanel.Destroy()
+		n.ovfPanel = nil
+	}
+	n.ovfBody = nil
+	n.ovfRows = nil
+	n.ovfHidden = nil
+	n.ovf = nil
+	n.ovfIdx = -1
 	n.open = -1
+	n.anchor = 0
 	n.hoverLink = nil
 	n.kbLink = nil
 	n.items = nil

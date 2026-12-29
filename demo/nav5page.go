@@ -198,4 +198,54 @@ func buildNav5Page(body *widget.LayoutEle) {
 
 	xui.ItemFill(desc(v.Handle,
 		"↑↓ 移动 · Enter 选中 · ←→ 切换顶级菜单 · ESC 关闭并把焦点还给触发区; 子菜单悬停展开(非激活弹层, 不抢焦点)。"))
+
+	// ---- 横向溢出折叠(省略号): MaxWidth 受限时把放不下的末尾顶级项收进省略号菜单 ----
+	_, vo := autoCard(body.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "横向溢出折叠(省略号)", vo.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"MaxWidth 受限时, 放不下的末尾顶级项收进末尾省略号触发菜单(对应 antd overflowedIndicator); 菜单栏在省略号里可继续展开子菜单, 导航菜单在省略号里按菜单项打开共享视口", vo.Handle))
+	ovfStatus := ui.NewLabel(0, 0, 0, 20, "尚未操作溢出菜单", vo.Handle).SetFontSize(14).SetMuted()
+	xui.ItemFill(ovfStatus)
+	setOvfStatus := func(text string) { ovfStatus.SetText(text).Redraw(false) }
+
+	omb := ui.NewMenubar(vo.Handle, ui.WithMenubarMaxWidth(240))
+	ofile := omb.AddMenu("文件")
+	ofile.Item("新建", ui.MenuShortcut("Ctrl+N"), ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 文件 / 新建") }))
+	ofile.Item("打开", ui.MenuShortcut("Ctrl+O"), ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 文件 / 打开") }))
+	oedit := omb.AddMenu("编辑")
+	oedit.Item("撤销", ui.MenuShortcut("Ctrl+Z"), ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 编辑 / 撤销") }))
+	oview := omb.AddMenu("视图")
+	oview.Check("显示行号", true, ui.MenuOnCheck(func(on bool) {
+		if on {
+			setOvfStatus("菜单栏 / 视图 / 行号: 开")
+		} else {
+			setOvfStatus("菜单栏 / 视图 / 行号: 关")
+		}
+	}))
+	ohelp := omb.AddMenu("帮助")
+	ohelp.Item("文档", ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 帮助 / 文档") }))
+	ohelp.Sub("关于", func(s *ui.MenubarMenu) {
+		s.Item("检查更新", ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 帮助 / 关于 / 检查更新") }))
+	})
+	owin := omb.AddMenu("窗口")
+	owin.Item("新建窗口", ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 窗口 / 新建窗口") }))
+	owin.Item("关闭窗口", ui.MenuDestructive(), ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 窗口 / 关闭窗口") }))
+	otool := omb.AddMenu("工具")
+	otool.Item("开发者工具", ui.MenuOnSelect(func() { setOvfStatus("菜单栏 / 工具 / 开发者工具") }))
+
+	onav := ui.NewNavigationMenu(vo.Handle, ui.WithNavigationMenuMaxWidth(240))
+	onav.AddLink("首页", func() { setOvfStatus("导航 / 首页") })
+	onav.AddMenu("开始使用", func(c *ui.NavigationMenuContent) {
+		c.Link("组件介绍", "可复用的自绘组件", func() { setOvfStatus("导航 / 开始使用 / 组件介绍") })
+		c.Link("安装", "", func() { setOvfStatus("导航 / 开始使用 / 安装") })
+	})
+	onav.AddLink("文档", func() { setOvfStatus("导航 / 文档") })
+	onav.AddMenu("组件", func(c *ui.NavigationMenuContent) {
+		c.Link("按钮", "6 个变体 × 8 档尺寸", func() { setOvfStatus("导航 / 组件 / 按钮") })
+		c.Link("表格", "原生 List 载体", func() { setOvfStatus("导航 / 组件 / 表格") })
+	})
+	onav.AddLink("定价", func() { setOvfStatus("导航 / 定价") })
+
+	xui.ItemFill(desc(vo.Handle,
+		"窗口过窄时省略号出现: 菜单栏点省略号后在子菜单里选被收起项; 导航菜单点省略号后点被收起链接或其菜单(共享视口贴省略号下方打开)。"))
 }

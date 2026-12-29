@@ -23,7 +23,7 @@
 | 7 | Pagination 分页 | [pagination-cn](https://ant.design/components/pagination-cn) | `pagination`(已有独立组件，另 `datatable` 页脚承担表格分页) | 已落地 | 见第八节; 基础 / 折叠 / 四种形态 / 键盘已有，每页条数切换与总数由 `DataTable` 页脚承担; 批次 A(PAG5 / PAG6 / PAG8 / PAG9)与批次 B(PAG4 / PAG10 / PAG11 / PAG12)全部落地 |
 | 8 | Dropdown 下拉菜单 | [dropdown-cn](https://ant.design/components/dropdown-cn) | `menu`(已有 Menu / ContextMenu, 不新增组件; 触发区与分裂按钮用 `button` / `button-group` 组合) | 已落地 | 见第九节; 条目 / 多级 / 12 向定位 / 右键触发 / 可选(Check·Radio) / 禁用 / 开合回调已由现有 `menu` 承担; 分裂按钮与 loading 用 `ButtonGroup + Button + Menu` 组合; 悬停触发 / 箭头 / 自定义内容不搬; 探针确认原生菜单选择事件在关闭后异步派发、受控保持打开不做(见 9.8); demo 对照示例已补 |
 
-| 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 部分落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态已落地，批次 C 水平溢出待评估 |
+| 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 已落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态、批次 C 水平溢出折叠（固定省略号 + MaxWidth）均已落地 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -1289,7 +1289,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 
 本库不新增"大而全"的 Menu 组件: shadcn 本身就把持久导航拆成三件 —— 顶部导航用 `navigation-menu`(触发区 + 共享视口 + 内容链接)或 `menubar`(命令式菜单栏: 触发钮 + 下拉面板 + 多级子菜单), 侧边 / 内嵌导航用 `sidebar`(分组 + 菜单按钮 + 内联子菜单 + 图标栏折叠 + tooltip), 弹出式命令列表用 `menu` 原生弹层 + 窗口级皮肤(见第九节)。现有 API 已覆盖绝大多数可搬语义: 选中态由调用方持有(`SidebarMenuButton.SetActive` / `NavigationMenuLink.SetActive` 等), 展开态用 `SubOpen` / `SetSubOpen` / `ToggleSub` 与父项 `WithSidebarItemOnClick` 组合实现受控 `openKeys` 与手风琴, 条目模型用构造方法 + 闭包替代 `items` / `key`。
 
-缺口与待办: ① 顶部导航的**当前项选中态**已补齐(批次 B): `navigation-menu` 内容链接原有 `SetActive`, 顶级普通链接与菜单触发区补上 `NavigationMenuItem.SetActive(bool)` / `Active()`(对应 antd `selectedKeys` 与子菜单含选中项时触发区高亮; shadcn 顶级 `NavigationMenuLink` 有 `data-active`); ② 水平空间的**溢出省略折叠**(`overflowedIndicator`) 两个横向组件都没有, Base UI / shadcn 也无此能力, 先拍板 → 批次 C; ③ `vertical` 弹出形态、运行时切 `mode`、折叠后悬停弹子菜单、内嵌多级子菜单、侧栏 `danger`、组件级 `theme` 等归 10.3 不做。结论: **不新增组件**; 批次 A 只登记现有组合对照, 批次 B 已落地, 批次 C 待评估。
+缺口与待办: ① 顶部导航的**当前项选中态**已补齐(批次 B): `navigation-menu` 内容链接原有 `SetActive`, 顶级普通链接与菜单触发区补上 `NavigationMenuItem.SetActive(bool)` / `Active()`(对应 antd `selectedKeys` 与子菜单含选中项时触发区高亮; shadcn 顶级 `NavigationMenuLink` 有 `data-active`); ② 水平空间的**溢出省略折叠**已补齐(批次 C): `menubar` / `navigation-menu` 新增可用宽上限(`WithMenubarMaxWidth` / `SetMaxWidth`、`WithNavigationMenuMaxWidth` / `SetMaxWidth`), 放不下的末尾顶级项收进末尾省略号触发菜单(等价 `overflowedIndicator`, 图标固定 lucide Ellipsis); 菜单栏省略号面板把被收起菜单按子菜单递归镜像, 导航菜单省略号面板列被收起顶级项且隐藏菜单的共享视口贴省略号下方打开; ③ `vertical` 弹出形态、运行时切 `mode`、折叠后悬停弹子菜单、内嵌多级子菜单、侧栏 `danger`、组件级 `theme` 等归 10.3 不做。结论: **不新增组件**; 批次 A 只登记现有组合对照, 批次 B / C 已落地。
 
 ### 10.2 特性汲取表
 
@@ -1311,7 +1311,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 | MN14 | 分组 `MenuItemGroupType` 与分隔线 `MenuDividerType`(`dashed`) | `type: 'group'` 分组标题 + `children`; `type: 'divider'` 分隔线, 可 `dashed` | `sidebar` `AddGroup(label)`(组标签 / 组动作 / 骨架行) + `AddSeparator()`; `menu` / `menubar` `Label(text)`(分组标签) + `Separator()`; `dashed` 虚线不搬(shadcn 分隔线统一 1px 实线 `bg-border`) | P1 | 已落地 |
 | MN15 | 主题 `theme: light \| dark` 与子菜单 `theme` | 组件内建 light / dark; `SubMenuType.theme` 让子树换主题 | 由全局主题系统承担 —— 各组件绘制实时取 `xui.Current()` 令牌, 切主题自动重绘, 无需组件 `theme` 开关; 子树单独主题不搬(全局令牌统一) | P0 | 已落地 |
 | MN16 | 子菜单触发方式与延时 `triggerSubMenuAction` / `subMenuOpenDelay` / `subMenuCloseDelay` | `hover`(默认) / `click`; 打开延时默认 0s、关闭延时默认 0.1s | `menubar` 悬停与点击都可展开子菜单(移出 / 切行收拢, 即时); `sidebar` 内嵌子菜单点击 / 键盘开合(同 antd inline); 不设 `triggerSubMenuAction` 开关与开合延时配置(延时配置归 10.3 不搬) | P1 | 已落地 |
-| MN17 | 水平溢出折叠 `overflowedIndicator` | 水平空间不足时自动把放不下的顶级项收进省略号下拉(默认 `<EllipsisOutlined />`, 可自定义); FAQ 要求 flex 布局给明确宽度才生效 | 未做: `menubar` 触发区按内容排、整条写 Fixed 宽; `navigation-menu` 触发区自撑, 均无宽度约束下的溢出收拢; 待评估: 需给两组件加可用宽测量 + 溢出项隐藏 + 省略号触发菜单(把被收起项及其子菜单搬进面板), Base UI Menubar / shadcn NavigationMenu 均无此能力, 顶部项多 / 窄窗口时价值明显 | P2 | 待评估 |
+| MN17 | 水平溢出折叠 `overflowedIndicator` | 水平空间不足时自动把放不下的顶级项收进省略号下拉(默认 `<EllipsisOutlined />`, 可自定义); FAQ 要求 flex 布局给明确宽度才生效 | 已落地: `menubar` `WithMenubarMaxWidth(px)` / `SetMaxWidth(px)`、`navigation-menu` `WithNavigationMenuMaxWidth(px)` / `SetMaxWidth(px)` 设定可用宽上限; 超宽时按"左留白 + gap + 省略号宽 + 右留白"算能放下几个, 末尾放不下的收进末尾省略号触发区(固定 lucide `Ellipsis`, 无自定义图标); 菜单栏省略号面板把每个被收起顶级菜单作子菜单条目并递归镜像(共享 `menuItem`, 勾选/单选/回调同步, 子菜单最小宽 128 / 重叠 4px); 导航菜单省略号面板列被收起项(当前页 `bg-muted/50`, 悬停 `muted`), 链接点击回调并收起, 菜单项在省略号下方打开共享视口; 不做自动量父级 `Fill` 宽(只认显式 MaxWidth) | P2 | 已落地 |
 | MN18 | 预渲染 / 关闭销毁 `forceSubMenuRender` | 子菜单展示前先渲染进 DOM(默认 false) | 不做 —— `sidebar` 子菜单常驻布局元素(高度过渡, 收起隐藏), `menubar` / `navigation-menu` 面板懒创建、每次打开按调用方状态重建, 无 DOM 预渲染概念 | P2 | 不做 |
 | MN19 | 事件与回调 `onClick` / `onSelect` / `onDeselect` / `onOpenChange` | 回调参数 `{ item, key, keyPath, selectedKeys, domEvent }`; `onOpenChange(openKeys)` | 闭包 / 现有回调承担: 点击 `WithSidebarItemOnClick` / `MenuOnSelect` / `MenuOnCheck`; 单选组 `OnRadioGroupChange`; 开合 `Menubar.OnOpenChange(bool)` / `NavigationMenu.OnValueChange(value)` / `sidebar` 父项回调 + `SubOpen()`; 无事件对象 / keyPath / 数组参数(调用方持有状态即真相) | P1 | 已落地 |
 | MN20 | 开发者注意事项与 FAQ(ul / li 结构、只支持 `Menu.*` 子元素、二次渲染、flex 响应式) | DOM 结构约束、HOC 封装要求、二次渲染收集嵌套结构; flex 容器需 `minWidth: 0; flex: auto` | 不做 —— React / DOM 实现细节, Go 侧无对应概念; 响应式省略对应 MN17 溢出折叠(不是 CSS 布局前提) | P2 | 不做 |
@@ -1333,6 +1333,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 - **组件级 / 子树 `theme` 开关**: 主题由 `xui` 全局主题系统切换, 组件实时取令牌; 不做单个菜单 / 单个子菜单换主题。
 - **`forceSubMenuRender` / `popupClassName` / `popupOffset` / `inlineIndent` / `subMenuOpenDelay` / `subMenuCloseDelay` / `triggerSubMenuAction` 开关**: DOM 预渲染 / 样式类 / 几何与延时的细粒度旋钮; 本库几何按 shadcn 固定, 子菜单即时展开, 悬停与点击都可触发(不单设开关)。
 - **`sidebar` 的 `danger` 条目**: shadcn sidebar 无 destructive 变体; 危险操作放 `menu` / `menubar`(`MenuDestructive`)或行尾动作钮。
+- **`overflowedIndicator` 自定义图标与自动量父宽**: 省略号图标固定 lucide `Ellipsis`(16); 宽度只认显式 `MaxWidth`, 不自动读父级 `Fill` 宽(Go 侧父级可用宽需调用方/布局系统给出)。
 
 ### 10.4 shadcn 映射
 
@@ -1353,6 +1354,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 | 顶部导航(`navigation-menu`) | 触发区 h-9(36) px-2.5 rounded-lg text-sm, 悬停 / 按下 / 展开 `bg-muted`(展开 50%, 悬停回全亮), chevron 12 旋转 180°; 共享视口 `popoverPanel`(p-1、sideOffset 8、工作区夹取), 内容切换 350ms 滑入 208 + 淡入; 内容链接行: 标题 14 + 说明 14 muted(说明可空则行高 36), 悬停 `bg-muted`, 当前页 `SetActive` → `bg-muted/50`(悬停回 `bg-muted`), 前置图标 16; 顶级普通链接同触发区样式, 顶级当前项 `SetActive` → `bg-muted/50`(悬停回 `bg-muted`, 菜单触发区可标所属栏目) |
 | 菜单栏(`menubar`) | 根 h-9(36) rounded-md `bg-background` + 边框 + p-1 gap-1, 触发区 sm ghost(text-sm); 弹层 `bg-popover` rounded-md 1px 边框 shadow-md、最小宽 192, 子菜单最小宽 128、与父面板重叠 4px; 条目 h-8(32) px-2 text-sm, 悬停 `bg-accent`; 前置图标 16 / 勾选·单选指示器在左(文字从 32 起)、快捷键右对齐 text-xs muted、`MenuDestructive` 红字 + hover 红淡底、禁用 50%; Label text-sm medium、分隔线 1px `bg-border`(沿用现有 menubar 规格, 本批不改几何) |
 | 内嵌侧栏(`sidebar`) | 展开 256(16rem) / 图标栏 48(3rem); 分组 p-2、组标签 h-8 px-2 text-xs muted; 菜单按钮 h-8(默认) / h-7(sm) / h-12(lg), 图标 16 + 文字 text-sm(超宽省略), 选中 `SetActive` → `bg-sidebar-accent` + medium; 子菜单 `AddSub`: `mx-3.5` + 1px `border-l sidebar-border` + `px-2.5`, 子项 h-7, 200ms 高度过渡; 折叠态隐藏文字 / 组标签 / 徽章 / 动作 / 子菜单, 悬停弹 `Tooltip`; Rail / 触发钮 / Ctrl+B 开合 |
+| 横向溢出折叠(省略号) | 菜单栏: 省略号触发钮 sm ghost 28×28 居中 `Ellipsis` 16, 与触发区同一套悬停 / 展开底色; 省略号面板每个被收起菜单一行(标题 14 + chevron 16), 子菜单递归镜像(共享菜单项状态), 子菜单最小宽 128 / 重叠 4px; 导航菜单: 省略号触发钮 36×36(h-9 方形, 与触发区同高) 居中 `Ellipsis` 16; 溢出面板最小宽 160 + p-1, 行高 36, 当前页 `bg-muted/50` / 悬停 `muted`; 隐藏菜单的共享视口贴省略号下方(sideOffset 8)打开 |
 | 条目 / 复用部件 | 弹出菜单条目沿用 `menu_model.go`: `Item` / `Check` / `Radio` / `Label` / `Separator` / `Sub` + `MenuShortcut` / `MenuIcon` / `MenuDisabled` / `MenuDestructive` / `MenuInset` / `MenuGroup` / `MenuOnSelect` / `MenuOnCheck`; `menubar` 与原生 `menu` 共用同一模型 |
 | 选中 / 展开状态 | `sidebar` `WithSidebarItemActive` / `SetActive` / `Active`; `navigation-menu` 内容链接与顶级项 `SetActive` / `Active`; `sidebar` `SubOpen` / `SetSubOpen` / `ToggleSub`; `menubar` `OnOpenChange` / `SetDisabled`; `navigation-menu` `Value` / `SetValue` / `OnValueChange` / `Close` |
 | 折叠提示 | `WithSidebarItemTooltip` / `SetTooltip`(折叠成图标栏后悬停弹右侧 Tooltip; 对应 antd `title`); 不配则无提示 |
@@ -1360,20 +1362,21 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 
 ### 10.5 现有与建议 API
 
-无需新增组件类型: 现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 的组合即等价写法(批次 A 不改码); 批次 B 已给 `NavigationMenuItem` 补上当前项状态方法。
+无需新增组件类型: 现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 的组合即等价写法(批次 A 不改码); 批次 B 给 `NavigationMenuItem` 补上当前项状态方法, 批次 C 给两个横向组件补上可用宽上限与省略号溢出菜单。
 
 ```go
-// 现有(批次 A 全部由它们组合):
 // 顶部导航: navigation-menu
-NewNavigationMenu(hParent) / AddMenu(title, build, opts...) / AddLink(title, onClick, opts...)
+NewNavigationMenu(hParent, opts...) / AddMenu(title, build, opts...) / AddLink(title, onClick, opts...)
+WithNavigationMenuMaxWidth(px) // 批次 C: 可用宽上限(0 = 自撑)
 NavigationMenuContent.Link(title, desc, fn) / LinkIn(hParent, title, desc, fn) / Handle()
 NavigationMenuLink.SetIcon(path) / SetActive(active) / Active()
 NavigationMenuItem: SetActive(active) / Active() / SetDisabled(v) / Value() / Button() // SetActive / Active 为批次 B 新增
-NavigationMenu: Value() / SetValue(value) / IsOpen() / Close() / OnValueChange(fn)
+NavigationMenu: Value() / SetValue(value) / IsOpen() / Close() / OnValueChange(fn) / SetMaxWidth(px) / MaxWidth()
 WithNavigationMenuValue(v) / WithNavigationMenuWidth(w)
 
 // 顶部菜单栏 / 弹出命令菜单: menubar + menu(共用 menu_model.go)
 NewMenubar(hParent, opts...) / AddMenu(text) *MenubarMenu / Close() / IsOpen() / SetDisabled(v) / OnOpenChange(fn)
+WithMenubarMaxWidth(px) / SetMaxWidth(px) / MaxWidth() // 批次 C: 可用宽上限(0 = 自撑)
 MenubarMenu: Item / Check / Radio / Label / Separator / Sub / RadioGroupValue / SetRadioGroupValue / OnRadioGroupChange
 NewMenu() / Item / Check / Radio / Label / Separator / Sub / PopupAtElement / PopupAtElementRect / PopupAtCursor
 Menu: Width / Side / Align / Offset / SetDisabled / RadioGroupValue / SetRadioGroupValue / OnRadioGroupChange
@@ -1414,14 +1417,15 @@ accordion := func(self *ui.SidebarMenuButton) {
 - **选中**: 状态由调用方持有: `SetActive` / `Active`; 单选在点击回调里清旧项, 多选独立置 true / false, 取消选中同回调; 程序化 `SetActive` 不触发点击回调(与其他组件一致); `navigation-menu` 内容链接与顶级项都支持 `SetActive` / `Active`(菜单触发区由调用方在子项激活时置 active, 不自动向上聚合)。
 - **缩起 / 展开**: `WithSidebarCollapsible(SidebarCollapsibleIcon)`; `Toggle` / `SetOpen` / `AddTrigger` / Rail / Ctrl+B(默认开, `WithSidebarNoShortcut` 关); 折叠态菜单项悬停出右侧 `Tooltip`, 子菜单 / 徽章 / 动作隐藏, 父项不弹子菜单。
 - **禁用**: `WithSidebarItemDisabled` / `SetDisabled` 整行不响应不进焦点; `menu` / `menubar` `MenuDisabled()` 条目与子菜单触发项禁用(禁用子菜单不可展开, 整菜单 `SetDisabled`); `navigation-menu` `SetDisabled(true)` 会收起已开菜单。
+- **横向溢出省略号**: 设了 `MaxWidth` 且内容超宽时, 末尾出现省略号触发区(参与 ←→ 焦点切换与 Tab 链, 未溢出时完全隐藏且移出焦点): 菜单栏点击 / Enter / Space 打开省略号面板(每个被收起菜单一行, 悬停展开子菜单, 子菜单内 ↑↓ / Enter / ← 回来, Esc 关层), 面板与普通菜单共用切换逻辑; 导航菜单点击省略号开面板(↑↓ / Home / End 移动行高亮跳过禁用, Enter 激活, Esc 关层并还焦点, ←→ 关层切相邻顶级项), 面板行悬停由 30ms 轮询光标(非激活弹层元素收不到原生 hover), 点被收起链接直接回调, 点被收起菜单在省略号下方打开共享视口(离开后照常收起)。
 - **主题**: 切主题时 `sidebar` / `menubar` / `navigation-menu` / `menu` 都以实时令牌重绘; 懒创建的面板下次重开取新令牌(弹层窗自行 `OnThemeChangeFor` 订阅, 见 DESIGN 8.58)。
-- **边界**: `sidebar` 内嵌子菜单一层; 折叠态父项不弹子菜单; 顶部溢出折叠未做(批次 C); `sidebar` 无 danger 条目; 无 key / keyPath / 事件对象; 顶级菜单触发区 active 需调用方在子项激活时自行置 true(不自动聚合内容链接状态)。
+- **边界**: `sidebar` 内嵌子菜单一层; 折叠态父项不弹子菜单; 横向溢出折叠需显式 `MaxWidth`(不自动量父级 `Fill` 宽; 省略号图标固定 `Ellipsis`); 导航菜单省略号面板里的隐藏菜单打开的是共享视口(贴省略号下方), 不是嵌套子菜单(菜单栏省略号面板则完整递归镜像子菜单); `sidebar` 无 danger 条目; 无 key / keyPath / 事件对象; 顶级菜单触发区 active 需调用方在子项激活时自行置 true(不自动聚合内容链接状态)。
 
 ### 10.7 落地批次
 
 1. **批次 A（既有能力对照，无需改码）** — MN1 / MN2 / MN5 / MN6 / MN8–MN16 / MN19 已由现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 组合覆盖, 不新增组件或 API; 本次只登记对照结论与写法(10.4 / 10.5 / 10.6)。
 2. **批次 B（P1，已落地）** — MN7 顶部导航当前项选中态: `navigationmenu.go` 新增 `navItem.active` 与 `NavigationMenuItem.SetActive(bool)` / `Active()`; `paintItem` 的 `open` 分支扩为 `open || active` → `bg-muted/50`, 悬停回 `bg-muted`, `SetActive` 只对元件 `Redraw(false)`; 内容链接沿用已有 `SetActive`; 菜单触发区由调用方在子项激活时置 active(对应 antd 子菜单含选中项时标题高亮); demo 导航5「导航菜单」卡改为横向顶部导航对照示例; 单测 `TestNavigationMenuItemActive`.
-3. **批次 C（P2，待评估）** — MN17 水平溢出折叠: `menubar` / `navigation-menu` 在受限宽度下把溢出顶级项收进省略号触发菜单(`overflowedIndicator` 等价; 固定 lucide `Ellipsis`), 需要可用宽测量 + 触发区隐藏重排 + 溢出面板构造(把被收起顶级项与子菜单搬进面板); Base UI / shadcn 均无实现, 成本中-高, 先拍板再做。
+3. **批次 C（P2，已落地）** — MN17 水平溢出折叠: `menubar` / `navigation-menu` 新增 `WithMenubarMaxWidth` / `WithNavigationMenuMaxWidth` 与 `SetMaxWidth` / `MaxWidth`; 超宽时末尾顶级项隐藏(`Show(false)` + 从焦点链跳过)并出现末尾省略号触发钮(固定 lucide `Ellipsis` 16); `menubar` 省略号面板按被收起菜单构建子菜单条目并递归镜像源视图(共享 `menuItem`, 勾选 / 单选 / 回调同步); `navigation-menu` 省略号面板列被收起项(链接点击回调并收起, 菜单项在省略号下方打开共享视口), 行高亮走 `watchTick` 光标轮询; 省略号槽参与 `←→` / 焦点切换; demo 导航5 加横向溢出折叠对照卡(限宽 240); 单测 `TestMenubarOverflowStep` / `TestMirrorMenubarViewSharesItems` / `TestNavOverflowMoveHover` / `TestNavItemsSame`.
 4. 其余按 10.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
 ### 10.8 实现前探针验证
@@ -1432,15 +1436,18 @@ accordion := func(self *ui.SidebarMenuButton) {
   - `sidebar`: 分组 / 子菜单展开收起(200ms) / `SubOpen` / `SetSubOpen` / `ToggleSub` 组合手风琴; 折叠 icon 栏 48 + tooltip + Ctrl+B; `SetActive` 单选 / 多选 / 取消选中; `WithSidebarItemDisabled`;
   - 主题切换后四个组件实时令牌重绘(含懒创建面板重开取新令牌)。
 - **批次 B 实测(已落地)**: 单测 `TestNavigationMenuItemActive` 覆盖 nil 安全 / 返回自身 / 置位 / 重复置位 / 取消; 实机(demo 导航5, 150% DPI)验证: 初始「开始使用」带当前页浅底, 点「组件」触发区开层后点内容链接「按钮」, 状态变「组件 / 按钮」且「组件」接管当前页底色、「开始使用」退出; 点「文档」顶级链接后「文档」带当前页底色、「组件」退出; active 与展开态共用 `bg-muted/50`, 过渡仍走 `xui.Hover`(无定时器)。
-- **批次 C 探针(仅当拍板要做)**: 给 `menubar` / `navigation-menu` 传可用宽时如何拿父级宽度(现 `menubar` 根写 Fixed 宽, 需确认放 `Fill` 布局项的 `Size` 事件或父级宽度读取路径); 窗口变宽 / 变窄往返时溢出项进出稳定不抖; 溢出菜单里被收起项与其子菜单可展开; 省略号触发区与控制台键盘导航; 主题切换; 建议先写最小探针程序二分后再动组件。
+- **批次 C 实测(已落地)**: 单测 `TestMenubarOverflowStep` / `TestMirrorMenubarViewSharesItems` / `TestNavOverflowMoveHover` / `TestNavItemsSame`; 实机(demo 导航5 第三张卡「横向溢出折叠(省略号)」, 限宽 240, 150% DPI):
+  - 菜单栏显示 文件 / 编辑 / 视图 + 省略号; 点省略号弹出 帮助 / 窗口 / 工具; 悬停 帮助 展开 文档 / 关于, 悬停 关于 展开 检查更新; 点击后状态变「菜单栏 / 帮助 / 关于 / 检查更新」且面板全收.
+  - 导航菜单显示 首页 / 开始使用 / 文档 + 省略号; 点省略号弹出 组件 / 定价; 点 定价 → 状态「导航 / 定价」并收起; 重开点 组件 → 共享视口贴省略号下方显示 按钮 / 表格, 点 按钮 → 状态「导航 / 组件 / 按钮」.
+  - 顶部原「导航菜单」与「菜单栏」两张卡交互不受影响; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目逐组件安装 `menubar` / `navigation-menu` / `--all` 均编译通过.
 
 ### 10.9 验收要点
 
 - 批次 A: 10.8 复核项全部通过且不回归现有 `menu` / `menubar` / `navigation-menu` / `sidebar` 行为; `go test ./...` / `go vet ./...` 全绿(无组件改动时也应保持全绿)。
 - 批次 B(已落地): `NavigationMenuItem.SetActive(bool)` 让顶级普通链接 / 菜单触发区显示当前页底色(`bg-muted/50`, 悬停回 `bg-muted`), 与展开态叠加正常; 内容链接 `SetActive` 不回归; 键盘焦点环与 active 叠加清晰; demo 导航5 对照示例: 初始「开始使用」高亮, 点「组件」→「按钮」后「组件」接管并显示「组件 / 按钮」, 点「文档」后「文档」接管; 暗色主题 / 150% DPI 像素对照正常。
-- 批次 C(若做): 水平空间不足时多余顶级项收进省略号触发菜单, 窗口缩放往返稳定, 被收起项的菜单可在溢出面板内打开; 自定义图标不做(固定 `Ellipsis`)。
+- 批次 C(已落地): 设 `MaxWidth` 后多余顶级项收进末尾省略号触发菜单, 菜单栏省略号里的子菜单与嵌套子菜单可展开并回调, 导航菜单省略号里的被收起链接直接回调、被收起菜单打开共享视口; 交互实测见 10.8; 未做自动量父级 `Fill` 宽与自定义省略号图标(10.3)。
 - 边界口径: `mode="vertical"` 竖向弹出、运行时切 `mode`、折叠态悬停弹子菜单、内嵌多级子菜单、`sidebar` danger、组件级 / 子树 `theme`、`forceSubMenuRender`、`dashed`、`popupClassName` / `popupOffset` / `inlineIndent` / `expandIcon` / 延时配置均不做(10.3), 结论与 10.2 一致。
-- 回归与分发: 本轮改动 `navigationmenu.go`(无新增下发文件, `registry.json` 的 `navigation-menu` 闭包不变)、`navigationmenu_test.go`(测试不下发)、`demo/nav5page.go`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 以标准命令构建并实机点验; 纯装饰元素无原生焦点框(见 DESIGN 210)。
+- 回归与分发: 本轮改动 `menubar.go` / `navigationmenu.go`(无新增下发文件, `registry.json` 的 `menubar` / `navigation-menu` 闭包不变)、`menubar_test.go` / `navigationmenu_test.go`(测试不下发)、`demo/nav5page.go`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目逐组件 `add menubar` / `add navigation-menu` / `add --all` + `go build ./ui` 全通过; demo 以标准命令构建并实机点验; 纯装饰元素无原生焦点框(见 DESIGN 210)。
 
 ## 附录、新组件记录模板
 

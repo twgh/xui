@@ -54,6 +54,17 @@ func WithMenubarDisabled() MenubarOption {
 	return func(mb *Menubar) { mb.disabled = true }
 }
 
+// WithMenubarMaxWidth 设置菜单栏可用宽上限(逻辑像素): 放不下的末尾顶级菜单收进
+// 末尾的省略号触发菜单(等价 antd Menu 的 overflowedIndicator, 图标固定 lucide
+// Ellipsis). <=0 或不设 = 按内容自撑(默认). 运行时可用 SetMaxWidth 调整。
+func WithMenubarMaxWidth(px int32) MenubarOption {
+	return func(mb *Menubar) {
+		if px > 0 {
+			mb.maxWidth = px
+		}
+	}
+}
+
 // Menubar 菜单栏: 一排横向触发钮 + 每个钮下面的自绘下拉菜单。
 //
 // 与 shadcn menubar.tsx 对齐:
@@ -91,8 +102,16 @@ type Menubar struct {
 	bar      *widget.Element
 	triggers []*Button
 	menus    []*menubarView
-	open     int // 当前打开的顶级菜单下标; -1 = 全关
+	open     int // 当前打开的顶级菜单下标(== len(menus) 表示省略号溢出菜单); -1 = 全关
 	disabled bool
+
+	maxWidth int32   // >0: 可用宽上限; 放不下的末尾顶级菜单收进省略号菜单; 0 = 按内容自撑
+	triggerW []int32 // 各顶级触发钮自然宽(FitWidth 后缓存; 隐藏时仍可用于重排)
+	titles   []string
+	hidden   []bool       // 各顶级触发钮当前是否被收进省略号菜单
+	ovfBtn   *Button      // 省略号触发钮(懒创建; 无溢出时隐藏)
+	ovfView  *menubarView // 省略号面板视图(每次打开按当前隐藏项重建; 子视图共享源菜单的 menuItem)
+	ovfOn    bool         // 当前是否有溢出(省略号可见)
 
 	lastClose    time.Time // 点击触发区关闭后, 250ms 内的同一次点击不要再打开
 	lastCloseIdx int
@@ -185,13 +204,19 @@ func NewMenubar(hParent int, opts ...MenubarOption) *Menubar {
 	return mb
 }
 
-// destroyPanels 销毁全部弹层(顶级菜单与各级子菜单)。
+// destroyPanels 销毁全部弹层(顶级菜单与各级子菜单, 含省略号溢出面板)。
 func (mb *Menubar) destroyPanels() {
 	for _, v := range mb.menus {
 		v.destroyPanels()
 	}
+	if mb.ovfView != nil {
+		mb.ovfView.destroyPanels()
+		mb.ovfView = nil
+	}
 	mb.open = -1
 	mb.triggers = nil
+	mb.ovfBtn = nil
+	mb.ovfOn = false
 }
 
 func (v *menubarView) destroyPanels() {
@@ -229,6 +254,9 @@ func (mb *Menubar) AddMenu(text string) *MenubarMenu {
 	// 高度/圆角仍走 sm 预设, 然后按新字号重量宽。
 	btn.fontPx = 14
 	btn.FitWidth()
+	mb.titles = append(mb.titles, text)
+	mb.triggerW = append(mb.triggerW, btn.GetWidth())
+	mb.hidden = append(mb.hidden, false)
 	if mb.disabled {
 		btn.Enable(false)
 	}
@@ -267,10 +295,14 @@ func (mb *Menubar) AddMenu(text string) *MenubarMenu {
 			mb.openMenu(idx, true)
 			*pbHandled = true
 		case mbVKLeft:
-			mb.focusTrigger((idx - 1 + len(mb.triggers)) % len(mb.triggers))
+			if n := mb.stepOpen(idx, -1); n >= 0 {
+				mb.focusTrigger(n)
+			}
 			*pbHandled = true
 		case mbVKRight:
-			mb.focusTrigger((idx + 1) % len(mb.triggers))
+			if n := mb.stepOpen(idx, 1); n >= 0 {
+				mb.focusTrigger(n)
+			}
 			*pbHandled = true
 		}
 		return 0
@@ -289,20 +321,308 @@ func mbSetRect(hEle int, x, y, cx, cy int32) {
 		false, xcc.AdjustLayout_No)
 }
 
-// layoutTriggers 按内容重排触发钮并同步根容器宽。
+// overflowIdx 返回省略号溢出菜单的虚拟下标(= 真实顶级菜单数)。
+func (mb *Menubar) overflowIdx() int { return len(mb.menus) }
+
+// triggerAt 返回第 idx 个菜单槽的触发钮; idx == len(menus) 时返回省略号触发钮。
+func (mb *Menubar) triggerAt(idx int) *Button {
+	if idx == len(mb.menus) {
+		return mb.ovfBtn
+	}
+	if idx >= 0 && idx < len(mb.triggers) {
+		return mb.triggers[idx]
+	}
+	return nil
+}
+
+// rawViewAt 返回第 idx 个菜单槽的视图(不重建省略号面板); 越界返回 nil。
+func (mb *Menubar) rawViewAt(idx int) *menubarView {
+	if idx == len(mb.menus) {
+		return mb.ovfView
+	}
+	if idx >= 0 && idx < len(mb.menus) {
+		return mb.menus[idx]
+	}
+	return nil
+}
+
+// slotVisible 报告第 idx 个菜单槽当前是否可见(未被收进省略号菜单)。
+func (mb *Menubar) slotVisible(idx int) bool {
+	if idx == len(mb.menus) {
+		return mb.ovfOn
+	}
+	return idx >= 0 && idx < len(mb.hidden) && !mb.hidden[idx]
+}
+
+// stepOpen 从 cur 起沿 dir 找下一个可见菜单槽(真实菜单 + 省略号槽); 没有返回 -1。
+func (mb *Menubar) stepOpen(cur, dir int) int {
+	n := len(mb.menus) + 1
+	for k := 1; k <= n; k++ {
+		idx := ((cur+dir*k)%n + n) % n
+		if mb.slotVisible(idx) {
+			return idx
+		}
+	}
+	return -1
+}
+
+// SetMaxWidth 设置菜单栏可用宽上限(逻辑像素): 放不下的末尾顶级菜单收进省略号触发菜单
+// (等价 antd Menu 的 overflowedIndicator, 图标固定 lucide Ellipsis). <=0 恢复按内容自撑。
+func (mb *Menubar) SetMaxWidth(px int32) *Menubar {
+	if mb == nil {
+		return mb
+	}
+	if px < 0 {
+		px = 0
+	}
+	if mb.maxWidth == px {
+		return mb
+	}
+	mb.maxWidth = px
+	if mb.open >= 0 {
+		mb.closeAll(false)
+	}
+	mb.layoutTriggers()
+	return mb
+}
+
+// MaxWidth 返回菜单栏可用宽上限(0 = 未限制, 按内容自撑)。
+func (mb *Menubar) MaxWidth() int32 {
+	if mb == nil {
+		return 0
+	}
+	return mb.maxWidth
+}
+
+// ensureOvfBtn 懒创建省略号触发钮(图标按钮 sm 档, 28×28; 外观与触发区同为 ghost).
+func (mb *Menubar) ensureOvfBtn() {
+	if mb == nil || mb.bar == nil || mb.ovfBtn != nil {
+		return
+	}
+	btn := NewButton(0, 0, 0, 0, "", mb.bar.Handle,
+		WithVariant(ButtonGhost), WithSize(ButtonSizeSm), WithIcon(icons.IconEllipsis), WithButtonHasPopup())
+	if btn == nil {
+		return
+	}
+	btn.fontPx = 14
+	btn.FitWidth()
+	btn.Show(false)
+	if mb.disabled {
+		btn.Enable(false)
+	}
+	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		*pbHandled = true
+		if mb.disabled || !mb.ovfOn {
+			return 0
+		}
+		idx := mb.overflowIdx()
+		if mb.open == idx {
+			mb.closeAll(true)
+			return 0
+		}
+		mb.openMenu(idx, false)
+		return 0
+	})
+	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if mb.disabled || !mb.ovfOn {
+			return 0
+		}
+		if mb.open >= 0 && mb.open != mb.overflowIdx() {
+			mb.openMenu(mb.overflowIdx(), false)
+		}
+		return 0
+	})
+	btn.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+		if mb.disabled || !mb.ovfOn {
+			return 0
+		}
+		switch wParam {
+		case mbVKDown, mbVKEnter, mbVKSpace:
+			mb.openMenu(mb.overflowIdx(), true)
+			*pbHandled = true
+		case mbVKLeft:
+			if n := mb.stepOpen(mb.overflowIdx(), -1); n >= 0 {
+				mb.focusTrigger(n)
+			}
+			*pbHandled = true
+		case mbVKRight:
+			if n := mb.stepOpen(mb.overflowIdx(), 1); n >= 0 {
+				mb.focusTrigger(n)
+			}
+			*pbHandled = true
+		}
+		return 0
+	})
+	mb.ovfBtn = btn
+}
+
+// rebuildOvfView 按当前被收起的顶级菜单重建省略号面板视图: 每个被收起菜单对应一个子菜单
+// 条目, 子视图与源菜单共享同一批 *menuItem(勾选 / 单选状态与回调自动同步), 子菜单递归镜像。
+func (mb *Menubar) rebuildOvfView() {
+	if mb.ovfView != nil {
+		mb.ovfView.destroyPanels()
+		mb.ovfView = nil
+	}
+	v := &menubarView{mb: mb, subs: map[int32]*menubarView{}, nextID: 1, hover: -1}
+	for i := range mb.menus {
+		if i >= len(mb.hidden) || !mb.hidden[i] {
+			continue
+		}
+		title := ""
+		if i < len(mb.titles) {
+			title = mb.titles[i]
+		}
+		sub := &menuItem{kind: menuKindSub, text: title, id: v.nextID}
+		v.nextID++
+		v.items = append(v.items, sub)
+		v.subs[sub.id] = mirrorMenubarView(mb.menus[i], mb, v, sub)
+	}
+	mb.ovfView = v
+}
+
+// mirrorMenubarView 递归镜像一个菜单视图(共享 menuItem 指针, 状态改一边两边同步)。
+func mirrorMenubarView(src *menubarView, mb *Menubar, parent *menubarView, parentItem *menuItem) *menubarView {
+	mv := &menubarView{
+		mb: mb, parent: parent, parentItem: parentItem,
+		subs: map[int32]*menubarView{}, nextID: src.nextID, hover: -1,
+		radioCB: src.radioCB,
+	}
+	mv.items = append(mv.items, src.items...)
+	for id, child := range src.subs {
+		var it *menuItem
+		for _, cand := range src.items {
+			if cand != nil && cand.id == id {
+				it = cand
+				break
+			}
+		}
+		if it != nil {
+			mv.subs[id] = mirrorMenubarView(child, mb, mv, it)
+		}
+	}
+	return mv
+}
+
+// layoutTriggers 按内容重排触发钮并同步根容器宽; maxWidth > 0 且放不下时把末尾顶级菜单
+// 收进省略号触发菜单(省略号占一个触发区宽, 前面保留一个 gap 与右内边距).
 func (mb *Menubar) layoutTriggers() {
+	if mb == nil || mb.bar == nil {
+		return
+	}
+	n := len(mb.triggers)
+	for len(mb.hidden) < n {
+		mb.hidden = append(mb.hidden, false)
+	}
+	if len(mb.hidden) > n {
+		mb.hidden = mb.hidden[:n]
+	}
+	oldHidden := append([]bool(nil), mb.hidden...)
+	ws := make([]int32, n)
+	natural := mbPad * 2
+	for i, tr := range mb.triggers {
+		w := int32(0)
+		if i < len(mb.triggerW) {
+			w = mb.triggerW[i]
+		}
+		if w <= 0 && tr != nil {
+			w = tr.GetWidth()
+		}
+		ws[i] = w
+		if i > 0 {
+			natural += mbGap
+		}
+		natural += w
+	}
+	if natural < 2*mbPad {
+		natural = 2 * mbPad
+	}
+
+	for i := range mb.hidden {
+		mb.hidden[i] = false
+	}
+	mb.ovfOn = false
+	total := natural
+
+	if mb.maxWidth > 0 && n > 0 && natural > mb.maxWidth {
+		mb.ensureOvfBtn()
+		if mb.ovfBtn != nil {
+			ovfW := mb.ovfBtn.GetWidth()
+			if ovfW <= 0 {
+				ovfW = 28
+			}
+			x := int32(mbPad)
+			fit := 0
+			for i := 0; i < n; i++ {
+				if x+ws[i]+mbGap+ovfW+mbPad > mb.maxWidth {
+					break
+				}
+				x += ws[i] + mbGap
+				fit++
+			}
+			mb.ovfOn = true
+			for i := fit; i < n; i++ {
+				mb.hidden[i] = true
+			}
+			if fit == 0 {
+				total = mbPad*2 + ovfW
+			} else {
+				total = x + ovfW + mbPad
+			}
+			if total > mb.maxWidth {
+				total = mb.maxWidth
+			}
+			if total < 2*mbPad {
+				total = 2 * mbPad
+			}
+		}
+	}
+
+	// 打开的菜单若被收起, 或省略号消失 / 隐藏集合变化(行内容会变), 先把弹层关掉.
+	hiddenChanged := len(oldHidden) != len(mb.hidden)
+	if !hiddenChanged {
+		for i := range mb.hidden {
+			if oldHidden[i] != mb.hidden[i] {
+				hiddenChanged = true
+				break
+			}
+		}
+	}
+	if mb.open >= 0 {
+		if mb.open < len(mb.menus) {
+			if mb.open < len(mb.hidden) && mb.hidden[mb.open] {
+				mb.closeAll(false)
+			}
+		} else if mb.open == len(mb.menus) && (!mb.ovfOn || hiddenChanged) {
+			mb.closeAll(false)
+		}
+	}
+
 	x := int32(mbPad)
-	for _, tr := range mb.triggers {
-		w, h := tr.GetWidth(), tr.GetHeight()
+	for i, tr := range mb.triggers {
+		if tr == nil {
+			continue
+		}
+		hidden := i < len(mb.hidden) && mb.hidden[i]
+		tr.Show(!hidden)
+		tr.Enable(!hidden && !mb.disabled)
+		if hidden {
+			continue
+		}
+		w, h := ws[i], tr.GetHeight()
 		// 按**壳体**高居中, 不按元素高: Button 的元素比视觉高多 pressShift(按下位移预留,
 		// 留在底边), 按元素高算会让壳体整体上移 1px(条内上 4 / 下 6)。
 		mbSetRect(tr.Handle, x, (mbBarH-(h-pressShift))/2, w, h)
 		x += w + mbGap
 	}
-	total := x - mbGap + mbPad
-	if total < 2*mbPad {
-		total = 2 * mbPad
+	if mb.ovfBtn != nil {
+		mb.ovfBtn.Show(mb.ovfOn)
+		mb.ovfBtn.Enable(mb.ovfOn && !mb.disabled)
+		if mb.ovfOn {
+			w, h := mb.ovfBtn.GetWidth(), mb.ovfBtn.GetHeight()
+			mbSetRect(mb.ovfBtn.Handle, x, (mbBarH-(h-pressShift))/2, w, h)
+		}
 	}
+
 	mb.bar.SetWidth(total)
 	mb.bar.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, total)
 	mb.bar.Redraw(false)
@@ -334,10 +654,13 @@ func (mb *Menubar) SetDisabled(v bool) *Menubar {
 		mb.closeAll(false)
 	}
 	mb.disabled = v
-	for _, tr := range mb.triggers {
+	for i, tr := range mb.triggers {
 		if tr != nil && xc.XC_IsHXCGUI(tr.Handle, xcc.XC_ELE) {
-			tr.Enable(!v)
+			tr.Enable(!v && !(i < len(mb.hidden) && mb.hidden[i]))
 		}
+	}
+	if mb.ovfBtn != nil && xc.XC_IsHXCGUI(mb.ovfBtn.Handle, xcc.XC_ELE) {
+		mb.ovfBtn.Enable(!v && mb.ovfOn)
 	}
 	return mb
 }
@@ -370,28 +693,46 @@ func (mb *Menubar) emitOpen() {
 
 // focusTrigger 把键盘焦点移到某个触发钮(←→ 在触发区之间移动)。
 func (mb *Menubar) focusTrigger(idx int) {
-	if idx < 0 || idx >= len(mb.triggers) {
+	tr := mb.triggerAt(idx)
+	if tr == nil {
 		return
 	}
-	xc.XWnd_SetFocusEle(mb.hWnd, mb.triggers[idx].Handle)
+	xc.XWnd_SetFocusEle(mb.hWnd, tr.Handle)
 }
 
-// openMenu 打开第 idx 个菜单。keyboard=true 时高亮第一个可选项。
+// openMenu 打开第 idx 个菜单槽(真实菜单, 或 == len(menus) 的省略号溢出菜单)。
+// keyboard=true 时高亮第一个可选项。
 func (mb *Menubar) openMenu(idx int, keyboard bool) {
-	if mb == nil || mb.disabled || idx < 0 || idx >= len(mb.menus) {
+	if mb == nil || mb.disabled || idx < 0 || idx > len(mb.menus) {
 		return
 	}
-	v := mb.menus[idx]
-	if mb.open == idx && v.panel != nil && v.panel.IsOpen() {
-		return
-	}
-	if mb.open >= 0 && mb.open < len(mb.menus) {
-		old := mb.menus[mb.open]
-		old.closeChild()
-		if old.panel != nil {
-			old.panel.Hide()
+	var v *menubarView
+	if idx == len(mb.menus) {
+		if !mb.ovfOn || mb.ovfBtn == nil {
+			return
 		}
-		old.hover = -1
+		if mb.open == idx && mb.ovfView != nil && mb.ovfView.panel != nil && mb.ovfView.panel.IsOpen() {
+			return
+		}
+		mb.rebuildOvfView()
+		v = mb.ovfView
+	} else {
+		v = mb.menus[idx]
+		if mb.open == idx && v.panel != nil && v.panel.IsOpen() {
+			return
+		}
+	}
+	if v == nil {
+		return
+	}
+	if mb.open >= 0 {
+		if old := mb.rawViewAt(mb.open); old != nil {
+			old.closeChild()
+			if old.panel != nil {
+				old.panel.Hide()
+			}
+			old.hover = -1
+		}
 	}
 	v.build()
 	if v.panel == nil {
@@ -402,19 +743,28 @@ func (mb *Menubar) openMenu(idx int, keyboard bool) {
 		v.hover = v.nextRow(-1, 1)
 	}
 	mb.open = idx
-	mb.triggers[idx].SetExpanded(true)
+	anchor := mb.triggerAt(idx)
+	if anchor == nil {
+		mb.open = -1
+		return
+	}
+	anchor.SetExpanded(true)
 	v.body.Redraw(false)
 	x, y := mb.popupPos(idx)
 	// ShowAt 之前先按最终大小重绘一次内容, 避免首帧空白(弹层窗口在屏幕外预显示)
 	v.body.Redraw(true)
-	v.panel.ShowAt(mb.triggers[idx].Handle, x, y)
+	v.panel.ShowAt(anchor.Handle, x, y)
 	mb.emitOpen()
 }
 
 // popupPos 返回弹层左上角的屏幕逻辑坐标(alignOffset -4, sideOffset 8)。
 func (mb *Menubar) popupPos(idx int) (int32, int32) {
+	tr := mb.triggerAt(idx)
+	if tr == nil {
+		return 0, 0
+	}
 	var rc, wr xc.RECT
-	xc.XEle_GetWndClientRect(mb.triggers[idx].Handle, &rc)
+	xc.XEle_GetWndClientRect(tr.Handle, &rc)
 	// XWnd_GetRect 返回的是**逻辑像素**(与 XEle_SetRect 同一坐标系), 不要再除 DPI;
 	// 只有 Win32 的 GetWindowRect 才是物理像素(见 panelScreenPos)。
 	xc.XWnd_GetRect(mb.hWnd, &wr)
@@ -442,10 +792,12 @@ func (mb *Menubar) onPanelHidden(v *menubarView) {
 		return
 	}
 	v.closeChild()
-	if mb.open >= 0 && mb.open < len(mb.menus) && mb.menus[mb.open] == v {
+	if mb.open >= 0 && mb.rawViewAt(mb.open) == v {
 		mb.lastClose = time.Now()
 		mb.lastCloseIdx = mb.open
-		mb.triggers[mb.open].SetExpanded(false)
+		if tr := mb.triggerAt(mb.open); tr != nil {
+			tr.SetExpanded(false)
+		}
 		mb.open = -1
 		mb.emitOpen()
 	}
@@ -463,13 +815,16 @@ func (mb *Menubar) closeAll(focusTrigger bool) {
 		return
 	}
 	idx := mb.open
-	v := mb.menus[idx]
-	v.closeChild()
-	if v.panel != nil {
-		v.panel.Hide()
+	if v := mb.rawViewAt(idx); v != nil {
+		v.closeChild()
+		if v.panel != nil {
+			v.panel.Hide()
+		}
+		v.hover = -1
 	}
-	v.hover = -1
-	mb.triggers[idx].SetExpanded(false)
+	if tr := mb.triggerAt(idx); tr != nil {
+		tr.SetExpanded(false)
+	}
 	mb.open = -1
 	mb.lastClose = time.Now()
 	mb.lastCloseIdx = idx
@@ -483,10 +838,11 @@ func (mb *Menubar) closeAll(focusTrigger bool) {
 // 激活, 立刻 SetFocusEle 会被随后的激活流程覆盖(实测: ESC 后按 ↓ 重新打开的是
 // 上一次点过的菜单); 推迟到消息循环再还焦点。
 func (mb *Menubar) focusTriggerLater(idx int) {
-	if idx < 0 || idx >= len(mb.triggers) {
+	tr := mb.triggerAt(idx)
+	if tr == nil {
 		return
 	}
-	trigger := mb.triggers[idx].Handle
+	trigger := tr.Handle
 	app.AfterFunc(0, func() {
 		if !xc.XC_IsHXCGUI(mb.hWnd, xcc.XC_WINDOW) || !xc.XC_IsHXCGUI(trigger, xcc.XC_ELE) {
 			return
@@ -882,8 +1238,7 @@ func (v *menubarView) closeChild() {
 	if v.panel != nil && v.panel.keepOnBlur {
 		v.panel.keepOnBlur = false
 		// 焦点还给父菜单, 后续点击外部仍能触发父层的失焦关闭
-		if v.mb != nil && v.mb.open >= 0 && v.mb.open < len(v.mb.menus) &&
-			v.mb.menus[v.mb.open] == v && v.panel.IsOpen() {
+		if v.mb != nil && v.mb.open >= 0 && v.mb.rawViewAt(v.mb.open) == v && v.panel.IsOpen() {
 			wapi.SetForegroundWindow(v.panel.win.GetHWND())
 		}
 	}
@@ -943,14 +1298,14 @@ func (v *menubarView) onKeyDown(wParam uintptr) bool {
 	case mbVKRight:
 		if v.hover >= 0 && v.rows[v.hover].it.kind == menuKindSub {
 			v.openChild(v.hover)
-		} else {
-			mb.openMenu((mb.open+1)%len(mb.menus), true)
+		} else if next := mb.stepOpen(mb.open, 1); next >= 0 {
+			mb.openMenu(next, true)
 		}
 	case mbVKLeft:
 		if v.child != nil {
 			v.closeChild()
-		} else {
-			mb.openMenu((mb.open-1+len(mb.menus))%len(mb.menus), true)
+		} else if next := mb.stepOpen(mb.open, -1); next >= 0 {
+			mb.openMenu(next, true)
 		}
 	case mbVKTab:
 		mb.closeAll(true)

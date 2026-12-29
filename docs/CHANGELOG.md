@@ -5,6 +5,13 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Menu 台账批次 C 落地: 横向溢出折叠(省略号) + MaxWidth 上限(2026-12-29)**:
+  - **menubar**: 新增 `WithMenubarMaxWidth(px)` / `SetMaxWidth(px)` / `MaxWidth()`; 超宽时末尾放不下的顶级菜单隐藏并出现末尾省略号触发钮(固定 lucide `Ellipsis`, sm ghost 28×28); 省略号面板把每个被收起菜单作子菜单条目并递归镜像源视图(共享 `menuItem`, 勾选 / 单选 / 回调状态同步, 子菜单最小宽 128 / 重叠 4px); 省略号槽参与 `←→` / 焦点 / 禁用与 `OnOpenChange`.
+  - **navigation-menu**: `NewNavigationMenu` 加可选 opts + `WithNavigationMenuMaxWidth(px)` / `SetMaxWidth(px)` / `MaxWidth()`; 超宽时末尾顶级项隐藏(布局跳过 + 焦点跳过), 省略号触发钮 36×36 `Ellipsis` 16; 溢出面板列被收起项(当前页 `bg-muted/50` / 悬停 `muted` / 禁用 50%), 链接点击回调并收起, 菜单项在省略号下方打开共享视口(`panelAnchorHandle`), 上下键 / Home / End / Enter / Esc / ←→ 行导航; 非激活弹层行悬停走 `watchTick` 光标轮询.
+  - **demo**: 导航5 新增「横向溢出折叠(省略号)」卡(限宽 240): 菜单栏 文件 / 编辑 / 视图 + 省略号 → 帮助(文档 / 关于 → 检查更新) / 窗口 / 工具; 导航菜单 首页 / 开始使用 / 文档 + 省略号 → 组件(共享视口) / 定价; 状态 Label 记录最近操作.
+  - **台账 / 文档**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 第十节 MN17 → 已落地, 组件清单第 9 项 → 已落地, 10.1 / 10.4–10.9 与 CHANGELOG 同步; 10.3 补「自定义省略号图标 / 自动量父宽不做」.
+  - **验收**: 单测 `TestMenubarOverflowStep` / `TestMirrorMenubarViewSharesItems` / `TestNavOverflowMoveHover` / `TestNavItemsSame`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目逐组件 `add menubar` / `add navigation-menu` / `add --all` + `go build ./ui` 全过; demo 构建后 150% DPI 实机点验上述溢出菜单路径全部命中状态文本.
+
 - ✅ **antd Menu 台账批次 B 落地: navigation-menu 顶级项当前页状态 + demo 导航5 对照示例(2026-12-29)**:
   - **新增 API**: `NavigationMenuItem.SetActive(bool) *NavigationMenuItem` / `Active() bool`; `navItem` 新增 `active`, 与 `open` 共用 `bg-muted/50`(悬停回 `bg-muted`), `SetActive` 只对元件 `Redraw(false)`、不改弹层开合.
   - **语义**: 顶部导航当前页(对应 antd `selectedKeys` 与子菜单含选中项时标题高亮): 顶级普通链接直接标自己; 菜单触发区由调用方在子项激活时置 active(不自动向上聚合); 内容链接沿用已有 `SetActive`.
