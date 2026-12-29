@@ -981,9 +981,12 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 	}
 
 	// 色块: 未选过用 muted 底, 免得占位状态下画出一块黑。
-	// 边框不用 FillRound + StrokeRound: StrokeRound 沿路径居中描边会外扩 0.5px, 16px 小圆角的
-	// 四角会叠出填充色的杂边; 改成"外圈 = 色值上叠边框色的合成色, 内缩 1px 再铺色芯"两次
-	// FillRound(等价 CSS 背景 + border-box 边框), 四角只剩干净的抗锯齿.
+	// 边框分三步: 先铺边框色圆角底(半径 4), 再铺比边框更圆的色芯(半径 6), 最后 StrokeRound
+	// 画 1px 边框 —— 色芯半径小于等于边框半径时, 四角会从描边圆弧外漏出填充色杂边(见
+	// DESIGN 第八节 241); 色芯放大到 6 后退进描边内侧, 四角只剩抗锯齿。
+	// 不用"外圈 + 内缩 1px 色芯"两次 FillRound: 150% DPI 下 1px = 1.5 物理像素, 整数矩形
+	// 会把内芯四边各自取整成左 1 右 2 的偏心边框(用户看到"右边上边有灰框, 左侧下侧没有",
+	// 见第八节 10 的相位取整)。
 	sw := xc.RECT{
 		Left:   p.Rc.Left + 10, // pl-2.5
 		Top:    p.Rc.Top + (p.H()-16)/2,
@@ -994,9 +997,10 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 	if c.value != "" {
 		swatch = xui.Hex(c.value)
 	}
-	p.FillRound(&sw, colorPickerOver(swatch, t.Border), 4)
-	inner := xc.RECT{Left: sw.Left + 1, Top: sw.Top + 1, Right: sw.Right - 1, Bottom: sw.Bottom - 1}
-	p.FillRound(&inner, swatch, 3)
+	borderCol := colorPickerOver(swatch, t.Border)
+	p.FillRound(&sw, borderCol, 4)
+	p.FillRound(&sw, swatch, 6)
+	p.StrokeRound(&sw, borderCol, 4, 1)
 
 	x := sw.Right + 8 // 色块 16 + 间距 8
 	fore := t.Foreground

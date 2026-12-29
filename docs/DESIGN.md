@@ -913,7 +913,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **238** 刻度短线要以步进点中心为轴对称画 2px、先于轨道画并伸到轨道中线, 轨道两端落在刻度线外缘(`trackDrawRect` 外扩 1px, 值轴与刻度 / 圆点 / 滑块中心不动), 步进点按 antd 的 8px 描边圆点画且后画(`sliderTickRect` / `trackDrawRect` / `paintDots` / `onPaint`): 1px 宽的 `[pos, pos+1]` 中心偏右半逻辑像素, 150% DPI 取整后压在圆点右缘, 2px 宽 `[pos-1, pos+1]` 才在任意 DPI 下同心; 短线只叠 1px 够不到胶囊圆角(端点刻度悬空留白缝), 画到中线并让轨道盖住落在轨道内的部分; 圆点 = 8px 描边色实心圆 + 4px 内芯(Card 填充, 激活 Ring / 未激活 Border 描边), 圆点在轨道之后画, 盖住短线靠近圆点的一段
 - **239** 原生菜单选择事件在 `XMenu_Popup` 返回之后才异步派发(`XWM_MENU_EXIT → Popup 返回 → 0x700d XWM_MENU_SELECT`): 回调里 `pbHandled` / 返回值拦不住关闭(keep-open 做不到), 弹出同一栈帧里立刻销毁宿主窗口或相关状态会丢掉 `MenuOnSelect` 回调
 - **240** 原生菜单给子菜单触发项加 `Menu_Item_Flag_Disable` 只拦点击、仍会悬停展开: 禁用子菜单(含整菜单禁用)的后代必须在 `build` / `applyItemWidths` 跳过不 `AddItem`, 触发项本身保留禁用态
-- **241** 16px 小圆角色块不能用 `FillRound` + `StrokeRound` 描边: 描边沿路径居中会外扩 0.5px, 四角叠出填充色杂边; 改成外圈铺"色值上叠边框色"的合成色 `FillRound`(半径 4) + 内缩 1px 铺色芯 `FillRound`(半径 3), 等价 CSS 背景 + border-box
+- **241** 16px 小圆角色块描边: `FillRound` + `StrokeRound` 同半径四角会漏色芯, 而"外圈 + 内缩 1px 色芯"两次 `FillRound` 在 150% DPI 下取整偏心(右/上 2px、左/下 1px); 改成同矩形三步: 边框色 `FillRound`(半径 4) → 色芯 `FillRound`(半径 6, 比边框更圆退进描边内侧) → `StrokeRound` 1px 边框(半径 4), 四边各 1 物理像素对称
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 
