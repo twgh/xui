@@ -5,6 +5,13 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Menu 台账批次 B 落地: navigation-menu 顶级项当前页状态 + demo 导航5 对照示例(2026-12-29)**:
+  - **新增 API**: `NavigationMenuItem.SetActive(bool) *NavigationMenuItem` / `Active() bool`; `navItem` 新增 `active`, 与 `open` 共用 `bg-muted/50`(悬停回 `bg-muted`), `SetActive` 只对元件 `Redraw(false)`、不改弹层开合.
+  - **语义**: 顶部导航当前页(对应 antd `selectedKeys` 与子菜单含选中项时标题高亮): 顶级普通链接直接标自己; 菜单触发区由调用方在子项激活时置 active(不自动向上聚合); 内容链接沿用已有 `SetActive`.
+  - **demo**: 导航5「导航菜单」卡改为横向顶部导航对照示例: 初始「开始使用」高亮, 点内容链接后状态与所属顶级项同步高亮(「组件 / 按钮」→「组件」高亮), 点「文档」顶级链接后「文档」高亮、其它退出; 卡片描述同步.
+  - **台账 / 文档**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 第十节 MN7 → 已落地, 组件清单备注与 10.1 / 10.4–10.9 同步结论(批次 C 水平溢出仍待评估).
+  - **验收**: 新增 `TestNavigationMenuItemActive`(nil 安全 / 返回自身 / 置位 / 重复置位 / 取消); `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 以 `-ldflags="-s -w -H windowsgui" -trimpath` 构建, 150% DPI 实机点验: 初始「开始使用」带当前页浅底, 点「组件」→「按钮」后状态「组件 / 按钮」且「组件」接管底色、「开始使用」退出, 点「文档」后「文档」带底色、「组件」退出.
+
 - ✅ **demo 菜单示例归位 + 禁用子菜单不可展开 + 可选菜单文案不再截断(2026-12-28)**:
   - **文件归属**: `iconpage.go` 只留图标页(`buildIconPage` / tile / 筛选分页); `buildDemoTree` 移到 `datapage.go`; 菜单状态与 `showDemoMenu` / `contextTrigger` / `showDemoContextMenu` 移到 `nav1page.go`(原本分错文件, 图标页未用到).
   - **禁用子菜单**: `components/menu.go` 新增 `underDisabledSub`, `build` / `applyItemWidths` 跳过禁用 `Sub`(含 `SetDisabled(true)` 整菜单)的后代(嵌套子菜单与分隔栏一并跳过) —— 原生菜单只拦点击、不拦悬停展开, 之前给触发项加 `Menu_Item_Flag_Disable` 仍能展开子项; 触发项本身仍保留禁用态与箭头. 记入 DESIGN 第八节 240; 单测 `TestMenuUnderDisabledSub`.

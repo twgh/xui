@@ -143,6 +143,7 @@ type navItem struct {
 	links  []*NavigationMenuLink
 
 	open         bool
+	active       bool // 当前页 / 所属菜单含当前页(SetActive): bg-muted/50, 悬停回 bg-muted
 	disabled     bool
 	suppressOpen bool // ESC/Tab/点击关掉后, 指针还停在触发区上时不要被 MouseMove 立刻重开
 	chevron      float64
@@ -438,6 +439,25 @@ func (i *NavigationMenuItem) SetDisabled(v bool) *NavigationMenuItem {
 		it.nav.closeAll(false)
 	}
 	return i
+}
+
+// SetActive 标记顶级项为当前页(上游顶级 NavigationMenuLink 的 data-active):
+// bg-muted/50, 悬停回 bg-muted. 普通链接直接标自己; 菜单触发区可由调用方在子项激活时
+// 置 true(子菜单含当前页时标题高亮). 只重绘元件(延迟重绘), 不改弹层开合.
+func (i *NavigationMenuItem) SetActive(active bool) *NavigationMenuItem {
+	if i == nil || i.it == nil || i.it.active == active {
+		return i
+	}
+	i.it.active = active
+	if i.it.btn != nil && xc.XC_IsHXCGUI(i.it.btn.Handle, xcc.XC_ELE) {
+		i.it.btn.Redraw(false)
+	}
+	return i
+}
+
+// Active 报告顶级项是否为当前页。
+func (i *NavigationMenuItem) Active() bool {
+	return i != nil && i.it != nil && i.it.active
 }
 
 // Value 返回当前打开菜单的值("" = 全关)。
@@ -1335,8 +1355,8 @@ func (n *NavigationMenu) paintItem(it *navItem) func(hEle int, hDraw int, pbHand
 		disabled := st.Disabled || it.disabled
 		hv := xui.Hover(hEle, st.Hover && !disabled)
 		var bg xui.Color
-		if it.open {
-			// data-popup-open:bg-muted/50, 悬停时回到全亮 bg-muted
+		if it.open || it.active {
+			// data-popup-open / data-active: bg-muted/50, 悬停时回到全亮 bg-muted
 			bg = t.Muted.ScaleAlpha(0.5 + 0.5*hv)
 		} else if st.Pressed && !disabled {
 			// data-pressed:bg-muted

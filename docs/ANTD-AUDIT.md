@@ -23,7 +23,7 @@
 | 7 | Pagination 分页 | [pagination-cn](https://ant.design/components/pagination-cn) | `pagination`(已有独立组件，另 `datatable` 页脚承担表格分页) | 已落地 | 见第八节; 基础 / 折叠 / 四种形态 / 键盘已有，每页条数切换与总数由 `DataTable` 页脚承担; 批次 A(PAG5 / PAG6 / PAG8 / PAG9)与批次 B(PAG4 / PAG10 / PAG11 / PAG12)全部落地 |
 | 8 | Dropdown 下拉菜单 | [dropdown-cn](https://ant.design/components/dropdown-cn) | `menu`(已有 Menu / ContextMenu, 不新增组件; 触发区与分裂按钮用 `button` / `button-group` 组合) | 已落地 | 见第九节; 条目 / 多级 / 12 向定位 / 右键触发 / 可选(Check·Radio) / 禁用 / 开合回调已由现有 `menu` 承担; 分裂按钮与 loading 用 `ButtonGroup + Button + Menu` 组合; 悬停触发 / 箭头 / 自定义内容不搬; 探针确认原生菜单选择事件在关闭后异步派发、受控保持打开不做(见 9.8); demo 对照示例已补 |
 
-| 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 部分落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照，批次 B 顶部当前项选中态待实现，批次 C 水平溢出待评估 |
+| 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 部分落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态已落地，批次 C 水平溢出待评估 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -1289,7 +1289,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 
 本库不新增"大而全"的 Menu 组件: shadcn 本身就把持久导航拆成三件 —— 顶部导航用 `navigation-menu`(触发区 + 共享视口 + 内容链接)或 `menubar`(命令式菜单栏: 触发钮 + 下拉面板 + 多级子菜单), 侧边 / 内嵌导航用 `sidebar`(分组 + 菜单按钮 + 内联子菜单 + 图标栏折叠 + tooltip), 弹出式命令列表用 `menu` 原生弹层 + 窗口级皮肤(见第九节)。现有 API 已覆盖绝大多数可搬语义: 选中态由调用方持有(`SidebarMenuButton.SetActive` / `NavigationMenuLink.SetActive` 等), 展开态用 `SubOpen` / `SetSubOpen` / `ToggleSub` 与父项 `WithSidebarItemOnClick` 组合实现受控 `openKeys` 与手风琴, 条目模型用构造方法 + 闭包替代 `items` / `key`。
 
-缺口与待办: ① 顶部导航的**当前项选中态**在 `navigation-menu` 只有内容链接有 `SetActive`, 顶级普通链接与菜单触发区没有(对应 antd `selectedKeys` 与子菜单含选中项时标题高亮; shadcn 顶级 `NavigationMenuLink` 有 `data-active`) → 批次 B; ② 水平空间的**溢出省略折叠**(`overflowedIndicator`) 两个横向组件都没有, Base UI / shadcn 也无此能力, 先拍板 → 批次 C; ③ `vertical` 弹出形态、运行时切 `mode`、折叠后悬停弹子菜单、内嵌多级子菜单、侧栏 `danger`、组件级 `theme` 等归 10.3 不做。结论: **不新增组件**; 批次 A 只登记现有组合对照, 批次 B 待实现, 批次 C 待评估。
+缺口与待办: ① 顶部导航的**当前项选中态**已补齐(批次 B): `navigation-menu` 内容链接原有 `SetActive`, 顶级普通链接与菜单触发区补上 `NavigationMenuItem.SetActive(bool)` / `Active()`(对应 antd `selectedKeys` 与子菜单含选中项时触发区高亮; shadcn 顶级 `NavigationMenuLink` 有 `data-active`); ② 水平空间的**溢出省略折叠**(`overflowedIndicator`) 两个横向组件都没有, Base UI / shadcn 也无此能力, 先拍板 → 批次 C; ③ `vertical` 弹出形态、运行时切 `mode`、折叠后悬停弹子菜单、内嵌多级子菜单、侧栏 `danger`、组件级 `theme` 等归 10.3 不做。结论: **不新增组件**; 批次 A 只登记现有组合对照, 批次 B 已落地, 批次 C 待评估。
 
 ### 10.2 特性汲取表
 
@@ -1301,7 +1301,7 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 | MN4 | 运行时切换菜单类型(「切换菜单类型」demo) | 同一实例在 `inline` / `vertical` / `horizontal` 间动态切换 | 不做 —— 形态由组件类型决定(`sidebar` / `menubar` / `navigation-menu`), 切换需重建实例; Go 侧无 CSS 类切形态概念 | P2 | 不做 |
 | MN5 | 缩起内嵌 `inlineCollapsed` + `title` 折叠提示 | `inlineCollapsed` 收起成图标栏(默认宽 80); 折叠后悬停条目显示 `title` 悬浮标题; 父项悬停弹子菜单 | `sidebar`: `WithSidebarCollapsible(SidebarCollapsibleIcon)` + `WithSidebarOpen(false)` / `Toggle` / `SetOpen` / Ctrl+B(可关); 折叠宽 48(3rem, shadcn); `WithSidebarItemTooltip(title)` 悬停提示; 折叠时隐藏文字 / 分组标签 / 徽章 / 动作 / 子菜单(同 shadcn `group-data-[collapsible=icon]`); 父项悬停弹子菜单归 10.3 不做 | P0 | 已落地 |
 | MN6 | 展开受控 / 默认展开 / 手风琴 `openKeys` / `defaultOpenKeys` / `onOpenChange` / 只展开当前父级 | `openKeys` 受控展开数组, `defaultOpenKeys` 初始展开, `onOpenChange(openKeys)` 通知; 「只展开当前父级菜单」demo 用受控 openKeys 只保留一个 | `sidebar`: 子菜单默认展开(AddSub 后 `SetSubOpen(false)` 即起手收起), `SubOpen()` / `SetSubOpen(bool)` / `ToggleSub()` 读写; 用户点击父项(含键盘回车 / 空格走原生 Button)时先 `ToggleSub` 再回调 `WithSidebarItemOnClick`, 在回调里读 `SubOpen()` 并 `SetSubOpen(false)` 关其它父项 → 等价受控 openKeys 与手风琴; 不另设 keys 数组 / `OnOpenChange`; `menubar` 弹出子菜单由自身管理开合 | P0 | 已落地 |
-| MN7 | 选中模型 `selectedKeys` / `defaultSelectedKeys` / `selectable` / `multiple` / `onSelect` / `onDeselect` | 选中 key 数组(受控 / 非受控), `multiple` 多选, `selectable=false` 禁止选中, 点已选项取消并调 `onDeselect` | 状态由调用方持有: `sidebar` `WithSidebarItemActive` / `SetActive` / `Active` 逐项控制 —— 单选在点击回调里清旧项, 多选多项同时置 true, 取消选中在回调里按 `Active()` 翻转, 不设选中态即 `selectable=false`; `navigation-menu` 内容链接 `SetActive` / `Active` 已有, **顶级普通链接与菜单触发区的当前项底色未支持**(批次 B: `NavigationMenuItem.SetActive(bool)`); `menubar` / `menu` 的勾选 / 单选由 `Check` / `Radio` + `OnRadioGroupChange` 承担; 无 key 数组(Go 指针 / 闭包即条目身份) | P0 | 部分落地 |
+| MN7 | 选中模型 `selectedKeys` / `defaultSelectedKeys` / `selectable` / `multiple` / `onSelect` / `onDeselect` | 选中 key 数组(受控 / 非受控), `multiple` 多选, `selectable=false` 禁止选中, 点已选项取消并调 `onDeselect` | 状态由调用方持有: `sidebar` `WithSidebarItemActive` / `SetActive` / `Active` 逐项控制 —— 单选在点击回调里清旧项, 多选多项同时置 true, 取消选中在回调里按 `Active()` 翻转, 不设选中态即 `selectable=false`; `navigation-menu` 内容链接 `SetActive` / `Active` 已有, 顶级普通链接与菜单触发区也支持 `SetActive(bool)` / `Active()`(批次 B: `bg-muted/50`, 悬停回 `bg-muted`; 菜单触发区可由调用方在子项激活时置 true, 对应子菜单含选中项时标题高亮); `menubar` / `menu` 的勾选 / 单选由 `Check` / `Radio` + `OnRadioGroupChange` 承担; 无 key 数组(Go 指针 / 闭包即条目身份) | P0 | 已落地 |
 | MN8 | 声明式条目模型 `items` / `ItemType` / `key` | `items: ItemType[]`(MenuItem / SubMenu / Group / Divider), `key` 唯一标志, 回调带 `key` / `keyPath` / `domEvent` | 声明式数组不搬, 用构造方法: `Sidebar` 的 `AddGroup` / `AddItem` / `AddSub` / `AddSeparator`, `Menu` / `Menubar` 的 `Item` / `Check` / `Radio` / `Label` / `Separator` / `Sub`; 回调闭包直接绑定条目, 不设 key / keyPath / 事件对象(同 9.3) | P0 | 已落地 |
 | MN9 | 条目图标 `icon` | 任意 ReactNode 图标 | 统一 lucide path: `Sidebar` `AddItem(text, icon)` / `SetIcon(path)`, `MenuIcon(path)`(`menu` / `menubar`), `NavigationMenuLink.SetIcon(path)`; 任意 ReactNode 不搬 | P1 | 已落地 |
 | MN10 | 条目额外内容 `extra` | 右侧额外节点 ReactNode(5.21), 如标签 / 自定义控件 | 文本 / 徽章 / 动作覆盖常见形态: `menu` / `menubar` 的 `MenuShortcut`(右对齐小字), `sidebar` 的 `WithSidebarItemBadge` / `SetBadge` + `WithSidebarItemAction` / `SetAction`(20×20 动作钮) / `Content()` 内容槽; 任意 ReactNode 不搬 | P1 | 已落地 |
@@ -1350,25 +1350,25 @@ antd Menu(导航菜单)的价值在**持久型导航列表**的三形态与一�
 
 | 部位 | 规格 |
 |---|---|
-| 顶部导航(`navigation-menu`) | 触发区 h-9(36) px-2.5 rounded-lg text-sm, 悬停 / 按下 / 展开 `bg-muted`(展开 50%, 悬停回全亮), chevron 12 旋转 180°; 共享视口 `popoverPanel`(p-1、sideOffset 8、工作区夹取), 内容切换 350ms 滑入 208 + 淡入; 内容链接行: 标题 14 + 说明 14 muted(说明可空则行高 36), 悬停 `bg-muted`, 当前页 `SetActive` → `bg-muted/50`(悬停回 `bg-muted`), 前置图标 16; 顶级普通链接同触发区样式, 顶级当前项底色待批次 B |
+| 顶部导航(`navigation-menu`) | 触发区 h-9(36) px-2.5 rounded-lg text-sm, 悬停 / 按下 / 展开 `bg-muted`(展开 50%, 悬停回全亮), chevron 12 旋转 180°; 共享视口 `popoverPanel`(p-1、sideOffset 8、工作区夹取), 内容切换 350ms 滑入 208 + 淡入; 内容链接行: 标题 14 + 说明 14 muted(说明可空则行高 36), 悬停 `bg-muted`, 当前页 `SetActive` → `bg-muted/50`(悬停回 `bg-muted`), 前置图标 16; 顶级普通链接同触发区样式, 顶级当前项 `SetActive` → `bg-muted/50`(悬停回 `bg-muted`, 菜单触发区可标所属栏目) |
 | 菜单栏(`menubar`) | 根 h-9(36) rounded-md `bg-background` + 边框 + p-1 gap-1, 触发区 sm ghost(text-sm); 弹层 `bg-popover` rounded-md 1px 边框 shadow-md、最小宽 192, 子菜单最小宽 128、与父面板重叠 4px; 条目 h-8(32) px-2 text-sm, 悬停 `bg-accent`; 前置图标 16 / 勾选·单选指示器在左(文字从 32 起)、快捷键右对齐 text-xs muted、`MenuDestructive` 红字 + hover 红淡底、禁用 50%; Label text-sm medium、分隔线 1px `bg-border`(沿用现有 menubar 规格, 本批不改几何) |
 | 内嵌侧栏(`sidebar`) | 展开 256(16rem) / 图标栏 48(3rem); 分组 p-2、组标签 h-8 px-2 text-xs muted; 菜单按钮 h-8(默认) / h-7(sm) / h-12(lg), 图标 16 + 文字 text-sm(超宽省略), 选中 `SetActive` → `bg-sidebar-accent` + medium; 子菜单 `AddSub`: `mx-3.5` + 1px `border-l sidebar-border` + `px-2.5`, 子项 h-7, 200ms 高度过渡; 折叠态隐藏文字 / 组标签 / 徽章 / 动作 / 子菜单, 悬停弹 `Tooltip`; Rail / 触发钮 / Ctrl+B 开合 |
 | 条目 / 复用部件 | 弹出菜单条目沿用 `menu_model.go`: `Item` / `Check` / `Radio` / `Label` / `Separator` / `Sub` + `MenuShortcut` / `MenuIcon` / `MenuDisabled` / `MenuDestructive` / `MenuInset` / `MenuGroup` / `MenuOnSelect` / `MenuOnCheck`; `menubar` 与原生 `menu` 共用同一模型 |
-| 选中 / 展开状态 | `sidebar` `WithSidebarItemActive` / `SetActive` / `Active`; `navigation-menu` 内容链接 `SetActive` / `Active`, 顶级项 `SetActive` 待批次 B; `sidebar` `SubOpen` / `SetSubOpen` / `ToggleSub`; `menubar` `OnOpenChange` / `SetDisabled`; `navigation-menu` `Value` / `SetValue` / `OnValueChange` / `Close` |
+| 选中 / 展开状态 | `sidebar` `WithSidebarItemActive` / `SetActive` / `Active`; `navigation-menu` 内容链接与顶级项 `SetActive` / `Active`; `sidebar` `SubOpen` / `SetSubOpen` / `ToggleSub`; `menubar` `OnOpenChange` / `SetDisabled`; `navigation-menu` `Value` / `SetValue` / `OnValueChange` / `Close` |
 | 折叠提示 | `WithSidebarItemTooltip` / `SetTooltip`(折叠成图标栏后悬停弹右侧 Tooltip; 对应 antd `title`); 不配则无提示 |
 | 装饰 / 焦点 | 分隔线 / 组标签 / 图标等纯装饰元素不进焦点链, 若新增须 `EnableMouseThrough(true)` + `EnableFocus(false)` + `EnableDrawFocus(false)`(见 DESIGN 210); 菜单按钮 / 链接复用原生按钮焦点环与键盘激活 |
 
-### 10.5 建议 API
+### 10.5 现有与建议 API
 
-无需新增组件类型: 现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 的组合即等价写法(批次 A 不改码); 批次 B 只给 `NavigationMenuItem` 补一对当前项状态方法。
+无需新增组件类型: 现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 的组合即等价写法(批次 A 不改码); 批次 B 已给 `NavigationMenuItem` 补上当前项状态方法。
 
 ```go
-// 现有(批次 A 全部由它们组合, 不改):
+// 现有(批次 A 全部由它们组合):
 // 顶部导航: navigation-menu
 NewNavigationMenu(hParent) / AddMenu(title, build, opts...) / AddLink(title, onClick, opts...)
 NavigationMenuContent.Link(title, desc, fn) / LinkIn(hParent, title, desc, fn) / Handle()
 NavigationMenuLink.SetIcon(path) / SetActive(active) / Active()
-NavigationMenuItem: SetDisabled(v) / Value() / Button()
+NavigationMenuItem: SetActive(active) / Active() / SetDisabled(v) / Value() / Button() // SetActive / Active 为批次 B 新增
 NavigationMenu: Value() / SetValue(value) / IsOpen() / Close() / OnValueChange(fn)
 WithNavigationMenuValue(v) / WithNavigationMenuWidth(w)
 
@@ -1388,7 +1388,7 @@ SidebarMenuButton: SetActive / Active / SetIcon / SetBadge / SetTooltip / SetAct
   → SubOpen() / SetSubOpen(bool) / ToggleSub()
 SidebarItemOption: WithSidebarItemActive / Variant / Size / Badge / Tooltip / Disabled / OnClick / Action / ActionOnHover
 
-// 批次 B(待实现): 顶部导航当前项状态
+// 批次 B 已落地(顶部导航当前项状态):
 func (i *NavigationMenuItem) SetActive(active bool) *NavigationMenuItem // 顶级普通链接 / 菜单触发区当前页底色(同内容链接 bg-muted/50, 悬停回 bg-muted)
 func (i *NavigationMenuItem) Active() bool
 ```
@@ -1411,16 +1411,16 @@ accordion := func(self *ui.SidebarMenuButton) {
 // 父项: g.AddItem("项目", icons.IconFolder, ui.WithSidebarItemOnClick(func() { accordion(projects) })).AddSub()
 ```
 
-- **选中**: 状态由调用方持有: `SetActive` / `Active`; 单选在点击回调里清旧项, 多选独立置 true / false, 取消选中同回调; 程序化 `SetActive` 不触发点击回调(与其他组件一致); `navigation-menu` 内容链接 `SetActive`; 顶级项 active 按批次 B。
+- **选中**: 状态由调用方持有: `SetActive` / `Active`; 单选在点击回调里清旧项, 多选独立置 true / false, 取消选中同回调; 程序化 `SetActive` 不触发点击回调(与其他组件一致); `navigation-menu` 内容链接与顶级项都支持 `SetActive` / `Active`(菜单触发区由调用方在子项激活时置 active, 不自动向上聚合)。
 - **缩起 / 展开**: `WithSidebarCollapsible(SidebarCollapsibleIcon)`; `Toggle` / `SetOpen` / `AddTrigger` / Rail / Ctrl+B(默认开, `WithSidebarNoShortcut` 关); 折叠态菜单项悬停出右侧 `Tooltip`, 子菜单 / 徽章 / 动作隐藏, 父项不弹子菜单。
 - **禁用**: `WithSidebarItemDisabled` / `SetDisabled` 整行不响应不进焦点; `menu` / `menubar` `MenuDisabled()` 条目与子菜单触发项禁用(禁用子菜单不可展开, 整菜单 `SetDisabled`); `navigation-menu` `SetDisabled(true)` 会收起已开菜单。
 - **主题**: 切主题时 `sidebar` / `menubar` / `navigation-menu` / `menu` 都以实时令牌重绘; 懒创建的面板下次重开取新令牌(弹层窗自行 `OnThemeChangeFor` 订阅, 见 DESIGN 8.58)。
-- **边界**: `sidebar` 内嵌子菜单一层; 折叠态父项不弹子菜单; 顶部溢出折叠未做(批次 C); `sidebar` 无 danger 条目; 无 key / keyPath / 事件对象; 顶部导航当前项状态在批次 B 之前仅内容链接支持。
+- **边界**: `sidebar` 内嵌子菜单一层; 折叠态父项不弹子菜单; 顶部溢出折叠未做(批次 C); `sidebar` 无 danger 条目; 无 key / keyPath / 事件对象; 顶级菜单触发区 active 需调用方在子项激活时自行置 true(不自动聚合内容链接状态)。
 
 ### 10.7 落地批次
 
 1. **批次 A（既有能力对照，无需改码）** — MN1 / MN2 / MN5 / MN6 / MN8–MN16 / MN19 已由现有 `navigation-menu` / `menubar` / `sidebar` / `menu` 组合覆盖, 不新增组件或 API; 本次只登记对照结论与写法(10.4 / 10.5 / 10.6)。
-2. **批次 B（P1，待实现）** — MN7 顶部导航当前项选中态: `NavigationMenuItem.SetActive(bool)` / `Active()`; 顶级普通链接与菜单触发区当前页底色 `bg-muted/50`(悬停回 `bg-muted`, 展开态沿用 `open` 的 `bg-muted/50`), 内容链接沿用已有 `SetActive`; 菜单触发区可由调用方在子项激活时置 active(对应 antd 子菜单含选中项时标题高亮); demo 导航页补对照示例。
+2. **批次 B（P1，已落地）** — MN7 顶部导航当前项选中态: `navigationmenu.go` 新增 `navItem.active` 与 `NavigationMenuItem.SetActive(bool)` / `Active()`; `paintItem` 的 `open` 分支扩为 `open || active` → `bg-muted/50`, 悬停回 `bg-muted`, `SetActive` 只对元件 `Redraw(false)`; 内容链接沿用已有 `SetActive`; 菜单触发区由调用方在子项激活时置 active(对应 antd 子菜单含选中项时标题高亮); demo 导航5「导航菜单」卡改为横向顶部导航对照示例; 单测 `TestNavigationMenuItemActive`.
 3. **批次 C（P2，待评估）** — MN17 水平溢出折叠: `menubar` / `navigation-menu` 在受限宽度下把溢出顶级项收进省略号触发菜单(`overflowedIndicator` 等价; 固定 lucide `Ellipsis`), 需要可用宽测量 + 触发区隐藏重排 + 溢出面板构造(把被收起顶级项与子菜单搬进面板); Base UI / shadcn 均无实现, 成本中-高, 先拍板再做。
 4. 其余按 10.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
@@ -1431,16 +1431,16 @@ accordion := func(self *ui.SidebarMenuButton) {
   - `menubar`: 横向悬停切换、子菜单悬停 / 点击 / `→`、`MenuDisabled` 子菜单不可展开、`MenuDestructive`、单选组值、整条 `SetDisabled` / `OnOpenChange`;
   - `sidebar`: 分组 / 子菜单展开收起(200ms) / `SubOpen` / `SetSubOpen` / `ToggleSub` 组合手风琴; 折叠 icon 栏 48 + tooltip + Ctrl+B; `SetActive` 单选 / 多选 / 取消选中; `WithSidebarItemDisabled`;
   - 主题切换后四个组件实时令牌重绘(含懒创建面板重开取新令牌)。
-- **批次 B 探针**: `navigation-menu` 顶级项 `paintItem` 叠加 active + open + hover 三种底色时无闪烁(用 `xui.Hover` 过渡而非定时器, `SetActive` 只做元件 `Redraw(false)`); active 与键盘 focus ring 叠加不盖底色; 顶级链接点击后调用方切换状态并重绘; 展开的触发区 active 与 open 同色不错位。
+- **批次 B 实测(已落地)**: 单测 `TestNavigationMenuItemActive` 覆盖 nil 安全 / 返回自身 / 置位 / 重复置位 / 取消; 实机(demo 导航5, 150% DPI)验证: 初始「开始使用」带当前页浅底, 点「组件」触发区开层后点内容链接「按钮」, 状态变「组件 / 按钮」且「组件」接管当前页底色、「开始使用」退出; 点「文档」顶级链接后「文档」带当前页底色、「组件」退出; active 与展开态共用 `bg-muted/50`, 过渡仍走 `xui.Hover`(无定时器)。
 - **批次 C 探针(仅当拍板要做)**: 给 `menubar` / `navigation-menu` 传可用宽时如何拿父级宽度(现 `menubar` 根写 Fixed 宽, 需确认放 `Fill` 布局项的 `Size` 事件或父级宽度读取路径); 窗口变宽 / 变窄往返时溢出项进出稳定不抖; 溢出菜单里被收起项与其子菜单可展开; 省略号触发区与控制台键盘导航; 主题切换; 建议先写最小探针程序二分后再动组件。
 
 ### 10.9 验收要点
 
 - 批次 A: 10.8 复核项全部通过且不回归现有 `menu` / `menubar` / `navigation-menu` / `sidebar` 行为; `go test ./...` / `go vet ./...` 全绿(无组件改动时也应保持全绿)。
-- 批次 B: `NavigationMenuItem.SetActive(bool)` 让顶级普通链接 / 菜单触发区显示当前页底色(`bg-muted/50`, 悬停回 `bg-muted`), 与展开态叠加正常; 内容链接 `SetActive` 不回归; 键盘焦点环与 active 叠加清晰; demo 导航页补横向顶部导航对照示例(普通链接 + 菜单 + 当前项 + 子项激活时触发区高亮); 暗色主题 / 150% DPI 像素对照正常。
+- 批次 B(已落地): `NavigationMenuItem.SetActive(bool)` 让顶级普通链接 / 菜单触发区显示当前页底色(`bg-muted/50`, 悬停回 `bg-muted`), 与展开态叠加正常; 内容链接 `SetActive` 不回归; 键盘焦点环与 active 叠加清晰; demo 导航5 对照示例: 初始「开始使用」高亮, 点「组件」→「按钮」后「组件」接管并显示「组件 / 按钮」, 点「文档」后「文档」接管; 暗色主题 / 150% DPI 像素对照正常。
 - 批次 C(若做): 水平空间不足时多余顶级项收进省略号触发菜单, 窗口缩放往返稳定, 被收起项的菜单可在溢出面板内打开; 自定义图标不做(固定 `Ellipsis`)。
 - 边界口径: `mode="vertical"` 竖向弹出、运行时切 `mode`、折叠态悬停弹子菜单、内嵌多级子菜单、`sidebar` danger、组件级 / 子树 `theme`、`forceSubMenuRender`、`dashed`、`popupClassName` / `popupOffset` / `inlineIndent` / `expandIcon` / 延时配置均不做(10.3), 结论与 10.2 一致。
-- 回归与分发: 批次 B 只改 `navigationmenu.go`(无新增文件, `registry.json` 的 `navigation-menu` 闭包不变), demo 改动按标准命令构建 `demo/demo.exe` 实机点验; 若新增文件同步补 `registry.json` 并做临时项目 `add navigation-menu` / `add --all` 编译; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 纯装饰元素无原生焦点框(见 DESIGN 210)。
+- 回归与分发: 本轮改动 `navigationmenu.go`(无新增下发文件, `registry.json` 的 `navigation-menu` 闭包不变)、`navigationmenu_test.go`(测试不下发)、`demo/nav5page.go`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 以标准命令构建并实机点验; 纯装饰元素无原生焦点框(见 DESIGN 210)。
 
 ## 附录、新组件记录模板
 

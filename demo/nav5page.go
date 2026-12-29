@@ -14,15 +14,23 @@ func buildNav5Page(body *widget.LayoutEle) {
 	_, vn := autoCard(body.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "导航菜单", vn.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"共享视口贴在列表下方: 悬停 50ms 打开、离开 50ms 收起; 切换菜单时视口随内容收放, 新页面从切换方向滑入; 当前页链接带 data-active 底色", vn.Handle))
+		"共享视口贴在列表下方: 悬停 50ms 打开、离开 50ms 收起; 切换菜单时视口随内容收放, 新页面从切换方向滑入; 当前页内容链接与所属顶级项都带当前页底色(SetActive)", vn.Handle))
 	navStatus := ui.NewLabel(0, 0, 0, 20, "尚未选择链接", vn.Handle).SetFontSize(14).SetMuted()
 	xui.ItemFill(navStatus)
 	setNavStatus := func(text string) { navStatus.SetText(text).Redraw(false) }
 	navState := ui.NewLabel(0, 0, 0, 20, "菜单: 已收起", vn.Handle).SetFontSize(14).SetMuted()
 	xui.ItemFill(navState)
 
+	var startItem, compItem, docItem *ui.NavigationMenuItem
 	var activeNav *ui.NavigationMenuLink
-	setNavActive := func(l *ui.NavigationMenuLink, text string) {
+	setTopActive := func(target *ui.NavigationMenuItem) {
+		for _, item := range []*ui.NavigationMenuItem{startItem, compItem, docItem} {
+			if item != nil {
+				item.SetActive(item == target)
+			}
+		}
+	}
+	setNavActive := func(l *ui.NavigationMenuLink, top *ui.NavigationMenuItem, text string) {
 		if activeNav != nil && activeNav != l {
 			activeNav.SetActive(false)
 		}
@@ -30,28 +38,32 @@ func buildNav5Page(body *widget.LayoutEle) {
 		if l != nil {
 			l.SetActive(true)
 		}
+		setTopActive(top)
 		setNavStatus(text)
 	}
 
 	nav := ui.NewNavigationMenu(vn.Handle)
-	nav.AddMenu("开始使用", func(c *ui.NavigationMenuContent) {
+	startItem = nav.AddMenu("开始使用", func(c *ui.NavigationMenuContent) {
 		var l1, l2, l3 *ui.NavigationMenuLink
 		l1 = c.Link("组件介绍", "可复用的自绘组件, 基于 xcgui 构建", func() {
-			setNavActive(l1, "开始使用 / 组件介绍")
+			setNavActive(l1, startItem, "开始使用 / 组件介绍")
 		})
-		l1.SetActive(true)
-		if activeNav == nil {
+		// 初始当前页是「开始使用 / 组件介绍」: 还没切换过栏目时, 首次建内容勾上 l1.
+		if activeNav == nil && startItem.Active() {
+			l1.SetActive(true)
 			activeNav = l1
 		}
 		l2 = c.Link("安装", "把组件源码拷进你的项目", func() {
-			setNavActive(l2, "开始使用 / 安装")
+			setNavActive(l2, startItem, "开始使用 / 安装")
 		})
 		l2.SetIcon(icons.IconDownload)
 		l3 = c.Link("排版", "标题、正文与间距的基本规则", func() {
-			setNavActive(l3, "开始使用 / 排版")
+			setNavActive(l3, startItem, "开始使用 / 排版")
 		})
 	}, ui.WithNavigationMenuWidth(400))
-	nav.AddMenu("组件", func(c *ui.NavigationMenuContent) {
+	startItem.SetActive(true) // 初始当前页所属的顶级栏目
+
+	compItem = nav.AddMenu("组件", func(c *ui.NavigationMenuContent) {
 		grid := [][2][2]string{
 			{{"按钮", "6 个变体 × 8 档尺寸"}, {"对话框", "窗口内覆盖元素 + 焦点陷阱"}},
 			{{"下拉菜单", "自绘弹层, 支持子菜单"}, {"表格", "原生 List 载体, 外观全自绘"}},
@@ -63,13 +75,18 @@ func buildNav5Page(body *widget.LayoutEle) {
 				cell := cell // go.mod 还是 1.18: 循环变量按旧语义共享, 回调里必须拷一份
 				var l *ui.NavigationMenuLink
 				l = c.LinkIn(rh.Handle, cell[0], cell[1], func() {
-					setNavActive(l, "组件 / "+cell[0])
+					setNavActive(l, compItem, "组件 / "+cell[0])
 				})
 				xui.ItemWeight(l, 1)
 			}
 		}
 	}, ui.WithNavigationMenuWidth(520))
-	nav.AddLink("文档", func() {
+	docItem = nav.AddLink("文档", func() {
+		if activeNav != nil {
+			activeNav.SetActive(false)
+			activeNav = nil
+		}
+		setTopActive(docItem)
 		setNavStatus("文档")
 	})
 	nav.OnValueChange(func(value string) {
