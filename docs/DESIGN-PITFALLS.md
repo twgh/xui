@@ -1810,3 +1810,21 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 三步且只用同一个整数逻辑矩形: 先 `FillRound(&sw, borderCol, 4)` 铺边框色圆角底 → 再 `FillRound(&sw, 色值, 6)` 铺**比边框更圆**的色芯(半径 6 退进描边内侧, 四角不再外漏) → 最后 `StrokeRound(&sw, borderCol, 4, 1)` 画 1px 边框(直边四边对称, 150% DPI 下也是各 1 物理像素)。边框色 `colorPickerOver(色值, t.Border)` 把半透明边框叠在色值上(等价 CSS 背景 + border-box)。
      - **实测**: 150% DPI `PrintWindow` 取色(亮 / 暗主题): 左右边框各 1 物理像素(944 / 967)、上下各 1 物理像素(480 / 503), 色芯 22×22 居中; 四角只剩灰 / 白与蓝 / 灰抗锯齿, 无填充色外漏; 暗色边框 = 色值叠 10% 白, 四边一致。
 
+242. **自绘滑条的指针位置必须按 `(w-1)` 映射到 0..1, 松手要在释放点补应用最后一点; 带后缀的窄输入框要按文字 + 后缀 + 内边距留宽**(`colorpicker.go` 的 `sliderFraction` / `applySVPoint` / `applyHuePoint` / `applyAlphaPoint` / `onSVUp`·`onHueUp`·`onAlphaUp`):
+     - **现象**: 透明度条拖到最右端只能到 99%(输入框 99% / 值 253), 点最右边缘也到不了 100%; 快速拖到最右松手后输入框停在 96% 左右, 再拖一次才满; 宽 62 的百分比输入框输入 100 时第三位被 `%` 后缀区域裁掉(显示成 "10" + 半个 0)。
+     - **根因**: ① 指针坐标范围是 `[0, w-1]`, 用 `x/w` 换算 0..1 时最右一列最大只有 `(w-1)/w`(255→253 = 99%, 饱和度 99%); 色相若映射到 360 还会被 `math.Mod` 折回 0; ② Windows 会把拖拽最后一段移动合并进 mouseup 前, 不一定再派发独立 MouseMove(同 236), 松手时停在最后一次 Move 的位置; ③ 输入框文字区宽 = 宽 - 左内边距 10 - 右内边距 10 - 后缀宽(~9) - 间距 6, 宽 62 只剩约 27px, 三位数 "100" 被裁。
+     - **修法**: 滑条指针统一走 `sliderFraction(x, w) = clamp(x, 0, w-1)/(w-1)`(w ≤ 1 返回 0), 色相映射到 `*359` 而不是 360; `onSVUp` / `onHueUp` / `onAlphaUp` 在释放点补算一次, 仅在值变化时应用(不破坏"松手不额外回调 OnChange"的约定); 透明度百分比输入框加宽到 68, 留够三位数字 + `%` 后缀 + 内边距。
+     - **实测**: 150% DPI 下透明度条拖到最右 / 点最右边缘后值变 `#...ff`、输入框显示完整的 `100 %`; 输入 `100` 值变 `ff`。
+
+243. **窄圆角滑条与圆角渐变面板在 XDraw 下没有圆角裁剪: 用"内缩渐变矩形 + 圆帽"或"面板底色盖四角"拼圆角**(`colorpicker.go` 的 `onPaintHue` / `onPaintAlpha` / `onPaintSV` / `colorPickerCornerFigures`):
+     - **现象**: 滑条轨道做成窄胶囊(高 8、圆角 4)或 SV 色卡做圆角(半径 6)后, 直接铺矩形渐变再 `StrokeRound` 描圆角边, 渐变会从四角方角溢出来; 想先裁剪发现 XDraw 只有矩形裁剪, 没有圆角裁剪。
+     - **根因**: `GradientFill2` 只能填矩形, `StrokeRound` 只画描边不裁剪内部; D2D 直通接口也没有现成的圆角裁剪封装。
+     - **修法**: ① 细胶囊轨道(高 h, radius = h/2): 先用 `FillRound` 铺整条圆角底(色相条底用纯红, 首尾都是红; 透明度条底用棋盘格浅色), 再把渐变矩形内缩 radius 只铺中间直段 —— 矩形四角正好落在圆帽切点上不会溢出, 两端圆帽由底承担; 透明度条右圆帽再补一个 `FillEllipse` 画不透明当前色, 左圆帽保留浅底近似 alpha 0; 最后 `StrokeRound` 描圆角边。② 矩形渐变面板(SV)做圆角: 渐变照旧铺满矩形, 再用 `fillPolygonsSmooth` 把四个"角顶点 + 两直边端点 + 圆弧采样"的多边形用面板底色(`t.Popover`)盖掉四角外区域, 最后 `StrokeRound` 描圆角边; 无 D2D 时回落为方角 + 圆角边框。
+     - **实测**: 150% DPI 下色相 / 透明度条两端为平滑圆帽、无方角溢出; SV 色卡四角圆角与面板底色衔接自然; GDI 回落不崩。
+
+244. **xcgui 的 `FillRound` / `StrokeRound` 小半径圆角在 150% DPI 下与 D2D 蒙版边界错位: 圆角填充与描边统一走 D2D 圆角矩形几何**(`d2dfill.go` 的 `fillRoundRectSmooth` / `strokeRoundRectSmooth` + `colorpicker.go` 的 `onPaintSV` / `onPaintHue` / `onPaintAlpha` / `onPaintPreview`):
+     - **现象**: SV 色卡(圆角 6)的角上出现漏底色的缺口或重影, 左下 / 右上 / 右下尤其明显; 色相条与透明度条(8px 胶囊)两端圆帽呈锯齿状、边框在弧段上断续或内缩 1~2px; 把圆角填充 / 描边从 `FillRound` / `StrokeRound` 换成 D2D 圆角矩形几何后消失。
+     - **根因**: xcgui 的 `FillRound` / `StrokeRound` 走 XDraw 自己的圆角路径, 与直通 D2D 的渐变 / 蒙版在非整数缩放(150% DPI)下圆角几何不一致: 描边弧内缩、圆帽边缘出现阶梯; SV 用 `fillPolygonsSmooth` 盖四角时, 蒙版圆弧与 `StrokeRound` 的圆弧不是同一条边界, 角上就露出一圈底色或叠出深边。
+     - **修法**: 在共用助手 `d2dfill.go` 加 `fillRoundRectSmooth` / `strokeRoundRectSmooth`: 用 `d2dTransform` 设好与 `fillPolygonsSmooth` 同一套坐标系变换(经 `XDraw_ConvRect` 换算画布偏移 + DPI 缩放), `ID2D1Factory.CreateRoundedRectangleGeometry` 建圆角矩形, 分别 `FillGeometryColor` / `DrawGeometryColor`; 线宽传逻辑像素, 由变换矩阵统一缩放。SV 四角蒙版、色相 / 透明度胶囊轨道与预览块全部改用这套几何, D2D 不可用时仍回落 `FillRound` / `StrokeRound`。
+     - **实测**: 150% DPI `PrintWindow` 取物理像素: SV 四个角圆弧与 1px `Border` 同边界、无漏底色像素; 色相 / 透明度条两端圆帽弧线连续、边框完整; 与预览块圆角一致。
+

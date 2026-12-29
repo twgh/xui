@@ -5,6 +5,24 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **ColorPicker 用户报障修复: 圆角 SV 色卡四角与窄胶囊滑条两端绘制异常(2026-12-29)**:
+  - **现象**: SV 色卡左下 / 右上 / 右下角出现漏底色 / 重影, 色相条与透明度条两侧圆帽锯齿、边框断续(像小圆角描边又错位)。
+  - **根因**: `FillRound` / `StrokeRound` 走 XDraw 自己的圆角路径, 与直通 D2D 的渐变 / 蒙版在 150% DPI 下圆角几何不一致: 描边弧内缩, 蒙版圆弧与描边不是同一条边界(DESIGN 第八节 244)。
+  - **修法**: `d2dfill.go` 新增 `fillRoundRectSmooth` / `strokeRoundRectSmooth`(D2D 圆角矩形几何 + 同一套 `XDraw_ConvRect` 变换, 失败回落原 API); SV 四角蒙版后的描边、色相 / 透明度胶囊轨道与圆帽、44×44 预览块圆角填充与描边全部改走这套几何, 与渐变蒙版共用同一条边界。
+  - **验收**: `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add color-picker` / `add --all` 后 `go build ./ui` 通过; 150% DPI `PrintWindow` 抓物理像素: SV 四角圆弧与 1px 边框同边界、无漏底色像素, 色相 / 透明度条两端圆帽与边框连续, 预览块四角平滑; DESIGN 第八节 244 与索引、ANTD-AUDIT 12.4、DESIGN 组件表同步.
+
+- ✅ **ColorPicker 面板布局对齐 antd: 窄圆角胶囊滑条 / 透明度输入移入底部输入行 / 圆角 SV 色卡与预览块(2026-12-29)**:
+  - **现象**: 面板与 antd 对照显得不协调: 色相 / 透明度条是 14px 直角粗条、透明度百分比输入占在透明度条右侧把滑块压短、SV 色卡四角是直角; 输入行左侧格式下拉带边框与输入框抢视觉。
+  - **根因**: 首版面板按 232 窄宽排布, 透明度输入内联在条右侧, 滑条与 SV 用直角矩形绘制(XDraw 没有圆角裁剪, 见 DESIGN 第八节 243)。
+  - **修法**: ① 面板默认宽 232→296、SV 272×156 圆角 6(矩形渐变后用 `fillPolygonsSmooth` 以面板底色盖四角 + `StrokeRound` 圆角边框, `color-picker` 闭包新增共用助手 `d2dfill.go`), 高度 344 / 开启透明度 354; ② 色相 / 透明度条改 8px 窄圆角胶囊(半径 4, `FillRound` 圆角底 + 内缩 radius 的渐变矩形 + 圆帽补色拼圆角), 色相滑块 16px / 透明度滑块 12px; ③ 透明度百分比输入(宽 68)移到输入行末尾, 与无边框格式下拉(宽 44, 对齐 antd "HEX ⌄") + 主输入同一行, 滑块列恢复与色相条等宽; ④ 预览块 44×44 圆角 8 与滑块列垂直居中; ⑤ `WithColorPickerWidth` 只改触发区宽(弹层固定 296)。
+  - **验收**: `TestColorPickerPopupGeometry` 更新为 296×344 / 354; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add color-picker` 与 `add --all` 后 `go build ./ui` 通过; demo 150% DPI 实机: 圆角 SV 色卡、窄圆角胶囊色相 / 透明度条、44×44 圆角预览块(半透明棋盘格底)、底部 `RGB⌄ / 139 / 92 / 246 / 100 %` 与 `HEX⌄ / # 8b5cf6 / 100 %` 布局与 antd 对照协调, `100 %` 完整显示; DESIGN 第八节 243 与索引、ANTD-AUDIT 第十二节、DESIGN 组件表同步.
+
+- ✅ **ColorPicker 用户报障修复: 透明度条拖不到 100 / 输入 100 被截断 + 滑块右侧补当前颜色预览块(2026-12-29)**:
+  - **现象**: ① 透明度条拖到最右端最多 99%, 百分比输入框输入 100 后第三位被 `%` 后缀区域截断; ② 面板里只能从触发区看当前颜色, 滑块条右侧没有当前颜色预览块(antd 面板在滑块右侧直接放当前色块).
+  - **根因**: ① 滑条指针坐标范围是 `[0, w-1]`, 用 `x/w` 换算 0..1 时最右一列最大只有 `(w-1)/w`(255→253 = 99%), 色相若映射 360 还会被 `math.Mod` 折回 0; 拖拽最后一段移动可能被系统合并进 mouseup 前, 松手停在最后一次 MouseMove 的位置; ② 百分比输入框宽 62, 扣掉左右内边距与 `%` 后缀后文字区只剩约 27px, 放不下 "100"; ③ 面板滑块区原本只有色相条 / 透明度行, 没有当前色预览块(DESIGN 第八节 242).
+  - **修法**: ① 新增 `sliderFraction(x, w) = clamp(x, 0, w-1)/(w-1)` 统一用于 SV / 色相条 / 透明度条指针映射(色相最右端映射 359° 不折返); `onSVUp` / `onHueUp` / `onAlphaUp` 在释放点补算一次并仅在值变化时应用(不破坏"松手不额外回调 OnChange"); ② 透明度百分比输入框加宽到 72, `100 %` 完整显示; ③ 面板色相 / 透明度行改为横向"滑块列 + 40×40 当前颜色预览块"布局: 滑块列(Weight 1)竖排色相条与透明度行, 右侧预览块自绘圆角 8 边框 + 色芯(半透明时内缩 3px 棋盘格底 + 带 alpha 色芯, 空值 muted), 纯展示不参与焦点 / 点击; 面板默认高 298→316(开启透明度仍 340).
+  - **验收**: 新增 `TestColorPickerSliderFraction`(0→0、w-1→1、越界夹取、w≤1 安全), `TestColorPickerPopupGeometry` 更新为 232×316 / 开启透明度 340; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add color-picker` / `add --all` 后 `go build ./ui` 通过; demo 150% DPI 实机: 透明度条拖到最右与点击最右边缘值变 `#8b5cf6ff`、输入框显示完整 `100 %`、输入 100 值变 `ff`; 47% 时预览块显示棋盘格 + 半透明紫; 非透明度分组预设面板色相条右侧同样显示红色预览块; DESIGN 第八节 242 与索引、ANTD-AUDIT 第十二节、DESIGN 组件表同步.
+
 - ✅ **antd ColorPicker 台账批次 C 落地: 编码格式切换 / 透明度 / 分组预设 / 定位 / 紧凑触发区 / 焦点与面板键盘 + demo 表单5 扩展示例(2026-12-29)**:
   - **新增 API**: `ColorFormat`(`ColorFormatHex` 默认 / `ColorFormatRGB` / `ColorFormatHSB`, `String()` 返回 HEX/RGB/HSB) + `WithColorPickerFormat(ColorFormat)` / `WithColorPickerDisabledFormat(on ...bool)` / `OnFormatChange(func(ColorFormat))` / `WithColorPickerOnFormatChange` / `Format()` / `SetFormat(f)`; `WithColorPickerAlpha(on bool)` + `Alpha() int`(0~255, 未开启恒 255); `ColorPickerPresetGroup{Label string; Colors []string; DefaultOpen bool}` + `WithColorPickerPresetGroups([]ColorPickerPresetGroup)`; `WithColorPickerHideText()`; `WithColorPickerSide(PopoverSide)` / `WithColorPickerAlign(PopoverAlign)` / `WithColorPickerSideOffset(px int32)`; `Focus()` / `Blur()` / `OnFocus(func())` / `OnBlur(func())` 与 `WithColorPickerOnFocus` / `WithColorPickerOnBlur`.
   - **值格式(拍板)**: 透明度关闭时值恒为 6 位 `#rrggbb`(与旧行为一致), `WithColorPickerAlpha(true)` 开启后 `Value()` / `OnChange` / `OnChangeComplete` / 触发区文本恒为 8 位 `#rrggbbaa`(6 位输入补 `ff`, 预设选中复位 `ff`); `normalizeHex` 扩展接受 3 / 4 / 6 / 8 位 hex(4 位按 CSS 规则展开为 8 位); `Alpha()` 提供 0~255 读取.

@@ -397,22 +397,23 @@ func TestColorPickerPresetGroups(t *testing.T) {
 // TestColorPickerPopupGeometry 固定弹层尺寸(透明度行 / 分组折叠)与定位 / 紧凑 / 焦点选项装配.
 func TestColorPickerPopupGeometry(t *testing.T) {
 	c := &ColorPicker{width: colorPickerWidth, presets: append([]string(nil), colorPickerDefaultPresets...)}
-	// 24(内边距) + 132(SV) + 10 + 22(色相) + 10 + 58(两行圆点) + 10 + 32(输入行)
-	if w, h := c.popupSize(); w != 232 || h != 298 {
-		t.Fatalf("默认 popupSize = %dx%d, want 232x298", w, h)
+	// 宽 296; 高 = 24(内边距) + 156(SV) + 10 + 44(滑块行 = 预览块高) + 10 + 58(两行圆点) + 10 + 32(输入行)
+	if w, h := c.popupSize(); w != 296 || h != 344 {
+		t.Fatalf("默认 popupSize = %dx%d, want 296x344", w, h)
 	}
 	c.alphaOn = true
-	if _, h := c.popupSize(); h != 298+10+32 {
-		t.Fatalf("开启透明度 popupSize 高 = %d, want 340", h)
+	// 滑块行左侧 = 色相 22 + 间距 10 + 透明度条 22 = 54, 高过预览块 44 → 行高 54
+	if _, h := c.popupSize(); h != 344+54-44 {
+		t.Fatalf("开启透明度 popupSize 高 = %d, want 354", h)
 	}
 	c.widthSet = true
 	c.width = 200
-	if w := c.popupWidth(); w != 200 {
-		t.Fatalf("显式宽度 popupWidth = %d, want 200", w)
+	if w := c.popupWidth(); w != colorPickerPopupW {
+		t.Fatalf("弹层宽不随触发区宽度变: popupWidth = %d, want %d", w, colorPickerPopupW)
 	}
 	c.widthSet = false
-	if w := c.popupWidth(); w != colorPickerWidth {
-		t.Fatalf("默认 popupWidth = %d, want %d", w, colorPickerWidth)
+	if w := c.popupWidth(); w != colorPickerPopupW {
+		t.Fatalf("默认 popupWidth = %d, want %d", w, colorPickerPopupW)
 	}
 
 	o := &ColorPicker{}
@@ -451,5 +452,27 @@ func TestColorPickerPopupGeometry(t *testing.T) {
 		nilCP.OnFormatChange(func(ColorFormat) {}) != nil || nilCP.OnFocus(func() {}) != nil ||
 		nilCP.OnBlur(func() {}) != nil {
 		t.Fatal("nil 接收者链式方法应返回 nil")
+	}
+}
+
+// TestColorPickerSliderFraction 固定滑条端点映射: 指针在 0 得 0, 在最右一列(w-1)得 1,
+// 超出夹取; 用 w 作分母会让最右端只能到 99%(255→253).
+func TestColorPickerSliderFraction(t *testing.T) {
+	cases := []struct {
+		x, w int32
+		want float64
+	}{
+		{0, 100, 0},
+		{99, 100, 1},
+		{100, 100, 1},
+		{-5, 100, 0},
+		{50, 101, 0.5},
+		{0, 1, 0},
+		{0, 0, 0},
+	}
+	for _, c := range cases {
+		if got := sliderFraction(c.x, c.w); got != c.want {
+			t.Errorf("sliderFraction(%d,%d) = %v, want %v", c.x, c.w, got, c.want)
+		}
 	}
 }
