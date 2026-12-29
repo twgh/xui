@@ -22,7 +22,6 @@
 | 6 | TimePicker 时间选择框 | [time-picker-cn](https://ant.design/components/time-picker-cn) | `time-picker`(已有 TimePicker) | 已落地 | 见第七节; 批次 A(P1 核心补齐) / B(P2 面板增强) / C(P2 结构扩展: 可输入形态 / 范围时间) 全部落地(格式与秒列 / 步长 / 禁用时间 / 清除钮 / 尺寸 / 禁用 / 键盘 / 12 小时制 / 开合定位 / 焦点 / 预览 / 页脚此刻 / 默认打开值 / 滚动即改 / 可输入 / 范围) |
 | 7 | Pagination 分页 | [pagination-cn](https://ant.design/components/pagination-cn) | `pagination`(已有独立组件，另 `datatable` 页脚承担表格分页) | 已落地 | 见第八节; 基础 / 折叠 / 四种形态 / 键盘已有，每页条数切换与总数由 `DataTable` 页脚承担; 批次 A(PAG5 / PAG6 / PAG8 / PAG9)与批次 B(PAG4 / PAG10 / PAG11 / PAG12)全部落地 |
 | 8 | Dropdown 下拉菜单 | [dropdown-cn](https://ant.design/components/dropdown-cn) | `menu`(已有 Menu / ContextMenu, 不新增组件; 触发区与分裂按钮用 `button` / `button-group` 组合) | 已落地 | 见第九节; 条目 / 多级 / 12 向定位 / 右键触发 / 可选(Check·Radio) / 禁用 / 开合回调已由现有 `menu` 承担; 分裂按钮与 loading 用 `ButtonGroup + Button + Menu` 组合; 悬停触发 / 箭头 / 自定义内容不搬; 探针确认原生菜单选择事件在关闭后异步派发、受控保持打开不做(见 9.8); demo 对照示例已补 |
-
 | 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 已落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态、批次 C 水平溢出折叠（固定省略号 + MaxWidth）均已落地 |
 | 10 | Tabs 标签页 | [tabs-cn](https://ant.design/components/tabs-cn) | `tabs`(已有 Tabs / TabsItem, 不新增组件) | 已落地 | 见第十一节; 受控值 / 禁用 / 行内图标 / 键盘 / 值语义 / 面板显隐 / 指示条滑动 / 点击回调 / 可关闭与可新增页签(批次 A–C)均已落地; 卡片外观 / 尺寸档 / 滑动与折叠菜单 / 自定义页签头不搬 |
 
