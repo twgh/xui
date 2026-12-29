@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/twgh/xcgui/widget"
@@ -282,6 +283,62 @@ func buildForm5Page(body *widget.LayoutEle) {
 			cpFieldState.SetText("校验: 未通过")
 		}
 		cpFieldState.Redraw()
+		return 0
+	})
+
+	// ---- 右列: 颜色选择器 · 扩展(透明度 / 格式 / 分组预设 / 定位 / 紧凑 / 焦点) ----
+	_, vCP2 := autoCard(colR.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "颜色选择器 · 扩展", vCP2.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"透明度(#rrggbbaa) + RGB 格式下拉切换 + 清除钮; 分组预设(可折叠) + 定位; 紧凑触发区 + 焦点回调", vCP2.Handle))
+
+	xui.ItemFill(hint(vCP2.Handle, "透明度(WithColorPickerAlpha) + 格式下拉(HEX / RGB / HSB)"))
+	cpAlpha := ui.NewColorPicker(0, 0, 0, 0, vCP2.Handle,
+		ui.WithColorPickerValue("#8b5cf6cc"),
+		ui.WithColorPickerAlpha(true),
+		ui.WithColorPickerFormat(ui.ColorFormatRGB),
+		ui.WithColorPickerClear())
+	xui.ItemFill(cpAlpha)
+	cpAlphaState := ui.NewLabel(0, 0, 0, 0, "当前: #8b5cf6cc  RGB  alpha=204", vCP2.Handle).SetMuted()
+	xui.ItemFill(cpAlphaState)
+	cpAlpha.OnChange(func(hex string) {
+		cpAlphaState.SetText(fmt.Sprintf("当前: %s  %s  alpha=%d", hex, cpAlpha.Format(), cpAlpha.Alpha())).Redraw()
+	})
+	cpAlpha.OnFormatChange(func(f ui.ColorFormat) {
+		cpAlphaState.SetText(fmt.Sprintf("当前: %s  %s  alpha=%d", cpAlpha.Value(), f, cpAlpha.Alpha())).Redraw()
+	})
+
+	xui.ItemFill(hint(vCP2.Handle, "分组预设(可折叠) + 定位(SideTop / AlignEnd / SideOffset 8)"))
+	cpGroup := ui.NewColorPicker(0, 0, 0, 0, vCP2.Handle,
+		ui.WithColorPickerValue("#ef4444"),
+		ui.WithColorPickerPresetGroups([]ui.ColorPickerPresetGroup{
+			{Label: "主色", DefaultOpen: true, Colors: []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6"}},
+			{Label: "中性色", Colors: []string{"#000000", "#404040", "#737373", "#a3a3a3", "#ffffff"}},
+		}),
+		ui.WithColorPickerSide(ui.PopoverSideTop),
+		ui.WithColorPickerAlign(ui.PopoverAlignEnd),
+		ui.WithColorPickerSideOffset(8))
+	xui.ItemFill(cpGroup)
+
+	xui.ItemFill(hint(vCP2.Handle, "紧凑触发区(仅色块, WithColorPickerHideText) + 焦点回调 / Focus() / Blur()"))
+	cpCompactRow := xui.HStack(vCP2.Handle, 33, 8)
+	cpCompact := ui.NewColorPicker(0, 0, 0, 0, cpCompactRow.Handle,
+		ui.WithColorPickerValue("#22c55e"), ui.WithColorPickerHideText(), ui.WithColorPickerClear())
+	cpCompactState := ui.NewLabel(0, 0, 0, 0, "焦点: 未聚焦", cpCompactRow.Handle).SetMuted()
+	xui.ItemWidth(cpCompactState, 180)
+	cpCompact.OnFocus(func() { cpCompactState.SetText("焦点: 已聚焦").Redraw() })
+	cpCompact.OnBlur(func() { cpCompactState.SetText("焦点: 已失焦").Redraw() })
+	cpFocRow := xui.HStack(vCP2.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	cpFocBtn := ui.NewButton(0, 0, 0, 0, "Focus()", cpFocRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	cpFocBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		cpCompact.Focus()
+		return 0
+	})
+	cpBlurBtn := ui.NewButton(0, 0, 0, 0, "Blur()", cpFocRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	cpBlurBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		cpCompact.Blur()
 		return 0
 	})
 }

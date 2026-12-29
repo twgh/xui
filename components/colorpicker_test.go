@@ -191,3 +191,265 @@ func TestColorPickerOptions(t *testing.T) {
 	c.Open()
 	c.Close()
 }
+
+// TestColorPickerHexNormalize 固定 hex 规整 / 解析: 3 / 4 / 6 / 8 位均接受并规整为小写,
+// 非法输入返回空串; 8 位带 alpha 解析.
+func TestColorPickerHexNormalize(t *testing.T) {
+	cases := map[string]string{
+		"#fff":      "#ffffff",
+		"ABC":       "#aabbcc",
+		"#abcd":     "#aabbccdd",
+		"#3B82F6":   "#3b82f6",
+		"3b82f680":  "#3b82f680",
+		"  #FFF  ":  "#ffffff",
+		"#12":       "",
+		"#gggggg":   "",
+		"notacolor": "",
+		"":          "",
+	}
+	for in, want := range cases {
+		if got := normalizeHex(in); got != want {
+			t.Errorf("normalizeHex(%q) = %q, want %q", in, got, want)
+		}
+	}
+	col, ok := colorPickerParse("#3b82f680")
+	if !ok {
+		t.Fatal("colorPickerParse(#3b82f680) 应成功")
+	}
+	r, g, b, a := col.RGBA()
+	if r != 0x3b || g != 0x82 || b != 0xf6 || a != 0x80 {
+		t.Fatalf("parse RGBA = %02x%02x%02x%02x, want 3b82f680", r, g, b, a)
+	}
+	col, ok = colorPickerParse("#fff")
+	if !ok {
+		t.Fatal("colorPickerParse(#fff) 应成功")
+	}
+	if r, g, b, a := col.RGBA(); r != 255 || g != 255 || b != 255 || a != 255 {
+		t.Fatalf("parse #fff = %02x%02x%02x%02x, want ffffffff", r, g, b, a)
+	}
+	if _, ok := colorPickerParse("#xyz"); ok {
+		t.Fatal("非法 hex 不应解析成功")
+	}
+}
+
+// TestColorPickerAlpha 固定透明度语义: 开启时值恒为 8 位(#rrggbbaa, 6 位补 ff),
+// 关闭时恒为 6 位(丢 alpha); setAlpha 更新值与回调, 松手走完成事件.
+func TestColorPickerAlpha(t *testing.T) {
+	off := &ColorPicker{}
+	if got := off.normValue("#3b82f680"); got != "#3b82f6" {
+		t.Fatalf("关闭透明度 normValue = %q, want #3b82f6", got)
+	}
+	if off.Alpha() != 255 {
+		t.Fatalf("关闭透明度 Alpha() = %d, want 255", off.Alpha())
+	}
+	off.setAlpha(10, true) // 关闭时无效
+	if off.value != "" {
+		t.Fatalf("关闭透明度 setAlpha 不应改值, got %q", off.value)
+	}
+
+	c := &ColorPicker{alphaOn: true, alpha: 255}
+	if got := c.normValue("#3b82f6"); got != "#3b82f6ff" {
+		t.Fatalf("开启透明度 6 位输入 = %q, want #3b82f6ff", got)
+	}
+	if got := c.normValue("#3b82f680"); got != "#3b82f680" {
+		t.Fatalf("开启透明度 8 位输入 = %q, want #3b82f680", got)
+	}
+	c.SetValue("#ff0000")
+	if c.Value() != "#ff0000ff" || c.Alpha() != 255 {
+		t.Fatalf("SetValue(#ff0000) -> %q alpha=%d, want #ff0000ff / 255", c.Value(), c.Alpha())
+	}
+	c.SetValue("#00ff0080")
+	if c.Value() != "#00ff0080" || c.Alpha() != 128 {
+		t.Fatalf("SetValue(#00ff0080) -> %q alpha=%d, want #00ff0080 / 128", c.Value(), c.Alpha())
+	}
+
+	// setAlpha: 改值 + OnChange, 松手 endDrag 回调一次完成事件
+	c = &ColorPicker{alphaOn: true, alpha: 255}
+	c.h, c.s, c.v = 0, 1, 1
+	c.value, c.lastSynced = "#ff0000ff", "#ff0000ff"
+	var changes, completes []string
+	c.onChange = func(hex string) { changes = append(changes, hex) }
+	c.onComplete = func(hex string) { completes = append(completes, hex) }
+	c.setAlpha(128, true)
+	if c.Value() != "#ff000080" || c.Alpha() != 128 {
+		t.Fatalf("setAlpha(128) -> %q alpha=%d, want #ff000080 / 128", c.Value(), c.Alpha())
+	}
+	if len(changes) != 1 || changes[0] != "#ff000080" {
+		t.Fatalf("setAlpha OnChange = %v, want [#ff000080]", changes)
+	}
+	if len(completes) != 0 {
+		t.Fatalf("setAlpha 过程中不应回调完成事件, got %v", completes)
+	}
+	c.endDrag()
+	if len(completes) != 1 || completes[0] != "#ff000080" {
+		t.Fatalf("endDrag OnChangeComplete = %v, want [#ff000080]", completes)
+	}
+}
+
+// TestColorPickerFormat 固定编码格式切换: 默认 HEX, 格式名, 切换回调只在真变化时触发,
+// 程序化 SetFormat 不回调, 非法枚举回落到 HEX; 锁定格式选项.
+func TestColorPickerFormat(t *testing.T) {
+	if ColorFormatHex.String() != "HEX" || ColorFormatRGB.String() != "RGB" || ColorFormatHSB.String() != "HSB" {
+		t.Fatal("ColorFormat.String 应返回 HEX / RGB / HSB")
+	}
+	c := &ColorPicker{}
+	if c.Format() != ColorFormatHex {
+		t.Fatalf("默认格式 = %v, want HEX", c.Format())
+	}
+	var got []ColorFormat
+	c.onFormat = func(f ColorFormat) { got = append(got, f) }
+	WithColorPickerFormat(ColorFormatHSB)(c)
+	if c.Format() != ColorFormatHSB {
+		t.Fatalf("WithColorPickerFormat(HSB) -> %v", c.Format())
+	}
+	c.applyFormat(ColorFormatRGB, true)
+	c.applyFormat(ColorFormatRGB, true)  // 同格式不重复回调
+	c.applyFormat(ColorFormat(99), true) // 非法回落 HEX
+	if c.Format() != ColorFormatHex {
+		t.Fatalf("非法格式应回落到 HEX, got %v", c.Format())
+	}
+	if want := []ColorFormat{ColorFormatRGB, ColorFormatHex}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("OnFormatChange = %v, want %v", got, want)
+	}
+	c.SetFormat(ColorFormatHSB)
+	if c.Format() != ColorFormatHSB || len(got) != 2 {
+		t.Fatalf("SetFormat 应改格式且不回调: format=%v calls=%v", c.Format(), got)
+	}
+	WithColorPickerDisabledFormat()(c)
+	if !c.formatLocked {
+		t.Fatal("WithColorPickerDisabledFormat() 应锁定格式")
+	}
+	WithColorPickerDisabledFormat(false)(c)
+	if c.formatLocked {
+		t.Fatal("WithColorPickerDisabledFormat(false) 应解除锁定")
+	}
+	WithColorPickerOnFormatChange(func(ColorFormat) {})(c)
+	if c.onFormat == nil {
+		t.Fatal("WithColorPickerOnFormatChange 应写入回调")
+	}
+}
+
+// TestColorPickerPresetGroups 固定分组预设: 规整 / DefaultOpen / 折叠重算高度 /
+// 可见圆点列表 / 与扁平预设二选一 / 圆点命中.
+func TestColorPickerPresetGroups(t *testing.T) {
+	c := &ColorPicker{}
+	WithColorPickerPresetGroups([]ColorPickerPresetGroup{
+		{Label: "主色", DefaultOpen: true, Colors: []string{"#FF0000", "#0f0", "zzz"}},
+		{Label: "空组", Colors: []string{"zzz"}},
+		{Label: "中性", Colors: []string{"#000", "#fff"}},
+	})(c)
+	if len(c.groups) != 2 {
+		t.Fatalf("分组数 = %d, want 2(空组应被过滤)", len(c.groups))
+	}
+	if !c.groupOpen[0] || c.groupOpen[1] {
+		t.Fatalf("groupOpen = %v, want [true false]", c.groupOpen)
+	}
+	if c.groups[0].Colors[0] != "#ff0000" || c.groups[0].Colors[1] != "#00ff00" {
+		t.Fatalf("分组色未规整: %v", c.groups[0].Colors)
+	}
+	if len(c.presets) != 0 {
+		t.Fatalf("分组模式应清空扁平预设, got %v", c.presets)
+	}
+	// 第 1 组展开: 头 24 + 一行圆点块 30 = 54; 组间 4; 第 2 组折叠: 24 → 82
+	if got := c.presetHeight(); got != 82 {
+		t.Fatalf("presetHeight(展开/折叠) = %d, want 82", got)
+	}
+	if got := c.visiblePresets(); !reflect.DeepEqual(got, []string{"#ff0000", "#00ff00"}) {
+		t.Fatalf("visiblePresets = %v, want [#ff0000 #00ff00]", got)
+	}
+	c.togglePresetGroup(1)
+	if got := c.presetHeight(); got != 54+4+54 {
+		t.Fatalf("展开两组后 presetHeight = %d, want 112", got)
+	}
+	if got := len(c.visiblePresets()); got != 4 {
+		t.Fatalf("两组展开可见圆点 = %d, want 4", got)
+	}
+	c.togglePresetGroup(0)
+	if got := c.presetHeight(); got != 24+4+54 {
+		t.Fatalf("折叠第 1 组后 presetHeight = %d, want 82", got)
+	}
+	c.togglePresetGroup(9) // 越界安全
+	// 扁平预设与分组二选一: 后调用的生效
+	WithColorPickerPresets([]string{"#123456"})(c)
+	if len(c.groups) != 0 || len(c.presets) != 1 || c.presets[0] != "#123456" {
+		t.Fatalf("WithColorPickerPresets 应清掉分组: groups=%v presets=%v", c.groups, c.presets)
+	}
+	WithColorPickerPresetGroups([]ColorPickerPresetGroup{{Label: "G", Colors: []string{"#fff"}}})(c)
+	if len(c.groups) != 1 || len(c.presets) != 0 {
+		t.Fatalf("WithColorPickerPresetGroups 应清掉扁平预设: groups=%v presets=%v", c.groups, c.presets)
+	}
+
+	// presetDotAt: 208 宽 / 每行 5 个 → 第 1 列圆心 (21,15)
+	if got := presetDotAt(208, 21, 15, 5); got != 0 {
+		t.Fatalf("presetDotAt 第 0 个 = %d, want 0", got)
+	}
+	if got := presetDotAt(208, 21+41, 15, 5); got != 1 {
+		t.Fatalf("presetDotAt 第 1 个 = %d, want 1", got)
+	}
+	if got := presetDotAt(208, 0, 0, 5); got != -1 {
+		t.Fatalf("presetDotAt 空白 = %d, want -1", got)
+	}
+	if got := presetDotAt(208, 21, 15, 0); got != -1 {
+		t.Fatalf("presetDotAt 空列表 = %d, want -1", got)
+	}
+}
+
+// TestColorPickerPopupGeometry 固定弹层尺寸(透明度行 / 分组折叠)与定位 / 紧凑 / 焦点选项装配.
+func TestColorPickerPopupGeometry(t *testing.T) {
+	c := &ColorPicker{width: colorPickerWidth, presets: append([]string(nil), colorPickerDefaultPresets...)}
+	// 24(内边距) + 132(SV) + 10 + 22(色相) + 10 + 58(两行圆点) + 10 + 32(输入行)
+	if w, h := c.popupSize(); w != 232 || h != 298 {
+		t.Fatalf("默认 popupSize = %dx%d, want 232x298", w, h)
+	}
+	c.alphaOn = true
+	if _, h := c.popupSize(); h != 298+10+32 {
+		t.Fatalf("开启透明度 popupSize 高 = %d, want 340", h)
+	}
+	c.widthSet = true
+	c.width = 200
+	if w := c.popupWidth(); w != 200 {
+		t.Fatalf("显式宽度 popupWidth = %d, want 200", w)
+	}
+	c.widthSet = false
+	if w := c.popupWidth(); w != colorPickerWidth {
+		t.Fatalf("默认 popupWidth = %d, want %d", w, colorPickerWidth)
+	}
+
+	o := &ColorPicker{}
+	WithColorPickerHideText()(o)
+	if !o.hideText {
+		t.Fatal("WithColorPickerHideText 应置 hideText")
+	}
+	WithColorPickerSide(PopoverSideLeft)(o)
+	WithColorPickerAlign(PopoverAlignEnd)(o)
+	WithColorPickerSideOffset(12)(o)
+	if o.side != PopoverSideLeft || !o.sideSet || o.align != PopoverAlignEnd || !o.alignSet ||
+		o.sideOffset != 12 || !o.sideOffsetSet {
+		t.Fatalf("定位选项装配失败: side=%v/%v align=%v/%v offset=%d/%v",
+			o.side, o.sideSet, o.align, o.alignSet, o.sideOffset, o.sideOffsetSet)
+	}
+	focused, blurred := false, false
+	WithColorPickerOnFocus(func() { focused = true })(o)
+	WithColorPickerOnBlur(func() { blurred = true })(o)
+	o.OnFocus(func() { focused = true })
+	o.OnBlur(func() { blurred = true })
+	if o.onFocus != nil {
+		o.onFocus()
+	}
+	if o.onBlur != nil {
+		o.onBlur()
+	}
+	if !focused || !blurred {
+		t.Fatal("焦点回调应被调用")
+	}
+	// nil 接收者安全
+	var nilCP *ColorPicker
+	if nilCP.Format() != ColorFormatHex || nilCP.Alpha() != 255 {
+		t.Fatal("nil 接收者 Format / Alpha 应返回默认值")
+	}
+	if nilCP.Focus() != nil || nilCP.Blur() != nil || nilCP.SetFormat(ColorFormatRGB) != nil ||
+		nilCP.OnFormatChange(func(ColorFormat) {}) != nil || nilCP.OnFocus(func() {}) != nil ||
+		nilCP.OnBlur(func() {}) != nil {
+		t.Fatal("nil 接收者链式方法应返回 nil")
+	}
+}

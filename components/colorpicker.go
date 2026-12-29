@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/twgh/xcgui/app"
@@ -13,16 +15,18 @@ import (
 	"github.com/twgh/xui/icons"
 )
 
-// ColorPicker 颜色选择器: 触发区(色块 + #rrggbb + chevron) + 弹层(SV 方块 / 色相条 / 预设色 / Hex 输入)。
+// ColorPicker 颜色选择器: 触发区(色块 + #rrggbb + chevron) + 弹层(SV 方块 / 色相条 / 透明度条 /
+// 预设色 / 编码输入区)。
 //
 // 交互对齐 shadcn 生态里的 color-picker 写法, 但底层是本库自己的自绘元素:
-//   - SV 方块: 横轴饱和度、纵轴亮度, 按下即取色并捕获鼠标, 可以拖出元素继续调;
-//   - 色相条: 0~360° 六段渐变, 点/拖都改色相;
-//   - 预设色: 两行圆点, 点一下跳到该颜色;
-//   - Hex 输入: 输入满 6 位才应用, 免得中途每敲一个字符都闪一次。
+//   - SV 方块: 横轴饱和度、纵轴亮度, 按下即取色并捕获鼠标, 可以拖出元素继续调; 方向键按 1% 微调;
+//   - 色相条: 0~360° 六段渐变, 点/拖都改色相; 方向键 1°, Home / End 首尾;
+//   - 透明度条(WithColorPickerAlpha 开启): 棋盘格底 + 透明→当前色渐变 + 百分比输入;
+//   - 预设色: 扁平圆点或可折叠分组, 点一下跳到该颜色; 键盘 ←/→ 移动 + Enter 选中;
+//   - 编码输入区: HEX / RGB / HSB 三种格式(格式下拉切换, 可锁定), 输入有效值才应用。
 //
-// 颜色一律以 "#rrggbb" 字符串进出(与 xui.Hex 同格式); 触发区与弹层都从 xui.Current() 实时取令牌,
-// 切主题时跟着变, 不缓存任何主题色。
+// 值一律是 hex 字符串: 未开启透明度时恒为 "#rrggbb"(与 xui.Hex 同格式), 开启后恒为 8 位
+// "#rrggbbaa"; 触发区与弹层都从 xui.Current() 实时取令牌, 切主题时跟着变, 不缓存任何主题色。
 const (
 	colorPickerWidth   int32 = 232 // 触发区与弹层同宽
 	colorPickerPad     int32 = 12
@@ -38,7 +42,51 @@ const (
 	// 不留这圈空白, 环的上下就被元素矩形裁掉(只剩左右两段弧)。
 	colorPickerPresetPad int32 = 5
 	colorPickerHexH      int32 = 32
+
+	// 仅色块紧凑触发区的默认宽度(色块 10+16 + 右侧 chevron 位 30 + 留白 8).
+	colorPickerCompactW int32 = 64
+
+	// 输入行: 格式下拉钮 + 当前格式的输入框(1 个 hex 或 3 个数值框).
+	colorPickerFmtBtnW int32 = 50
+	colorPickerMenuW   int32 = 64
+	colorPickerMenuIH  int32 = 28
+	colorPickerMenuPad int32 = 4
+	colorPickerAlphaIW int32 = 62 // 透明度百分比输入框宽
+
+	// 预设色分组: 组头高 24(chevron + 标题), 组间间距 4.
+	colorPickerGroupHdrH int32 = 24
+	colorPickerGroupGap  int32 = 4
 )
+
+// ColorFormat 是面板输入区的颜色编码格式(对应 antd format).
+// 只影响面板底部输入区的显示与解析, 值进出恒为 hex 字符串(开启透明度时为 8 位).
+type ColorFormat int
+
+const (
+	ColorFormatHex ColorFormat = iota // #rrggbb(默认)
+	ColorFormatRGB                    // R / G / B 三个 0~255 输入框
+	ColorFormatHSB                    // H(0~359) / S(0~100) / B(0~100) 三个输入框
+)
+
+// String 返回格式名("HEX" / "RGB" / "HSB").
+func (f ColorFormat) String() string {
+	switch f {
+	case ColorFormatRGB:
+		return "RGB"
+	case ColorFormatHSB:
+		return "HSB"
+	default:
+		return "HEX"
+	}
+}
+
+// ColorPickerPresetGroup 是预设色分组(对应 antd presets 条目): 组头可点击折叠 / 展开,
+// DefaultOpen 为 true 时初始展开(默认折叠).
+type ColorPickerPresetGroup struct {
+	Label       string
+	Colors      []string
+	DefaultOpen bool
+}
 
 // 触发区清除钮(幽灵图标钮)的几何, 口径同 Combobox / DatePicker: 32 高用 24,
 // sm 28 高缩到 20, 靠右贴边距 6 —— 替代右侧 chevron, 与箭头同中心。
@@ -60,7 +108,7 @@ var colorPickerDefaultPresets = []string{
 // ColorPickerOption 颜色选择器选项。
 type ColorPickerOption func(c *ColorPicker)
 
-// WithColorPickerValue 设置初始颜色("#rrggbb" 或 "#rgb")。
+// WithColorPickerValue 设置初始颜色("#rgb" / "#rgba" / "#rrggbb" / "#rrggbbaa", 大小写与 # 均可省).
 func WithColorPickerValue(hex string) ColorPickerOption {
 	return func(c *ColorPicker) { c.value = normalizeHex(hex) }
 }
@@ -80,7 +128,7 @@ func WithColorPickerOnChangeComplete(fn func(hex string)) ColorPickerOption {
 func WithColorPickerWidth(w int32) ColorPickerOption {
 	return func(c *ColorPicker) {
 		if w > 0 {
-			c.width = w
+			c.width, c.widthSet = w, true
 		}
 	}
 }
@@ -90,17 +138,54 @@ func WithColorPickerPlaceholder(s string) ColorPickerOption {
 	return func(c *ColorPicker) { c.placeholder = s }
 }
 
-// WithColorPickerPresets 替换预设色列表(默认 10 个, 按每行 5 个排)。
+// WithColorPickerPresets 替换预设色列表(默认 10 个, 按每行 5 个排).
+// 与 WithColorPickerPresetGroups 二选一, 后调用的那个生效.
 func WithColorPickerPresets(list []string) ColorPickerOption {
 	return func(c *ColorPicker) {
 		ps := make([]string, 0, len(list))
 		for _, s := range list {
 			if v := normalizeHex(s); v != "" {
+				if len(v) > 7 { // 预设色只取 RGB, 透明度由 alpha 通道单独控制
+					v = v[:7]
+				}
 				ps = append(ps, v)
 			}
 		}
 		if len(ps) > 0 {
 			c.presets = ps
+			c.groups = nil
+			c.groupOpen = nil
+		}
+	}
+}
+
+// WithColorPickerPresetGroups 使用分组预设色(对应 antd presets 分组): 每组有标题与
+// 折叠开关, DefaultOpen 控制初始是否展开(默认折叠); 点击组头折叠 / 展开并重算弹层高,
+// 与扁平 WithColorPickerPresets 二选一, 后调用的那个生效.
+func WithColorPickerPresetGroups(groups []ColorPickerPresetGroup) ColorPickerOption {
+	return func(c *ColorPicker) {
+		gs := make([]ColorPickerPresetGroup, 0, len(groups))
+		opens := make([]bool, 0, len(groups))
+		for _, g := range groups {
+			cols := make([]string, 0, len(g.Colors))
+			for _, s := range g.Colors {
+				if v := normalizeHex(s); v != "" {
+					if len(v) > 7 {
+						v = v[:7]
+					}
+					cols = append(cols, v)
+				}
+			}
+			if len(cols) == 0 {
+				continue
+			}
+			gs = append(gs, ColorPickerPresetGroup{Label: g.Label, Colors: cols, DefaultOpen: g.DefaultOpen})
+			opens = append(opens, g.DefaultOpen)
+		}
+		if len(gs) > 0 {
+			c.groups = gs
+			c.groupOpen = opens
+			c.presets = nil
 		}
 	}
 }
@@ -139,6 +224,67 @@ func WithColorPickerDisabled() ColorPickerOption {
 	return func(c *ColorPicker) { c.disabled = true }
 }
 
+// WithColorPickerFormat 设置输入区的初始编码格式(默认 HEX; 面板底部有格式下拉可切换).
+func WithColorPickerFormat(f ColorFormat) ColorPickerOption {
+	return func(c *ColorPicker) { c.format = f }
+}
+
+// WithColorPickerDisabledFormat 锁定格式(对应 antd disabledFormat, 默认关):
+// 不显示格式下拉, 只按 WithColorPickerFormat 指定的那一种输入.
+// 不传参默认锁定, 显式传 false 关闭.
+func WithColorPickerDisabledFormat(on ...bool) ColorPickerOption {
+	return func(c *ColorPicker) {
+		if len(on) == 0 {
+			c.formatLocked = true
+			return
+		}
+		c.formatLocked = on[0]
+	}
+}
+
+// WithColorPickerOnFormatChange 注册格式切换回调(用户在下拉里换格式时触发).
+func WithColorPickerOnFormatChange(fn func(ColorFormat)) ColorPickerOption {
+	return func(c *ColorPicker) { c.onFormat = fn }
+}
+
+// WithColorPickerAlpha 开启透明度(对应 antd 默认的 alpha 支持; 本库默认关, 等价 disabledAlpha):
+// 开启后色相条下加透明度条(棋盘格底 + 透明→当前色渐变)与百分比输入框, 值格式变为 8 位
+// "#rrggbbaa"(恒为 8 位, 含 ff); 关闭时值恒为 6 位 "#rrggbb".
+func WithColorPickerAlpha(on bool) ColorPickerOption {
+	return func(c *ColorPicker) { c.alphaOn = on }
+}
+
+// WithColorPickerHideText 只显示色块 + chevron 的紧凑触发区(对应 antd showText=false):
+// 不画文本与占位符, 默认宽度收窄到 64(弹层仍 232 宽; 显式 WithColorPickerWidth 时仍以它为准).
+func WithColorPickerHideText() ColorPickerOption {
+	return func(c *ColorPicker) { c.hideText = true }
+}
+
+// WithColorPickerSide 设置弹层相对触发区的方位(默认下方; 放不下自动翻转并夹进工作区).
+func WithColorPickerSide(s PopoverSide) ColorPickerOption {
+	return func(c *ColorPicker) { c.side, c.sideSet = s, true }
+}
+
+// WithColorPickerAlign 设置弹层与触发区在交叉轴上的对齐方式(默认起始边对齐).
+func WithColorPickerAlign(a PopoverAlign) ColorPickerOption {
+	return func(c *ColorPicker) { c.align, c.alignSet = a, true }
+}
+
+// WithColorPickerSideOffset 设置弹层与触发区的间距(默认 6 逻辑像素).
+func WithColorPickerSideOffset(px int32) ColorPickerOption {
+	return func(c *ColorPicker) { c.sideOffset, c.sideOffsetSet = px, true }
+}
+
+// WithColorPickerOnFocus 注册获得焦点回调(禁用不触发).
+func WithColorPickerOnFocus(fn func()) ColorPickerOption {
+	return func(c *ColorPicker) { c.onFocus = fn }
+}
+
+// WithColorPickerOnBlur 注册失去焦点回调(禁用不触发).
+func WithColorPickerOnBlur(fn func()) ColorPickerOption {
+	return func(c *ColorPicker) { c.onBlur = fn }
+}
+
 // ColorPicker 颜色选择器。
 type ColorPicker struct {
 	*widget.Button
@@ -149,30 +295,62 @@ type ColorPicker struct {
 	value       string
 	lastSynced  string  // 上次由 value 反推 HSV 时的值, 避免重复 Open 把拖动得到的精度冲掉
 	h, s, v     float64 // 色相 0~360, 饱和度/亮度 0~1
+	alpha       byte    // 透明度 0~255(仅 alphaOn 时生效, 默认 255)
 	width       int32
+	widthSet    bool // WithColorPickerWidth 显式指定过宽度
 	placeholder string
 	presets     []string
+	groups      []ColorPickerPresetGroup
+	groupOpen   []bool
 	onChange    func(string)
 	onComplete  func(string)
 	onClear     func()
 	onOpen      func(bool)
-	syncing     bool // 回写 Hex 输入框时置位, 避免 Edit_Changed 再把半成品解析成颜色
+	onFormat    func(ColorFormat)
+	onFocus     func()
+	onBlur      func()
+	syncing     bool // 回写输入框时置位, 避免 Edit_Changed 再把半成品解析成颜色
 
-	size        SelectSize
-	clear       bool // 触发区清除钮(WithColorPickerClear 开启)
-	disabled    bool
-	defaultOpen bool
+	size         SelectSize
+	clear        bool // 触发区清除钮(WithColorPickerClear 开启)
+	disabled     bool
+	defaultOpen  bool
+	format       ColorFormat
+	formatLocked bool // 锁定格式(不显示下拉)
+	alphaOn      bool
+	hideText     bool
+
+	side          PopoverSide
+	sideSet       bool
+	align         PopoverAlign
+	alignSet      bool
+	sideOffset    int32
+	sideOffsetSet bool
 
 	hoverClear  bool // 光标落在清除钮上(驱动悬停底色与显隐)
 	pointerDown bool // 本次 BnClick 来自鼠标按下(区分键盘 Enter / Space)
+	hoverFormat bool // 光标落在格式下拉钮上
+	hoverGroup  int  // 悬停的预设分组头(-1 = 无)
+	presetFocus int  // 键盘焦点在预设元素上的当前圆点(可见圆点序号)
 
 	svEle     *widget.Element
 	hueEle    *widget.Element
+	alphaEle  *widget.Element
 	presetEle *widget.Element
+	inputRow  *widget.LayoutEle
+	formatBtn *widget.Element
+	fmtInputs []*Input
 	hexInput  *Input
+	alphaIn   *Input
+
+	formatMenu     *popoverPanel
+	formatMenuEle  *widget.Element
+	formatMenuOpen bool
+	menuHover      int
 
 	dragSV      bool
 	dragHue     bool
+	dragAlpha   bool
 	dragChanged bool // 本次拖动改过色(松手时决定是否回调 OnChangeComplete)
 }
 
@@ -183,11 +361,21 @@ type ColorPicker struct {
 //		ui.WithColorPickerOnChange(func(hex string) { ... }))
 func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) *ColorPicker {
 	c := &ColorPicker{
-		width:   colorPickerWidth,
-		presets: append([]string(nil), colorPickerDefaultPresets...),
+		width:      colorPickerWidth,
+		alpha:      255,
+		side:       PopoverSideBottom,
+		align:      PopoverAlignStart,
+		sideOffset: 6,
+		presets:    append([]string(nil), colorPickerDefaultPresets...),
+		hoverGroup: -1,
+		menuHover:  -1,
 	}
 	for _, o := range opts {
 		o(c)
+	}
+	c.value = c.normValue(c.value)
+	if c.hideText && !c.widthSet {
+		c.width = colorPickerCompactW
 	}
 	if c.placeholder == "" {
 		c.placeholder = "选择颜色"
@@ -210,6 +398,22 @@ func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) 
 	btn.EnableBkTransparent(true)
 	btn.SetTextColor(0) // 文字自绘
 	btn.AddEvent_Paint(c.onPaintTrigger)
+	btn.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		if !c.disabled && c.IsEnable() {
+			c.Redraw(false)
+			if c.onFocus != nil {
+				c.onFocus()
+			}
+		}
+		return 0
+	})
+	btn.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		c.Redraw(false)
+		if !c.disabled && c.IsEnable() && c.onBlur != nil {
+			c.onBlur()
+		}
+		return 0
+	})
 	btn.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		// 标记这次点击来自鼠标: 键盘 Enter / Space 同样走 BnClick, 不能按光标位置误判成点清除钮.
 		c.pointerDown = true
@@ -254,10 +458,15 @@ func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) 
 		return 0
 	})
 	btn.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
+		if c.formatMenu != nil {
+			c.formatMenu.Destroy()
+		}
 		if c.panel != nil {
 			c.panel.Destroy()
 		}
-		c.panel, c.svEle, c.hueEle, c.presetEle, c.hexInput = nil, nil, nil, nil, nil
+		c.formatMenu, c.formatMenuEle = nil, nil
+		c.panel, c.svEle, c.hueEle, c.alphaEle, c.presetEle, c.inputRow, c.formatBtn = nil, nil, nil, nil, nil, nil, nil
+		c.fmtInputs, c.hexInput, c.alphaIn = nil, nil, nil
 		return 0
 	})
 	c.syncFromValue()
@@ -286,17 +495,93 @@ func (c *ColorPicker) Value() string {
 }
 
 // SetValue 设置颜色(不触发 OnChange; 传空串表示清空)。
+// 接受 "#rgb" / "#rgba" / "#rrggbb" / "#rrggbbaa"; 未开启透明度时忽略 alpha 部分,
+// 开启时规整为 8 位(6 位输入补 ff).
 func (c *ColorPicker) SetValue(hex string) *ColorPicker {
 	if c == nil {
 		return c
 	}
-	v := normalizeHex(hex)
+	v := c.normValue(hex)
 	if v == c.value {
 		return c
 	}
 	c.value = v
 	c.syncFromValue()
+	c.syncInputs()
 	c.redrawAll()
+	return c
+}
+
+// Format 返回输入区当前编码格式。
+func (c *ColorPicker) Format() ColorFormat {
+	if c == nil {
+		return ColorFormatHex
+	}
+	return c.format
+}
+
+// SetFormat 程序化切换输入区编码格式(不触发 OnFormatChange); 格式被锁定时仍可设置.
+func (c *ColorPicker) SetFormat(f ColorFormat) *ColorPicker {
+	if c == nil {
+		return c
+	}
+	c.applyFormat(f, false)
+	return c
+}
+
+// OnFormatChange 注册格式切换回调(用户在下拉里换格式时触发).
+func (c *ColorPicker) OnFormatChange(fn func(ColorFormat)) *ColorPicker {
+	if c != nil && fn != nil {
+		c.onFormat = fn
+	}
+	return c
+}
+
+// Alpha 返回当前透明度(0~255); 未开启透明度时恒为 255.
+func (c *ColorPicker) Alpha() int {
+	if c == nil || !c.alphaOn {
+		return 255
+	}
+	return int(c.alpha)
+}
+
+// Focus 把键盘焦点移到触发区(禁用时不动作).
+func (c *ColorPicker) Focus() *ColorPicker {
+	if c == nil || c.disabled || c.Button == nil || !c.IsEnable() {
+		return c
+	}
+	xui.FocusElement(c.Handle)
+	return c
+}
+
+// Blur 移除焦点(只在焦点位于本控件时归还宿主窗口).
+func (c *ColorPicker) Blur() *ColorPicker {
+	if c == nil || c.Button == nil || !xc.XC_IsHXCGUI(c.Handle, xcc.XC_ELE) {
+		return c
+	}
+	hWin := xui.HostWindowOf(c.Handle)
+	if hWin == 0 {
+		return c
+	}
+	if xc.XWnd_GetFocusEle(hWin) == c.Handle {
+		xc.XWnd_SetFocusEle(hWin, 0)
+	}
+	return c
+}
+
+// OnFocus 注册获得焦点回调(禁用不触发).
+func (c *ColorPicker) OnFocus(fn func()) *ColorPicker {
+	if c != nil {
+		c.onFocus = fn
+	}
+	return c
+}
+
+// OnBlur 注册失去焦点回调(禁用不触发).
+func (c *ColorPicker) OnBlur(fn func()) *ColorPicker {
+	if c != nil {
+		c.onBlur = fn
+	}
 	return c
 }
 
@@ -393,7 +678,7 @@ func (c *ColorPicker) Open() *ColorPicker {
 	}
 	// 首次打开(或清空后)拿主色当起点, 让面板一出来就有个可见的当前位置
 	c.syncFromValue()
-	c.syncHexInput()
+	c.syncInputs()
 	c.redrawAll()
 	x, y := c.popupPos()
 	c.panel.ShowAt(c.Handle, x, y)
@@ -422,17 +707,98 @@ func (c *ColorPicker) Toggle() *ColorPicker {
 // IsOpen 返回弹层是否打开。
 func (c *ColorPicker) IsOpen() bool { return c != nil && c.panel != nil && c.panel.IsOpen() }
 
-// normalizeHex 把用户给的颜色规整成 "#rrggbb"; 不认识返回空串。
+// normalizeHex 把用户给的颜色规整成小写 "#rrggbb" 或 "#rrggbbaa"; 不认识返回空串.
+// 接受 3 / 4 / 6 / 8 位 hex(3/4 位按 CSS 规则逐位展开, 4 位是带 alpha 的缩写).
 func normalizeHex(s string) string {
 	s = strings.TrimSpace(s)
-	if s == "" {
+	s = strings.TrimPrefix(s, "#")
+	switch len(s) {
+	case 3, 4:
+		var b strings.Builder
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if !isHexDigit(ch) {
+				return ""
+			}
+			b.WriteByte(ch)
+			b.WriteByte(ch)
+		}
+		return "#" + strings.ToLower(b.String())
+	case 6, 8:
+		for i := 0; i < len(s); i++ {
+			if !isHexDigit(s[i]) {
+				return ""
+			}
+		}
+		return "#" + strings.ToLower(s)
+	default:
 		return ""
 	}
-	c, err := xui.HexE(s)
-	if err != nil {
+}
+
+func isHexDigit(ch byte) bool {
+	return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+}
+
+// colorPickerParse 把 hex 解析成 xui.Color(6 位 alpha 视为 255, 8 位带 alpha).
+func colorPickerParse(s string) (xui.Color, bool) {
+	v := normalizeHex(s)
+	if v == "" {
+		return 0, false
+	}
+	hex := v[1:]
+	var r, g, b, a byte = 0, 0, 0, 255
+	parse2 := func(sub string) byte {
+		n, _ := strconv.ParseUint(sub, 16, 8)
+		return byte(n)
+	}
+	r, g, b = parse2(hex[0:2]), parse2(hex[2:4]), parse2(hex[4:6])
+	if len(hex) == 8 {
+		a = parse2(hex[6:8])
+	}
+	return xui.RGBA(r, g, b, a), true
+}
+
+// normValue 按当前透明度开关规整值: 关 = 6 位(丢 alpha), 开 = 8 位(恒带 aa).
+func (c *ColorPicker) normValue(s string) string {
+	col, ok := colorPickerParse(s)
+	if !ok {
 		return ""
 	}
-	return c.String()
+	r, g, b, a := col.RGBA()
+	if !c.alphaOn {
+		a = 255
+	}
+	return c.formatHex(r, g, b, a)
+}
+
+// formatHex 按当前透明度开关输出 6 位或 8 位小写 hex.
+func (c *ColorPicker) formatHex(r, g, b, a byte) string {
+	if !c.alphaOn {
+		return fmt.Sprintf("#%02x%02x%02x", r, g, b)
+	}
+	return fmt.Sprintf("#%02x%02x%02x%02x", r, g, b, a)
+}
+
+// alphaByte 返回参与格式化 / 绘制的 alpha(未开启透明度恒 255).
+func (c *ColorPicker) alphaByte() byte {
+	if !c.alphaOn {
+		return 255
+	}
+	return c.alpha
+}
+
+// rgbHex 返回当前颜色的不透明 RGB 6 位 hex(空值返回空串), 用于预设色选中环比对.
+func (c *ColorPicker) rgbHex() string {
+	if c.value == "" {
+		return ""
+	}
+	col, ok := colorPickerParse(c.value)
+	if !ok {
+		return ""
+	}
+	r, g, b, _ := col.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r, g, b)
 }
 
 // ===== 清除 =====
@@ -511,10 +877,11 @@ func (c *ColorPicker) clearByUser() {
 	}
 	c.value = ""
 	c.lastSynced = ""
+	c.alpha = 255
 	c.hoverClear = false
 	c.dragChanged = false
 	c.syncFromValue()
-	c.syncHexInput()
+	c.syncInputs()
 	if c.panel != nil && c.panel.IsOpen() {
 		c.panel.Hide()
 	}
@@ -559,23 +926,41 @@ func (c *ColorPicker) syncFromValue() {
 	if c.value != "" && c.value == c.lastSynced {
 		return
 	}
-	base := c.value
-	if base == "" {
-		base = xui.Current().Primary.String()
+	col := xui.Current().Primary
+	if c.value != "" {
+		if pc, ok := colorPickerParse(c.value); ok {
+			col = pc
+		}
 	}
-	c.h, c.s, c.v = colorToHSV(xui.Hex(base))
+	c.h, c.s, c.v = colorToHSV(col)
+	if c.alphaOn && c.value != "" {
+		_, _, _, a := col.RGBA()
+		c.alpha = a
+	} else {
+		c.alpha = 255
+	}
 	c.lastSynced = c.value
 }
 
 // ===== 弹层 =====
 
+// popupWidth 返回弹层卡片宽: 默认 232; 显式 WithColorPickerWidth 时跟随它
+// (WithColorPickerHideText 只收窄触发区, 弹层仍保持 232).
+func (c *ColorPicker) popupWidth() int32 {
+	if c.widthSet {
+		return c.width
+	}
+	return colorPickerWidth
+}
+
 // popupSize 弹层卡片尺寸(含内边距, 不含阴影带)。
 func (c *ColorPicker) popupSize() (int32, int32) {
-	rows := int32((len(c.presets) + int(colorPickerPresetN) - 1) / int(colorPickerPresetN))
-	presetH := presetBlockHeight(rows)
-	h := colorPickerPad*2 + colorPickerSVH + colorPickerGap + colorPickerHueBox +
-		colorPickerGap + presetH + colorPickerGap + colorPickerHexH
-	return c.width, h
+	h := colorPickerPad*2 + colorPickerSVH + colorPickerGap + colorPickerHueBox
+	if c.alphaOn {
+		h += colorPickerGap + colorPickerHexH // 透明度行: 条(22) + 百分比输入框(32)
+	}
+	h += colorPickerGap + c.presetHeight() + colorPickerGap + colorPickerHexH
+	return c.popupWidth(), h
 }
 
 // presetBlockHeight 是预设色区块的高度(含选中环需要的上下留白)。
@@ -586,19 +971,62 @@ func presetBlockHeight(rows int32) int32 {
 	return rows*colorPickerPresetD + (rows-1)*colorPickerPresetG + colorPickerPresetPad*2
 }
 
-// popupPos 弹层左上角的屏幕逻辑坐标: 与触发区起始边对齐、优先下方, 放不下自动翻到上方。
-func (c *ColorPicker) popupPos() (int32, int32) {
-	cw, ch := c.popupSize()
-	return popupPosition(c.Handle, cw, ch, PopoverSideBottom, PopoverAlignStart, 6)
+// colorPickerGroupRows 返回一组预设色占几行(每行 5 个).
+func colorPickerGroupRows(g ColorPickerPresetGroup) int32 {
+	if len(g.Colors) == 0 {
+		return 0
+	}
+	return int32((len(g.Colors) + int(colorPickerPresetN) - 1) / int(colorPickerPresetN))
 }
 
-// build 构建弹层(尺寸/预设变化后需要重建: 目前只有 Destroy 会清空, 内容固定)。
+// presetHeight 返回预设色区块高度(扁平列表或分组折叠后的总高).
+func (c *ColorPicker) presetHeight() int32 {
+	if len(c.groups) > 0 {
+		var total int32
+		for i, g := range c.groups {
+			total += colorPickerGroupHdrH
+			if i < len(c.groupOpen) && c.groupOpen[i] {
+				total += presetBlockHeight(colorPickerGroupRows(g))
+			}
+			if i < len(c.groups)-1 {
+				total += colorPickerGroupGap
+			}
+		}
+		return total
+	}
+	rows := int32((len(c.presets) + int(colorPickerPresetN) - 1) / int(colorPickerPresetN))
+	return presetBlockHeight(rows)
+}
+
+// popupPos 弹层左上角的屏幕逻辑坐标: 按 Side / Align / SideOffset 定位, 放不下自动翻转并夹进工作区。
+func (c *ColorPicker) popupPos() (int32, int32) {
+	cw, ch := c.popupSize()
+	side := c.side
+	align := c.align
+	if !c.alignSet {
+		align = PopoverAlignStart // 零值是 Center, 本组件默认口径是起始边对齐
+	}
+	gap := c.sideOffset
+	if !c.sideOffsetSet && gap == 0 {
+		gap = 6
+	}
+	return popupPosition(c.Handle, cw, ch, side, align, gap)
+}
+
+// build 构建弹层(内容固定, 仅 Destroy 会清空重建; 折叠分组 / 切格式在弹层内就地重排)。
 func (c *ColorPicker) build() {
 	c.built = true
+	if c.formatMenu != nil {
+		c.formatMenu.Destroy()
+	}
 	if c.panel != nil {
 		c.panel.Destroy()
-		c.panel, c.svEle, c.hueEle, c.presetEle, c.hexInput = nil, nil, nil, nil, nil
 	}
+	c.formatMenu, c.formatMenuEle = nil, nil
+	c.panel, c.svEle, c.hueEle, c.alphaEle, c.presetEle, c.inputRow, c.formatBtn = nil, nil, nil, nil, nil, nil, nil
+	c.fmtInputs, c.hexInput, c.alphaIn = nil, nil, nil
+	c.formatMenuOpen = false
+
 	cw, ch := c.popupSize()
 	// layoutBody=true: 走布局容器, 内容区四边内边距由它给(见 8.129, 不能用子项外边距)
 	panel := newPopoverPanelEx(cw, ch, c.Handle, true, true)
@@ -607,16 +1035,39 @@ func (c *ColorPicker) build() {
 	}
 	c.panel = panel
 	panel.OnEsc = func() { c.SetFocus() }
+	panel.OnKeyDown = func(wParam uintptr) bool {
+		if c.formatMenuOpen && wParam == xcc.VK_Esc {
+			c.hideFormatMenu()
+			return true
+		}
+		// 面板内自绘元素开了 EnableSwitchFocus(Tab 才进得来)后, 框架会把方向键先当"切换焦点"
+		// 吃掉, 元素级 KeyDown 拦不住(见 DESIGN 第八节 152);
+		// 所以在窗口级按当前焦点元素分派, 处理过置 pbHandled。
+		return c.handlePanelKey(wParam)
+	}
 	panel.OnHide = func() {
-		c.dragSV, c.dragHue = false, false
+		c.hideFormatMenu()
+		c.dragSV, c.dragHue, c.dragAlpha = false, false, false
 		c.dragChanged = false
 		c.hoverClear = false
+		c.hoverFormat = false
+		c.hoverGroup = -1
 		if c.Button != nil {
 			c.Redraw(false)
 		}
 		if c.onOpen != nil {
 			c.onOpen(false)
 		}
+	}
+	// 点面板内除格式钮以外的任何位置都先收起格式下拉(下拉是非激活小窗, 不会自己失焦关闭)。
+	if panel.win != nil {
+		panel.win.AddEvent_WindProc(func(hWindow int, message uint32, wParam, lParam uintptr, pbHandled *bool) int {
+			const wm_LButtonDown = 0x0201
+			if message == wm_LButtonDown && c.formatMenuOpen && !c.inFormatBtnWindowRect(lParam) {
+				c.hideFormatMenu()
+			}
+			return 0
+		})
 	}
 	content := panel.LayoutContent(colorPickerPad, colorPickerGap)
 	if content == nil {
@@ -630,19 +1081,24 @@ func (c *ColorPicker) build() {
 	}
 	sv.EnableBkTransparent(true)
 	sv.EnableDrawBorder(false)
-	sv.EnableFocus(false)
+	sv.EnableFocus(true)
+	sv.EnableSwitchFocus(true)
+	sv.EnableDrawFocus(false)
 	xui.ItemFill(sv)
 	xui.ItemHeight(sv, colorPickerSVH)
 	sv.AddEvent_Paint(c.onPaintSV)
 	sv.AddEvent_LButtonDown(c.onSVDown)
 	sv.AddEvent_MouseMove(c.onSVMove)
 	sv.AddEvent_LButtonUp(c.onSVUp)
+	sv.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int { sv.Redraw(false); return 0 })
+	sv.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int { sv.Redraw(false); return 0 })
 	sv.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
 		if !c.dragSV {
 			sv.Redraw(true)
 		}
 		return 0
 	})
+	xui.AttachWindow(sv.Handle, true)
 	c.svEle = sv
 
 	// 色相条: 元素比条本身高, 圆形滑块才不会被上下裁掉
@@ -652,67 +1108,572 @@ func (c *ColorPicker) build() {
 	}
 	hue.EnableBkTransparent(true)
 	hue.EnableDrawBorder(false)
-	hue.EnableFocus(false)
+	hue.EnableFocus(true)
+	hue.EnableSwitchFocus(true)
+	hue.EnableDrawFocus(false)
 	xui.ItemFill(hue)
 	xui.ItemHeight(hue, colorPickerHueBox)
 	hue.AddEvent_Paint(c.onPaintHue)
 	hue.AddEvent_LButtonDown(c.onHueDown)
 	hue.AddEvent_MouseMove(c.onHueMove)
 	hue.AddEvent_LButtonUp(c.onHueUp)
+	hue.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int { hue.Redraw(false); return 0 })
+	hue.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int { hue.Redraw(false); return 0 })
+	xui.AttachWindow(hue.Handle, true)
 	c.hueEle = hue
 
-	// 预设色
-	rows := int32((len(c.presets) + int(colorPickerPresetN) - 1) / int(colorPickerPresetN))
-	presetH := presetBlockHeight(rows)
-	ps := widget.NewElement(0, 0, 0, presetH, content.Handle)
-	if ps == nil {
-		return
-	}
-	ps.EnableBkTransparent(true)
-	ps.EnableDrawBorder(false)
-	ps.EnableFocus(false)
-	xui.ItemFill(ps)
-	xui.ItemHeight(ps, presetH)
-	ps.AddEvent_Paint(c.onPaintPresets)
-	ps.AddEvent_LButtonUp(c.onPresetUp)
-	c.presetEle = ps
+	// 透明度行(开启 WithColorPickerAlpha 时): 棋盘格底透明度条 + 百分比输入框
+	if c.alphaOn {
+		row := widget.NewLayoutEle(0, 0, 0, colorPickerHexH, content.Handle)
+		if row == nil {
+			return
+		}
+		row.EnableHorizon(true)
+		row.EnableLayout(true)
+		row.EnableAutoWrap(false)
+		row.EnableBkTransparent(true)
+		row.EnableDrawBorder(false)
+		row.SetAlignV(xcc.Layout_Align_Center)
+		row.SetSpace(6)
+		xui.ItemFill(row)
+		xui.ItemHeight(row, colorPickerHexH)
 
-	// Hex 输入
-	in := NewInput(0, 0, 0, 0, content.Handle, WithPlaceholder("rrggbb"), WithPrefixText("#"))
-	if in == nil {
+		al := widget.NewElement(0, 0, 0, colorPickerHueBox, row.Handle)
+		if al == nil {
+			return
+		}
+		al.EnableBkTransparent(true)
+		al.EnableDrawBorder(false)
+		al.EnableFocus(true)
+		al.EnableSwitchFocus(true)
+		al.EnableDrawFocus(false)
+		xui.ItemWeight(al, 1)
+		xui.ItemHeight(al, colorPickerHueBox)
+		al.AddEvent_Paint(c.onPaintAlpha)
+		al.AddEvent_LButtonDown(c.onAlphaDown)
+		al.AddEvent_MouseMove(c.onAlphaMove)
+		al.AddEvent_LButtonUp(c.onAlphaUp)
+		al.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int { al.Redraw(false); return 0 })
+		al.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int { al.Redraw(false); return 0 })
+		xui.AttachWindow(al.Handle, true)
+		c.alphaEle = al
+
+		ai := NewInput(0, 0, 0, colorPickerHexH, row.Handle, WithSuffixText("%"), WithPlaceholder("100"))
+		if ai == nil {
+			return
+		}
+		xui.ItemWidth(ai, colorPickerAlphaIW)
+		xui.ItemHeight(ai, colorPickerHexH)
+		ai.OnChange(func(text string) {
+			if c.syncing {
+				return
+			}
+			c.onAlphaInput(text)
+		})
+		c.alphaIn = ai
+	}
+
+	// 预设色(扁平圆点 或 分组折叠)
+	presetH := c.presetHeight()
+	if presetH > 0 {
+		ps := widget.NewElement(0, 0, 0, presetH, content.Handle)
+		if ps == nil {
+			return
+		}
+		ps.EnableBkTransparent(true)
+		ps.EnableDrawBorder(false)
+		ps.EnableFocus(true)
+		ps.EnableSwitchFocus(true)
+		ps.EnableDrawFocus(false)
+		xui.ItemFill(ps)
+		xui.ItemHeight(ps, presetH)
+		ps.AddEvent_Paint(c.onPaintPresets)
+		ps.AddEvent_LButtonUp(c.onPresetUp)
+		ps.AddEvent_MouseMove(c.onPresetMove)
+		ps.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+			if c.hoverGroup != -1 {
+				c.hoverGroup = -1
+				ps.Redraw(false)
+			}
+			return 0
+		})
+		ps.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+			c.syncPresetFocus()
+			ps.Redraw(false)
+			return 0
+		})
+		ps.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+			ps.Redraw(false)
+			return 0
+		})
+		xui.AttachWindow(ps.Handle, true)
+		c.presetEle = ps
+	}
+
+	// 输入行: 格式下拉钮(未锁定时) + 当前格式的输入框
+	row := widget.NewLayoutEle(0, 0, 0, colorPickerHexH, content.Handle)
+	if row == nil {
 		return
 	}
-	xui.ItemFill(in)
-	xui.ItemHeight(in, colorPickerHexH)
-	in.OnChange(func(text string) {
-		if c.syncing {
+	row.EnableHorizon(true)
+	row.EnableLayout(true)
+	row.EnableAutoWrap(false)
+	row.EnableBkTransparent(true)
+	row.EnableDrawBorder(false)
+	row.SetAlignV(xcc.Layout_Align_Center)
+	row.SetSpace(4)
+	xui.ItemFill(row)
+	xui.ItemHeight(row, colorPickerHexH)
+	c.inputRow = row
+
+	if !c.formatLocked {
+		fb := widget.NewElement(0, 0, colorPickerFmtBtnW, colorPickerHexH, row.Handle)
+		if fb == nil {
 			return
 		}
-		v := normalizeHex(text)
-		if v == "" || v == c.value {
-			return
-		}
-		c.value = v
-		c.syncFromValue()
-		c.redrawAll()
-		c.emitChange()
-		c.emitComplete()
-	})
-	c.hexInput = in
-	c.syncHexInput()
+		fb.EnableBkTransparent(true)
+		fb.EnableDrawBorder(false)
+		fb.EnableFocus(false)
+		fb.EnableDrawFocus(false)
+		fb.EnableSwitchFocus(false)
+		xui.ItemWidth(fb, colorPickerFmtBtnW)
+		xui.ItemHeight(fb, colorPickerHexH)
+		fb.AddEvent_Paint(c.onPaintFormatBtn)
+		fb.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+			*pbHandled = true
+			xui.NotePointerPress()
+			c.toggleFormatMenu()
+			return 0
+		})
+		fb.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+			if !c.hoverFormat {
+				c.hoverFormat = true
+				fb.Redraw(false)
+			}
+			return 0
+		})
+		fb.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+			if c.hoverFormat {
+				c.hoverFormat = false
+				fb.Redraw(false)
+			}
+			return 0
+		})
+		c.formatBtn = fb
+	}
+	c.rebuildInputs()
 }
 
-// syncHexInput 把当前颜色回写给输入框(带 syncing 保护, 不触发新一轮 OnChange)。
-func (c *ColorPicker) syncHexInput() {
-	if c.hexInput == nil {
+// rebuildInputs 按当前格式重建输入行里的输入框(hex 1 个 / RGB·HSB 3 个)。
+func (c *ColorPicker) rebuildInputs() {
+	if c.inputRow == nil {
 		return
 	}
+	for _, in := range c.fmtInputs {
+		if in != nil {
+			in.Destroy()
+		}
+	}
+	c.fmtInputs = nil
+	c.hexInput = nil
+	mk := func(ph string, opts ...InputOption) *Input {
+		in := NewInput(0, 0, 0, colorPickerHexH, c.inputRow.Handle, opts...)
+		if in == nil {
+			return nil
+		}
+		xui.ItemWeight(in, 1)
+		xui.ItemHeight(in, colorPickerHexH)
+		c.fmtInputs = append(c.fmtInputs, in)
+		return in
+	}
+	switch c.format {
+	case ColorFormatRGB:
+		for _, ph := range []string{"R", "G", "B"} {
+			idx := len(c.fmtInputs)
+			in := mk(ph, WithPlaceholder(ph))
+			if in != nil {
+				in.OnChange(func(text string) {
+					if !c.syncing {
+						c.onComponentInput(idx, text)
+					}
+				})
+			}
+		}
+	case ColorFormatHSB:
+		for _, ph := range []string{"H", "S", "B"} {
+			idx := len(c.fmtInputs)
+			in := mk(ph, WithPlaceholder(ph))
+			if in != nil {
+				in.OnChange(func(text string) {
+					if !c.syncing {
+						c.onComponentInput(idx, text)
+					}
+				})
+			}
+		}
+	default:
+		in := mk("rrggbb", WithPlaceholder("rrggbb"), WithPrefixText("#"))
+		if in != nil {
+			in.OnChange(func(text string) {
+				if !c.syncing {
+					c.onHexInput(text)
+				}
+			})
+			c.hexInput = in
+		}
+	}
+	c.syncInputs()
+}
+
+// syncInputs 把当前颜色回写给输入区(hex / rgb / hsb 与透明度百分比), 带 syncing 保护.
+func (c *ColorPicker) syncInputs() {
 	c.syncing = true
-	c.hexInput.SetValue(strings.TrimPrefix(c.value, "#"))
-	c.syncing = false
+	defer func() { c.syncing = false }()
+	setIfChanged := func(in *Input, s string) {
+		if in != nil && in.Value() != s {
+			in.SetValue(s)
+		}
+	}
+	has := c.value != ""
+	var r, g, b byte
+	if has {
+		if col, ok := colorPickerParse(c.value); ok {
+			r, g, b, _ = col.RGBA()
+		} else {
+			has = false
+		}
+	}
+	switch c.format {
+	case ColorFormatRGB:
+		vals := [3]string{"", "", ""}
+		if has {
+			vals = [3]string{strconv.Itoa(int(r)), strconv.Itoa(int(g)), strconv.Itoa(int(b))}
+		}
+		for i, in := range c.fmtInputs {
+			if i < 3 {
+				setIfChanged(in, vals[i])
+			}
+		}
+	case ColorFormatHSB:
+		vals := [3]string{"", "", ""}
+		if has {
+			vals = [3]string{
+				strconv.Itoa(int(math.Round(c.h)) % 360),
+				strconv.Itoa(int(math.Round(c.s * 100))),
+				strconv.Itoa(int(math.Round(c.v * 100))),
+			}
+		}
+		for i, in := range c.fmtInputs {
+			if i < 3 {
+				setIfChanged(in, vals[i])
+			}
+		}
+	default:
+		val := ""
+		if has {
+			val = fmt.Sprintf("%02x%02x%02x", r, g, b)
+		}
+		setIfChanged(c.hexInput, val)
+	}
+	if c.alphaIn != nil {
+		setIfChanged(c.alphaIn, strconv.Itoa(int(math.Round(float64(c.alpha)*100/255))))
+	}
 }
 
-// redrawAll 重绘触发区与面板里的三个自绘区(面板窗口是独立的, 要单独重绘)。
+// onHexInput 输入区 Hex 变化: 只改 RGB, 保留当前透明度.
+func (c *ColorPicker) onHexInput(text string) {
+	col, ok := colorPickerParse(text)
+	if !ok {
+		return
+	}
+	r, g, b, _ := col.RGBA()
+	c.applyRGB(r, g, b)
+}
+
+// onComponentInput 处理 RGB / HSB 的单个数值框: 三个框都合法才应用.
+func (c *ColorPicker) onComponentInput(idx int, text string) {
+	n, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || idx < 0 || idx >= 3 || len(c.fmtInputs) < 3 {
+		return
+	}
+	vals := [3]int{}
+	for i := 0; i < 3; i++ {
+		if i == idx {
+			vals[i] = n
+			continue
+		}
+		v, err := strconv.Atoi(strings.TrimSpace(c.fmtInputs[i].Value()))
+		if err != nil {
+			return
+		}
+		vals[i] = v
+	}
+	if c.format == ColorFormatRGB {
+		for _, v := range vals {
+			if v < 0 || v > 255 {
+				return
+			}
+		}
+		c.applyRGB(byte(vals[0]), byte(vals[1]), byte(vals[2]))
+		return
+	}
+	// HSB: H 0~359, S / B 0~100
+	if vals[0] < 0 || vals[0] > 359 || vals[1] < 0 || vals[1] > 100 || vals[2] < 0 || vals[2] > 100 {
+		return
+	}
+	c.setHSV(float64(vals[0]), float64(vals[1])/100, float64(vals[2])/100, true)
+	c.endDrag()
+}
+
+// applyRGB 应用新的 RGB(保留当前透明度)并回调变化 / 完成事件.
+func (c *ColorPicker) applyRGB(r, g, b byte) {
+	nv := c.formatHex(r, g, b, c.alphaByte())
+	if nv == c.value {
+		return
+	}
+	c.value = nv
+	c.syncFromValue()
+	c.syncInputs()
+	c.redrawAll()
+	c.emitChange()
+	c.emitComplete()
+}
+
+// onAlphaInput 透明度百分比输入(0~100).
+func (c *ColorPicker) onAlphaInput(text string) {
+	if !c.alphaOn {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil {
+		return
+	}
+	if n < 0 {
+		n = 0
+	}
+	if n > 100 {
+		n = 100
+	}
+	a := byte(math.Round(float64(n) * 255 / 100))
+	if a != c.alpha {
+		c.setAlpha(a, true)
+		c.endDrag()
+		return
+	}
+	c.syncInputs() // 夹取 / 前导零等规整回显
+}
+
+// applyFormat 切换输入区格式(notify=true 时触发 OnFormatChange).
+func (c *ColorPicker) applyFormat(f ColorFormat, notify bool) {
+	if f != ColorFormatRGB && f != ColorFormatHSB {
+		f = ColorFormatHex
+	}
+	if f == c.format {
+		return
+	}
+	c.format = f
+	if c.inputRow != nil {
+		c.rebuildInputs()
+		if c.panel != nil && c.panel.bodyLayout != nil {
+			c.panel.bodyLayout.AdjustLayout()
+		}
+		if c.inputRow != nil {
+			c.inputRow.AdjustLayout()
+		}
+		c.redrawAll()
+	}
+	if notify && c.onFormat != nil {
+		c.onFormat(f)
+	}
+}
+
+// inFormatBtnWindowRect 报告 WM_LBUTTONDOWN 的窗口客户区坐标(物理像素)是否落在格式下拉钮上.
+func (c *ColorPicker) inFormatBtnWindowRect(lParam uintptr) bool {
+	if c.formatBtn == nil || !xc.XC_IsHXCGUI(c.formatBtn.Handle, xcc.XC_ELE) {
+		return false
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRectDPI(c.formatBtn.Handle, &rc)
+	x := int32(int16(lParam & 0xFFFF))
+	y := int32(int16((lParam >> 16) & 0xFFFF))
+	return x >= rc.Left && x < rc.Right && y >= rc.Top && y < rc.Bottom
+}
+
+// toggleFormatMenu 开关格式下拉(点格式钮时调用).
+func (c *ColorPicker) toggleFormatMenu() {
+	if c.formatMenuOpen {
+		c.hideFormatMenu()
+		return
+	}
+	c.showFormatMenu()
+}
+
+// showFormatMenu 弹出格式下拉(非激活小窗, 不抢面板焦点).
+func (c *ColorPicker) showFormatMenu() {
+	if c.formatBtn == nil || !xc.XC_IsHXCGUI(c.formatBtn.Handle, xcc.XC_ELE) {
+		return
+	}
+	mh := int32(3)*colorPickerMenuIH + colorPickerMenuPad*2
+	if c.formatMenu == nil || !c.formatMenu.alive() {
+		p := newPopoverPanelEx(colorPickerMenuW, mh, c.formatBtn.Handle, false, false)
+		if p == nil {
+			return
+		}
+		ele := widget.NewElement(0, 0, colorPickerMenuW, mh, p.body.Handle)
+		if ele == nil {
+			p.Destroy()
+			return
+		}
+		ele.EnableBkTransparent(true)
+		ele.EnableDrawBorder(false)
+		ele.EnableFocus(false)
+		ele.EnableDrawFocus(false)
+		ele.EnableSwitchFocus(false)
+		ele.AddEvent_Paint(c.onPaintFormatMenu)
+		ele.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+			idx := colorPickerMenuItemAt(pPt.X, pPt.Y)
+			if idx != c.menuHover {
+				c.menuHover = idx
+				ele.Redraw(false)
+			}
+			return 0
+		})
+		ele.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+			if c.menuHover != -1 {
+				c.menuHover = -1
+				ele.Redraw(false)
+			}
+			return 0
+		})
+		ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+			idx := colorPickerMenuItemAt(pPt.X, pPt.Y)
+			if idx < 0 {
+				return 0
+			}
+			*pbHandled = true
+			xui.NotePointerPress()
+			c.hideFormatMenu()
+			c.applyFormat(ColorFormat(idx), true)
+			return 0
+		})
+		p.OnHide = func() {
+			c.formatMenuOpen = false
+			c.menuHover = -1
+		}
+		c.formatMenu = p
+		c.formatMenuEle = ele
+	}
+	c.formatMenuOpen = true
+	c.menuHover = -1
+	x, y := popupPosition(c.formatBtn.Handle, colorPickerMenuW, mh, PopoverSideBottom, PopoverAlignStart, 4)
+	c.formatMenu.ShowAt(c.formatBtn.Handle, x, y)
+	if c.formatMenuEle != nil {
+		c.formatMenuEle.Redraw(false)
+	}
+}
+
+// hideFormatMenu 收起格式下拉.
+func (c *ColorPicker) hideFormatMenu() {
+	if c.formatMenu != nil {
+		c.formatMenu.Hide()
+	}
+	c.formatMenuOpen = false
+	c.menuHover = -1
+}
+
+// colorPickerMenuItemAt 格式下拉条目命中(高 28, 上下内边距 4).
+func colorPickerMenuItemAt(x, y int32) int {
+	if y < colorPickerMenuPad {
+		return -1
+	}
+	idx := int((y - colorPickerMenuPad) / colorPickerMenuIH)
+	if idx < 0 || idx >= 3 || y >= colorPickerMenuPad+int32(3)*colorPickerMenuIH {
+		return -1
+	}
+	return idx
+}
+
+// onPaintFormatMenu 画格式下拉条目(悬停底色 + 当前项对勾).
+func (c *ColorPicker) onPaintFormatMenu(hEle int, hDraw int, pbHandled *bool) int {
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	t := xui.Current()
+	if f := xui.FontHandle(t.FontDefault); f != 0 {
+		p.Draw.SetFont(f)
+	}
+	for i := 0; i < 3; i++ {
+		rc := xc.RECT{
+			Left:   p.Rc.Left + colorPickerMenuPad,
+			Top:    p.Rc.Top + colorPickerMenuPad + int32(i)*colorPickerMenuIH,
+			Right:  p.Rc.Right - colorPickerMenuPad,
+			Bottom: p.Rc.Top + colorPickerMenuPad + int32(i+1)*colorPickerMenuIH,
+		}
+		if i == c.menuHover {
+			p.FillRound(&rc, t.Accent, 4)
+		}
+		label := ColorFormat(i).String()
+		dy := textVDy(label)
+		trc := xc.RECTF{
+			Left:   float32(rc.Left + 8),
+			Top:    float32(rc.Top) - dy,
+			Right:  float32(rc.Right - 20),
+			Bottom: float32(rc.Bottom) - dy,
+		}
+		p.TextF(label, &trc, t.Foreground, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+		if ColorFormat(i) == c.format {
+			ir := xc.RECT{
+				Left:   rc.Right - 18,
+				Top:    rc.Top + (rc.Bottom-rc.Top-12)/2,
+				Right:  rc.Right - 6,
+				Bottom: rc.Top + (rc.Bottom-rc.Top+12)/2,
+			}
+			p.Icon(icons.IconCheck, &ir, t.Foreground, 2)
+		}
+	}
+	return 0
+}
+
+// onPaintFormatBtn 画格式下拉钮(同输入框壳体观感: 底色 + 1px 边框 + 当前格式名 + chevron).
+func (c *ColorPicker) onPaintFormatBtn(hEle int, hDraw int, pbHandled *bool) int {
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	t := xui.Current()
+	corners := xui.UniformCorners(t.RadiusLg())
+	bg := t.Background
+	if c.hoverFormat || c.formatMenuOpen {
+		bg = t.Muted
+	}
+	p.FillRoundCorners(&p.Rc, bg, corners)
+	p.StrokeRoundCorners(&p.Rc, t.Input, corners, 1)
+	label := c.format.String()
+	if f := xui.FontHandle(t.FontDefault); f != 0 {
+		p.Draw.SetFont(f)
+	}
+	dy := textVDy(label)
+	trc := xc.RECTF{
+		Left:   float32(p.Rc.Left + 6),
+		Top:    float32(p.Rc.Top) - dy,
+		Right:  float32(p.Rc.Right - 14),
+		Bottom: float32(p.Rc.Bottom) - dy,
+	}
+	p.TextF(label, &trc, t.Foreground, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+	icon := xc.RECT{
+		Left:   p.Rc.Right - 14,
+		Top:    p.Rc.Top + (p.H()-12)/2,
+		Right:  p.Rc.Right - 2,
+		Bottom: p.Rc.Top + (p.H()+12)/2,
+	}
+	p.Icon(icons.IconChevronDown, &icon, t.MutedForeground, 2)
+	return 0
+}
+
+// redrawAll 重绘触发区与面板里的自绘区 / 输入框(面板窗口是独立的, 要单独重绘)。
 func (c *ColorPicker) redrawAll() {
 	if c.Button != nil {
 		c.Redraw(false)
@@ -726,12 +1687,22 @@ func (c *ColorPicker) redrawAll() {
 	if c.hueEle != nil {
 		c.hueEle.Redraw(false)
 	}
+	if c.alphaEle != nil {
+		c.alphaEle.Redraw(false)
+	}
 	if c.presetEle != nil {
 		c.presetEle.Redraw(false)
 	}
-	if c.hexInput != nil && c.panel != nil {
-		// 面板窗口重绘会把 Edit 的底色/文字色一起带走; 输入框自己也会 Redraw
-		c.hexInput.Redraw(false)
+	if c.formatBtn != nil {
+		c.formatBtn.Redraw(false)
+	}
+	for _, in := range c.fmtInputs {
+		if in != nil {
+			in.Redraw(false)
+		}
+	}
+	if c.alphaIn != nil {
+		c.alphaIn.Redraw(false)
 	}
 }
 
@@ -768,11 +1739,33 @@ func (c *ColorPicker) setHSV(h, s, v float64, fire bool) {
 		h += 360
 	}
 	c.h, c.s, c.v = h, clamp01(s), clamp01(v)
-	nv := hsvToColor(c.h, c.s, c.v).String()
+	r, g, b, _ := hsvToColor(c.h, c.s, c.v).RGBA()
+	nv := c.formatHex(r, g, b, c.alphaByte())
 	changed := nv != c.value
 	c.value = nv
 	c.lastSynced = c.value
-	c.syncHexInput()
+	c.syncInputs()
+	c.redrawAll()
+	if fire {
+		if changed {
+			c.dragChanged = true
+		}
+		c.emitChange()
+	}
+}
+
+// setAlpha 应用新的透明度(仅开启 WithColorPickerAlpha 时生效), 更新 value/输入框并回调。
+func (c *ColorPicker) setAlpha(a byte, fire bool) {
+	if !c.alphaOn {
+		return
+	}
+	c.alpha = a
+	r, g, b, _ := hsvToColor(c.h, c.s, c.v).RGBA()
+	nv := c.formatHex(r, g, b, a)
+	changed := nv != c.value
+	c.value = nv
+	c.lastSynced = c.value
+	c.syncInputs()
 	c.redrawAll()
 	if fire {
 		if changed {
@@ -800,9 +1793,59 @@ func (c *ColorPicker) onSVDown(hEle int, nFlags int, pPt *xc.POINT, pbHandled *b
 	}
 	*pbHandled = true
 	xui.NotePointerPress()
+	xui.FocusElement(hEle) // 点一下就能直接用方向键微调(焦点环仍只键盘来源才画)
 	c.dragSV = true
 	xc.XEle_SetCapture(hEle, true) // 拖出方块也能继续调(同 Slider)
 	c.applySVPoint(pPt)
+	return 0
+}
+
+// onSVKeyDown SV 方块键盘: 方向键按 1% 调饱和度 / 亮度(↑ 变亮, ↓ 变暗).
+// handlePanelKey 面板窗口级键盘分派: 按当前焦点元素把方向键 / Home / End / Enter 交给
+// 对应自绘元素处理, 返回 true 表示已处理(置 pbHandled 挡住框架的方向键切焦点)。
+func (c *ColorPicker) handlePanelKey(wParam uintptr) bool {
+	if c.panel == nil || c.panel.win == nil {
+		return false
+	}
+	hFocus := xc.XWnd_GetFocusEle(c.panel.win.Handle)
+	var handled bool
+	switch {
+	case c.svEle != nil && hFocus == c.svEle.Handle:
+		c.onSVKeyDown(hFocus, wParam, 0, &handled)
+	case c.hueEle != nil && hFocus == c.hueEle.Handle:
+		c.onHueKeyDown(hFocus, wParam, 0, &handled)
+	case c.alphaEle != nil && hFocus == c.alphaEle.Handle:
+		c.onAlphaKeyDown(hFocus, wParam, 0, &handled)
+	case c.presetEle != nil && hFocus == c.presetEle.Handle:
+		c.onPresetKeyDown(hFocus, wParam, 0, &handled)
+	}
+	return handled
+}
+
+func (c *ColorPicker) onSVKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	const (
+		vkLeft  = 0x25
+		vkUp    = 0x26
+		vkRight = 0x27
+		vkDown  = 0x28
+	)
+	const step = 0.01
+	ns, nv := c.s, c.v
+	switch wParam {
+	case vkLeft:
+		ns -= step
+	case vkRight:
+		ns += step
+	case vkUp:
+		nv += step
+	case vkDown:
+		nv -= step
+	default:
+		return 0
+	}
+	*pbHandled = true
+	c.setHSV(c.h, ns, nv, true)
+	c.endDrag()
 	return 0
 }
 
@@ -841,9 +1884,120 @@ func (c *ColorPicker) onHueDown(hEle int, nFlags int, pPt *xc.POINT, pbHandled *
 	}
 	*pbHandled = true
 	xui.NotePointerPress()
+	xui.FocusElement(hEle)
 	c.dragHue = true
 	xc.XEle_SetCapture(hEle, true)
 	c.applyHuePoint(pPt)
+	return 0
+}
+
+// onHueKeyDown 色相条键盘: ←/→ 步进 1°, Home/End 到 0° / 359°.
+func (c *ColorPicker) onHueKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	const (
+		vkEnd   = 0x23
+		vkHome  = 0x24
+		vkLeft  = 0x25
+		vkRight = 0x27
+	)
+	nh := c.h
+	switch wParam {
+	case vkLeft:
+		nh--
+	case vkRight:
+		nh++
+	case vkHome:
+		nh = 0
+	case vkEnd:
+		nh = 359
+	default:
+		return 0
+	}
+	if nh < 0 {
+		nh = 0
+	}
+	if nh > 359 {
+		nh = 359
+	}
+	*pbHandled = true
+	c.setHSV(nh, c.s, c.v, true)
+	c.endDrag()
+	return 0
+}
+
+// onAlphaDown 透明度条按下: 聚焦 + 捕获并应用位置对应透明度.
+func (c *ColorPicker) onAlphaDown(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	if c.alphaEle == nil {
+		return 0
+	}
+	*pbHandled = true
+	xui.NotePointerPress()
+	xui.FocusElement(hEle)
+	c.dragAlpha = true
+	xc.XEle_SetCapture(hEle, true)
+	c.applyAlphaPoint(pPt)
+	return 0
+}
+
+func (c *ColorPicker) onAlphaMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	if !c.dragAlpha {
+		return 0
+	}
+	*pbHandled = true
+	c.applyAlphaPoint(pPt)
+	return 0
+}
+
+func (c *ColorPicker) onAlphaUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	if c.dragAlpha {
+		c.dragAlpha = false
+		xc.XEle_SetCapture(hEle, false)
+		c.endDrag()
+	}
+	return 0
+}
+
+func (c *ColorPicker) applyAlphaPoint(pPt *xc.POINT) {
+	if c.alphaEle == nil {
+		return
+	}
+	w := c.alphaEle.GetWidth()
+	if w <= 0 {
+		return
+	}
+	x := clampI32(pPt.X, 0, w-1)
+	c.setAlpha(byte(math.Round(float64(x)/float64(w)*255)), true)
+}
+
+// onAlphaKeyDown 透明度条键盘: ←/→ 步进 1%, Home/End 到 0% / 100%.
+func (c *ColorPicker) onAlphaKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	const (
+		vkEnd   = 0x23
+		vkHome  = 0x24
+		vkLeft  = 0x25
+		vkRight = 0x27
+	)
+	pct := int(math.Round(float64(c.alpha) * 100 / 255))
+	switch wParam {
+	case vkLeft:
+		pct--
+	case vkRight:
+		pct++
+	case vkHome:
+		pct = 0
+	case vkEnd:
+		pct = 100
+	default:
+		return 0
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	*pbHandled = true
+	c.setAlpha(byte(math.Round(float64(pct)*255/100)), true)
+	c.endDrag()
 	return 0
 }
 
@@ -876,31 +2030,221 @@ func (c *ColorPicker) applyHuePoint(pPt *xc.POINT) {
 	c.setHSV(float64(x)/float64(w)*360, c.s, c.v, true)
 }
 
-// onPresetUp 点预设色: 命中哪个圆点就跳到哪个颜色。
+// onPresetUp 点预设色 / 组头: 命中圆点跳到该色, 命中组头折叠 / 展开该组。
 func (c *ColorPicker) onPresetUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-	idx := c.presetAt(pPt.X, pPt.Y)
-	if idx < 0 {
+	kind, gi, ci := c.presetHit(pPt.X, pPt.Y)
+	if kind == 0 {
 		return 0
 	}
 	*pbHandled = true
 	xui.NotePointerPress()
-	v := c.presets[idx]
-	c.value = v
-	c.lastSynced = ""
-	c.syncFromValue()
-	c.syncHexInput()
-	c.redrawAll()
-	c.emitChange()
-	c.emitComplete()
+	if kind == 1 {
+		c.togglePresetGroup(gi)
+		return 0
+	}
+	var hex string
+	if gi >= 0 {
+		if gi < len(c.groups) && ci < len(c.groups[gi].Colors) {
+			hex = c.groups[gi].Colors[ci]
+		}
+	} else if ci < len(c.presets) {
+		hex = c.presets[ci]
+	}
+	if hex == "" {
+		return 0
+	}
+	c.selectPresetColor(hex)
 	return 0
 }
 
-// presetAt 命中测试: 每行 colorPickerPresetN 个, 单元格内居中的圆点才算命中。
-func (c *ColorPicker) presetAt(x, y int32) int {
-	if c.presetEle == nil || len(c.presets) == 0 {
+// selectPresetColor 选中预设色: 写值并回调变化 / 完成事件(开启透明度时 alpha 复位 255).
+func (c *ColorPicker) selectPresetColor(hex string) {
+	nv := c.normValue(hex)
+	if nv == "" {
+		return
+	}
+	c.value = nv
+	c.lastSynced = ""
+	c.syncFromValue()
+	c.syncInputs()
+	c.redrawAll()
+	c.emitChange()
+	c.emitComplete()
+}
+
+// onPresetMove 悬停分组头时高亮该组头.
+func (c *ColorPicker) onPresetMove(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+	gi := c.groupHeaderAt(pPt.X, pPt.Y)
+	if gi != c.hoverGroup {
+		c.hoverGroup = gi
+		if c.presetEle != nil {
+			c.presetEle.Redraw(false)
+		}
+	}
+	return 0
+}
+
+// onPresetKeyDown 预设色键盘: ←/→ 在可见圆点间移动, Home/End 到首尾, Enter / Space 选中.
+func (c *ColorPicker) onPresetKeyDown(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+	const (
+		vkReturn = 0x0D
+		vkSpace  = 0x20
+		vkEnd    = 0x23
+		vkHome   = 0x24
+		vkLeft   = 0x25
+		vkRight  = 0x27
+	)
+	colors := c.visiblePresets()
+	if len(colors) == 0 {
+		return 0
+	}
+	idx := c.presetFocus
+	if idx < 0 || idx >= len(colors) {
+		idx = 0
+	}
+	switch wParam {
+	case vkLeft:
+		idx = (idx - 1 + len(colors)) % len(colors)
+		c.presetFocus = idx
+		*pbHandled = true
+		c.presetEle.Redraw(false)
+	case vkRight:
+		idx = (idx + 1) % len(colors)
+		c.presetFocus = idx
+		*pbHandled = true
+		c.presetEle.Redraw(false)
+	case vkHome:
+		c.presetFocus = 0
+		*pbHandled = true
+		c.presetEle.Redraw(false)
+	case vkEnd:
+		c.presetFocus = len(colors) - 1
+		*pbHandled = true
+		c.presetEle.Redraw(false)
+	case vkReturn, vkSpace:
+		*pbHandled = true
+		c.selectPresetColor(colors[idx])
+	}
+	return 0
+}
+
+// syncPresetFocus 让键盘圆点落在当前颜色上(找不到则夹回可见范围).
+func (c *ColorPicker) syncPresetFocus() {
+	colors := c.visiblePresets()
+	if len(colors) == 0 {
+		c.presetFocus = 0
+		return
+	}
+	cur := c.rgbHex()
+	for i, h := range colors {
+		if h == cur {
+			c.presetFocus = i
+			return
+		}
+	}
+	if c.presetFocus < 0 || c.presetFocus >= len(colors) {
+		c.presetFocus = 0
+	}
+}
+
+// visiblePresets 返回当前可见的预设色(扁平列表, 或展开的分组按序拼接).
+func (c *ColorPicker) visiblePresets() []string {
+	if len(c.groups) > 0 {
+		var out []string
+		for i, g := range c.groups {
+			if i < len(c.groupOpen) && c.groupOpen[i] {
+				out = append(out, g.Colors...)
+			}
+		}
+		return out
+	}
+	return c.presets
+}
+
+// togglePresetGroup 折叠 / 展开第 gi 组并重算弹层高、重新贴回触发区.
+func (c *ColorPicker) togglePresetGroup(gi int) {
+	if gi < 0 || gi >= len(c.groups) || gi >= len(c.groupOpen) {
+		return
+	}
+	c.groupOpen[gi] = !c.groupOpen[gi]
+	c.syncPresetFocus()
+	if c.presetEle != nil {
+		xui.ItemHeight(c.presetEle, c.presetHeight())
+	}
+	if c.panel != nil && c.panel.IsOpen() {
+		w, h := c.popupSize()
+		c.panel.resize(w, h)
+		x, y := c.popupPos()
+		c.panel.Relocate(c.Handle, x, y)
+	}
+	if c.presetEle != nil {
+		c.presetEle.Redraw(false)
+	}
+}
+
+// presetHit 命中测试: 返回 (kind, 组号, 色号); kind 0=无 1=组头 2=圆点(扁平时组号 -1).
+func (c *ColorPicker) presetHit(x, y int32) (kind, gi, ci int) {
+	if c.presetEle == nil {
+		return 0, -1, -1
+	}
+	w := c.presetEle.GetWidth()
+	if len(c.groups) > 0 {
+		yy := int32(0)
+		for i, g := range c.groups {
+			if y >= yy && y < yy+colorPickerGroupHdrH {
+				return 1, i, -1
+			}
+			yy += colorPickerGroupHdrH
+			if i < len(c.groupOpen) && c.groupOpen[i] {
+				blockH := presetBlockHeight(colorPickerGroupRows(g))
+				if y >= yy && y < yy+blockH {
+					if idx := presetDotAt(w, x, y-yy, len(g.Colors)); idx >= 0 {
+						return 2, i, idx
+					}
+					return 0, -1, -1
+				}
+				yy += blockH
+			}
+			if i < len(c.groups)-1 {
+				yy += colorPickerGroupGap
+			}
+		}
+		return 0, -1, -1
+	}
+	if idx := presetDotAt(w, x, y, len(c.presets)); idx >= 0 {
+		return 2, -1, idx
+	}
+	return 0, -1, -1
+}
+
+// groupHeaderAt 返回坐标落在哪个分组头(不在组头或扁平模式返回 -1).
+func (c *ColorPicker) groupHeaderAt(x, y int32) int {
+	if len(c.groups) == 0 || c.presetEle == nil {
 		return -1
 	}
-	cellW := float64(c.presetEle.GetWidth()) / float64(colorPickerPresetN)
+	yy := int32(0)
+	for i := range c.groups {
+		if y >= yy && y < yy+colorPickerGroupHdrH {
+			return i
+		}
+		yy += colorPickerGroupHdrH
+		if i < len(c.groupOpen) && c.groupOpen[i] {
+			yy += presetBlockHeight(colorPickerGroupRows(c.groups[i]))
+		}
+		if i < len(c.groups)-1 {
+			yy += colorPickerGroupGap
+		}
+	}
+	return -1
+}
+
+// presetDotAt 在宽 w 的圆点区块里做圆内命中(局部 y 从区块顶算起):
+// 每行 colorPickerPresetN 个, 单元格内居中的圆点才算命中.
+func presetDotAt(w, x, y int32, n int) int {
+	if n <= 0 {
+		return -1
+	}
+	cellW := float64(w) / float64(colorPickerPresetN)
 	if cellW <= 0 {
 		return -1
 	}
@@ -910,7 +2254,7 @@ func (c *ColorPicker) presetAt(x, y int32) int {
 		return -1
 	}
 	idx := int(row*colorPickerPresetN + col)
-	if idx < 0 || idx >= len(c.presets) {
+	if idx < 0 || idx >= n {
 		return -1
 	}
 	// 圆点在单元格内居中: 只有落在圆内才算命中, 免得整块空白都能点
@@ -994,36 +2338,53 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 		Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
 	}
 	swatch := t.Muted
+	hasColor := false
 	if c.value != "" {
-		swatch = xui.Hex(c.value)
+		if col, ok := colorPickerParse(c.value); ok {
+			swatch, hasColor = col, true
+		}
 	}
-	borderCol := colorPickerOver(swatch, t.Border)
+	opaque := swatch
+	if hasColor {
+		opaque = swatch.WithAlpha(255)
+	}
+	borderCol := colorPickerOver(opaque, t.Border)
 	p.FillRound(&sw, borderCol, 4)
-	p.FillRound(&sw, swatch, 6)
+	if c.alphaOn && hasColor && c.alpha < 255 {
+		// 半透明色块: 棋盘格底 + 带 alpha 的色芯, 一眼看出透明度。
+		// 棋盘格只铺内缩 2px 的矩形 —— 它的四角落在色芯圆角(半径 6)内, 不会从圆角外露出来。
+		inner := xc.RECT{Left: sw.Left + 2, Top: sw.Top + 2, Right: sw.Right - 2, Bottom: sw.Bottom - 2}
+		colorPickerCheckerRect(p, inner, 3, t.Background, t.Muted)
+		p.FillRound(&sw, swatch.WithAlpha(c.alpha), 6)
+	} else {
+		p.FillRound(&sw, opaque, 6)
+	}
 	p.StrokeRound(&sw, borderCol, 4, 1)
 
-	x := sw.Right + 8 // 色块 16 + 间距 8
-	fore := t.Foreground
-	text := c.value
-	if c.value == "" {
-		fore, text = t.MutedForeground, c.placeholder
+	if !c.hideText {
+		x := sw.Right + 8 // 色块 16 + 间距 8
+		fore := t.Foreground
+		text := c.value
+		if c.value == "" {
+			fore, text = t.MutedForeground, c.placeholder
+		}
+		if st.Disabled {
+			fore = fore.Mix(t.Card, 0.5) // disabled:opacity-50 的文字预混
+		}
+		f := xui.FontHandle(t.FontDefault)
+		if f != 0 {
+			p.Draw.SetFont(f)
+		}
+		dy := textVDy(text)
+		rc := xc.RECTF{
+			Left:   float32(x),
+			Top:    float32(p.Rc.Top) - dy,
+			Right:  float32(p.Rc.Right - 30),
+			Bottom: float32(p.Rc.Bottom) - dy,
+		}
+		// NoWrap: 窄列(表格单元格)里不让 "#rrggbb" 折成两行 —— 触发区只显示一行文本。
+		p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	}
-	if st.Disabled {
-		fore = fore.Mix(t.Card, 0.5) // disabled:opacity-50 的文字预混
-	}
-	f := xui.FontHandle(t.FontDefault)
-	if f != 0 {
-		p.Draw.SetFont(f)
-	}
-	dy := textVDy(text)
-	rc := xc.RECTF{
-		Left:   float32(x),
-		Top:    float32(p.Rc.Top) - dy,
-		Right:  float32(p.Rc.Right - 30),
-		Bottom: float32(p.Rc.Bottom) - dy,
-	}
-	// NoWrap: 窄列(表格单元格)里不让 "#rrggbb" 折成两行 —— 触发区只显示一行文本。
-	p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 
 	// 右侧: 清除钮与 chevron 同位置, 有值且悬停 / 键盘聚焦 / 弹层打开 / 按在清除钮上时替代箭头
 	// (口径同 Combobox / DatePicker; 按下态也保持显示, 免得点下去的瞬间 × 闪回箭头).
@@ -1081,6 +2442,10 @@ func (c *ColorPicker) onPaintSV(hEle int, hDraw int, pbHandled *bool) int {
 	p.Draw.SetBrushColor(uint32(xui.RGBA(255, 255, 255, 255)))
 	p.Draw.DrawEllipse(&xc.RECT{Left: cx - colorPickerThumbR, Top: cy - colorPickerThumbR,
 		Right: cx + colorPickerThumbR, Bottom: cy + colorPickerThumbR})
+	if xui.StateOf(hEle).Focused && xui.FocusedByKeyboard() {
+		fr := xc.RECT{Left: rc.Left + 1, Top: rc.Top + 1, Right: rc.Right - 1, Bottom: rc.Bottom - 1}
+		p.StrokeRound(&fr, t.Ring, 0, 2)
+	}
 	return 0
 }
 
@@ -1116,6 +2481,10 @@ func (c *ColorPicker) onPaintHue(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	t := xui.Current()
 	p.StrokeRound(&barRc, t.Border, 0, 1)
+	if xui.StateOf(hEle).Focused && xui.FocusedByKeyboard() {
+		fr := xc.RECT{Left: barRc.Left + 1, Top: barRc.Top + 1, Right: barRc.Right - 1, Bottom: barRc.Bottom - 1}
+		p.StrokeRound(&fr, t.Ring, 0, 2)
+	}
 
 	// 滑块: 白圆 + border-ring 1px 边 —— 和 Slider 的 thumb 同一套观感(白底是 shadcn 的
 	// 字面量, 两个主题都一样), 圆心对齐当前色相。
@@ -1133,30 +2502,36 @@ func (c *ColorPicker) onPaintHue(hEle int, hDraw int, pbHandled *bool) int {
 	return 0
 }
 
-// onPaintPresets 画预设色圆点; 与当前颜色相同的那个加一圈 ring。
+// onPaintPresets 画预设色圆点(扁平列表 或 分组折叠); 与当前颜色相同的那个加一圈 ring,
+// 键盘聚焦时在当前圆点外再画一圈 1px 焦点环。
 func (c *ColorPicker) onPaintPresets(hEle int, hDraw int, pbHandled *bool) int {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
 		return 0
 	}
 	*pbHandled = true
-	if len(c.presets) == 0 {
-		return 0
-	}
 	t := xui.Current()
+	w := p.W()
 	// 单元格宽度按浮点算再四舍五入: 宽度除不尽 5 时(208/5), 用整数截断会让每列的圆心
 	// 累计左移零点几像素, 放大看就是"圆点没在环中心"。
-	cellWF := float64(p.W()) / float64(colorPickerPresetN)
+	cellWF := float64(w) / float64(colorPickerPresetN)
 	if cellWF <= 0 {
 		return 0
 	}
 	r := colorPickerPresetD / 2
-	for i, hex := range c.presets {
-		col := int32(i) % colorPickerPresetN
-		row := int32(i) / colorPickerPresetN
-		cx := p.Rc.Left + int32(float64(col)*cellWF+cellWF/2+0.5)
-		cy := p.Rc.Top + colorPickerPresetPad + row*(colorPickerPresetD+colorPickerPresetG) + r
-		if hex == c.value {
+	showFocus := xui.StateOf(hEle).Focused && xui.FocusedByKeyboard()
+	cur := c.rgbHex()
+	paintDot := func(cx, cy int32, hex string, focused bool) {
+		if focused {
+			// 焦点环: 圆点外 1px Ring 圆环(半径 r+5, 内挖 r+4), 与选中环之间留 1px 缝
+			rf := r + 5
+			p.Draw.SetBrushColor(uint32(t.Ring))
+			p.Draw.FillEllipse(&xc.RECT{Left: cx - rf, Top: cy - rf, Right: cx + rf, Bottom: cy + rf})
+			ri := r + 4
+			p.Draw.SetBrushColor(uint32(t.Popover))
+			p.Draw.FillEllipse(&xc.RECT{Left: cx - ri, Top: cy - ri, Right: cx + ri, Bottom: cy + ri})
+		}
+		if hex == cur {
 			// 选中环: 外圆 ring 色 + 内圆面板底色挖洞, 与圆点之间留 1px 缝。
 			//
 			// 缝不能去掉: 环色和选中的色块经常同色(比如选中蓝、主色也是蓝), 无缝时环和圆
@@ -1174,10 +2549,136 @@ func (c *ColorPicker) onPaintPresets(hEle int, hDraw int, pbHandled *bool) int {
 		p.Draw.SetBrushColor(uint32(t.Border))
 		p.Draw.FillEllipse(&xc.RECT{Left: cx - r, Top: cy - r, Right: cx + r, Bottom: cy + r})
 		rin := r - 1
-		p.Draw.SetBrushColor(uint32(xui.Hex(hex)))
+		col := xui.Color(0)
+		if pc, ok := colorPickerParse(hex); ok {
+			col = pc.WithAlpha(255)
+		}
+		p.Draw.SetBrushColor(uint32(col))
 		p.Draw.FillEllipse(&xc.RECT{Left: cx - rin, Top: cy - rin, Right: cx + rin, Bottom: cy + rin})
 	}
+	drawDots := func(top int32, colors []string, flatStart int) int {
+		flat := flatStart
+		for i, hex := range colors {
+			col := int32(i) % colorPickerPresetN
+			row := int32(i) / colorPickerPresetN
+			cx := p.Rc.Left + int32(float64(col)*cellWF+cellWF/2+0.5)
+			cy := p.Rc.Top + top + colorPickerPresetPad + row*(colorPickerPresetD+colorPickerPresetG) + r
+			paintDot(cx, cy, hex, showFocus && flat == c.presetFocus)
+			flat++
+		}
+		return flat
+	}
+
+	if len(c.groups) > 0 {
+		if f := xui.FontHandle(t.FontDefault); f != 0 {
+			p.Draw.SetFont(f)
+		}
+		y := int32(0)
+		flat := 0
+		for gi, g := range c.groups {
+			header := xc.RECT{
+				Left:   p.Rc.Left,
+				Top:    p.Rc.Top + y,
+				Right:  p.Rc.Right,
+				Bottom: p.Rc.Top + y + colorPickerGroupHdrH,
+			}
+			if gi == c.hoverGroup {
+				p.FillRound(&header, t.Muted, 4)
+			}
+			iconRc := xc.RECT{
+				Left:   header.Left + 4,
+				Top:    header.Top + (colorPickerGroupHdrH-14)/2,
+				Right:  header.Left + 18,
+				Bottom: header.Top + (colorPickerGroupHdrH-14)/2 + 14,
+			}
+			icon := icons.IconChevronRight
+			open := gi < len(c.groupOpen) && c.groupOpen[gi]
+			if open {
+				icon = icons.IconChevronDown
+			}
+			p.Icon(icon, &iconRc, t.MutedForeground, 2)
+			dy := textVDy(g.Label)
+			trc := xc.RECTF{
+				Left:   float32(header.Left + 22),
+				Top:    float32(header.Top) - dy,
+				Right:  float32(header.Right - 4),
+				Bottom: float32(header.Bottom) - dy,
+			}
+			p.TextF(g.Label, &trc, t.Foreground, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+			y += colorPickerGroupHdrH
+			if open {
+				flat = drawDots(y, g.Colors, flat)
+				y += presetBlockHeight(colorPickerGroupRows(g))
+			}
+			if gi < len(c.groups)-1 {
+				y += colorPickerGroupGap
+			}
+		}
+		return 0
+	}
+	drawDots(0, c.presets, 0)
 	return 0
+}
+
+// onPaintAlpha 画透明度条: 棋盘格底 + 透明→当前色渐变 + 1px 边框 + 圆形滑块.
+func (c *ColorPicker) onPaintAlpha(hEle int, hDraw int, pbHandled *bool) int {
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	w := p.W()
+	if w <= 0 {
+		return 0
+	}
+	barRc := xc.RECT{
+		Left:   p.Rc.Left,
+		Top:    p.Rc.Top + (p.H()-colorPickerHueH)/2,
+		Right:  p.Rc.Right,
+		Bottom: p.Rc.Top + (p.H()+colorPickerHueH)/2,
+	}
+	t := xui.Current()
+	colorPickerCheckerRect(p, barRc, 4, t.Background, t.Muted)
+	col := hsvToColor(c.h, c.s, c.v)
+	p.Draw.GradientFill2(&barRc, uint32(col.WithAlpha(0)), uint32(col.WithAlpha(255)), xcc.GRADIENT_FILL_RECT_H)
+	p.StrokeRound(&barRc, t.Border, 0, 1)
+	if xui.StateOf(hEle).Focused && xui.FocusedByKeyboard() {
+		fr := xc.RECT{Left: barRc.Left + 1, Top: barRc.Top + 1, Right: barRc.Right - 1, Bottom: barRc.Bottom - 1}
+		p.StrokeRound(&fr, t.Ring, 0, 2)
+	}
+	const thumbR, edgeR = int32(8), int32(7)
+	cx := barRc.Left + int32(float64(c.alpha)/255*float64(w)+0.5)
+	cx = clampI32(cx, barRc.Left+thumbR, barRc.Right-thumbR)
+	cy := (barRc.Top + barRc.Bottom) / 2
+	p.Draw.SetBrushColor(uint32(t.Ring))
+	p.Draw.FillEllipse(&xc.RECT{Left: cx - thumbR, Top: cy - thumbR, Right: cx + thumbR, Bottom: cy + thumbR})
+	p.Draw.SetBrushColor(uint32(xui.RGBA(255, 255, 255, 255)))
+	p.Draw.FillEllipse(&xc.RECT{Left: cx - edgeR, Top: cy - edgeR, Right: cx + edgeR, Bottom: cy + edgeR})
+	return 0
+}
+
+// colorPickerCheckerRect 在矩形 rc 内铺棋盘格(透明底的视觉标记), 单元格边长 cell.
+func colorPickerCheckerRect(p *xui.Painter, rc xc.RECT, cell int32, c1, c2 xui.Color) {
+	if p == nil || cell <= 0 || rc.Right <= rc.Left || rc.Bottom <= rc.Top {
+		return
+	}
+	for y := rc.Top; y < rc.Bottom; y += cell {
+		for x := rc.Left; x < rc.Right; x += cell {
+			c := c1
+			if ((x-rc.Left)/cell+(y-rc.Top)/cell)%2 == 1 {
+				c = c2
+			}
+			cr := xc.RECT{Left: x, Top: y, Right: x + cell, Bottom: y + cell}
+			if cr.Right > rc.Right {
+				cr.Right = rc.Right
+			}
+			if cr.Bottom > rc.Bottom {
+				cr.Bottom = rc.Bottom
+			}
+			p.Draw.SetBrushColor(uint32(c))
+			p.Draw.FillRect(&cr)
+		}
+	}
 }
 
 // ===== HSV 工具 =====
