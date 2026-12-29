@@ -5,6 +5,13 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Tabs 台账批次 B 落地: `OnTabClick` 点击回调 + demo 导航2 对照示例(2026-12-29)**:
+  - **新增 API**: `Tabs.OnTabClick(func(index int32)) *Tabs`(nil 安全, 传 nil 清空); 每次点击可用标签都回调(含重复点击当前选中项), 与只在选中值变化时触发的 `OnChange` / `OnValueChange` 区分; 禁用项 / 越界不触发, 程序化 `SetActive` / `SetActiveValue` 不触发.
+  - **顺序**: 点击路径先 `handleTabClick`(判定 + 回调 `OnTabClick`) 再聚焦与 `setActive`; 点击同时导致切换时 `OnTabClick` 先于 `OnChange` / `OnValueChange`, 切换被 `OnValueChangeVeto` 否决时点击回调仍已发生.
+  - **demo**: 导航2「标签页」卡新增「点击回调(OnTabClick)」对照示例(三标签 + 状态 Label): 点当前项只更新「点击: N」、不触发 `OnChange`, 切到别的标签更新「切换: N」.
+  - **台账 / 文档**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 第十一节 TAB15 → 已落地, 组件清单第 10 项备注与 11.1 / 11.5–11.9 同步(批次 C 可关闭 / 可新增页签仍待评估).
+  - **验收**: 新增 `TestTabsOnTabClick`(返回自身 / 清空回调 / nil 安全 / 含当前项重复点击每次回调 / 禁用与越界不回调); `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 实机点验: 点当前项只显示「点击」, 切换标签显示「切换」.
+
 - ✅ **DataTable 新增行双击回调与视图行下标 + Label / Group 句柄预检(2026-12-29)**:
   - **datatable.go**: 新增 `OnRowDoubleClick(fn func(row int))`(回调给原始数据行下标, 不受翻页/排序影响)与 `ViewRows() []int`(当前筛选/排序后的原始行下标副本); 原来分开的「勾选框双击切换」与「双击进入单元格编辑」两个 `LButtonDBClick` 处理器合并为一个: 勾选框列双击只切换勾选, 可编辑列双击优先进编辑, 其余命中行触发 `OnRowDoubleClick`.
   - **label.go / group.go**: `Label.SetText` 与 `repaintTextBounds` / `repaintUnionWith` 增加 `XC_IsHXCGUI(hEle, XC_ELE)` 句柄有效性预检(失效直接跳过, 不再调 `XEle_GetWndClientRect`); 不改视觉 / 接口.

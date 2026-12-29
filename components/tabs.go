@@ -99,9 +99,10 @@ type Tabs struct {
 	keyID    int
 	hWindow  int
 
-	cb     func(index int32)
-	vcb    func(value string)
-	vetoes []func(value string) bool // 可否决的切换, 返回 false 即取消这次切换
+	cb      func(index int32)
+	vcb     func(value string)
+	clickCb func(index int32)         // 点击可用标签(含当前项)回调, 与只报值变化的 cb 区分
+	vetoes  []func(value string) bool // 可否决的切换, 返回 false 即取消这次切换
 
 	// 换行模式的状态: 上一次宽度(尺寸事件节流)与延迟重排标记。
 	lastWrapW  int32
@@ -424,6 +425,17 @@ func (t *Tabs) OnChange(fn func(index int32)) *Tabs {
 	return t
 }
 
+// OnTabClick 注册"标签被点击"回调: 每次点击可用标签都会调用(含重复点击当前选中项),
+// 与只在选中值变化时触发的 OnChange / OnValueChange 区分; 禁用标签与程序化 SetActive 不触发。
+// 点击同时导致切换时先回调本函数, 再触发 OnChange / OnValueChange(切换被否决时本函数仍已回调)。
+func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs {
+	if t == nil {
+		return t
+	}
+	t.clickCb = fn
+	return t
+}
+
 // ActiveValue 返回当前选中项的字符串值(配合 WithTabsValues; 未配置时返回空串)。
 func (t *Tabs) ActiveValue() string {
 	if t == nil || int(t.active) < 0 || int(t.active) >= len(t.values) {
@@ -523,7 +535,7 @@ func (t *Tabs) Disabled(index int32) bool {
 
 // onClick 处理标签点击: 禁用项不响应; 顺带把键盘焦点交给整个列表(roving focus 的进入点)。
 func (t *Tabs) onClick(idx int32) {
-	if t.items[idx].Disabled {
+	if !t.handleTabClick(idx) {
 		return
 	}
 	t.focus = idx
@@ -531,6 +543,18 @@ func (t *Tabs) onClick(idx int32) {
 		xc.XWnd_SetFocusEle(t.hWindow, t.Handle)
 	}
 	t.setActive(idx, true)
+}
+
+// handleTabClick 判定一次点击并回调 OnTabClick(抽出来便于脱离元素单测): 越界 / 禁用返回 false;
+// 可用标签每次都回调(不看当前选中), 返回 true 交给 onClick 继续聚焦与切换。
+func (t *Tabs) handleTabClick(idx int32) bool {
+	if t == nil || idx < 0 || idx >= int32(len(t.items)) || t.items[idx].Disabled {
+		return false
+	}
+	if t.clickCb != nil {
+		t.clickCb(idx)
+	}
+	return true
 }
 
 // tabGap 返回列表内标签间距: line 变体 gap-1, default 无间距。

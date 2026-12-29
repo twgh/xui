@@ -24,7 +24,7 @@
 | 8 | Dropdown 下拉菜单 | [dropdown-cn](https://ant.design/components/dropdown-cn) | `menu`(已有 Menu / ContextMenu, 不新增组件; 触发区与分裂按钮用 `button` / `button-group` 组合) | 已落地 | 见第九节; 条目 / 多级 / 12 向定位 / 右键触发 / 可选(Check·Radio) / 禁用 / 开合回调已由现有 `menu` 承担; 分裂按钮与 loading 用 `ButtonGroup + Button + Menu` 组合; 悬停触发 / 箭头 / 自定义内容不搬; 探针确认原生菜单选择事件在关闭后异步派发、受控保持打开不做(见 9.8); demo 对照示例已补 |
 
 | 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 已落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态、批次 C 水平溢出折叠（固定省略号 + MaxWidth）均已落地 |
-| 10 | Tabs 标签页 | [tabs-cn](https://ant.design/components/tabs-cn) | `tabs`(已有 Tabs / TabsItem, 不新增组件) | 部分落地 | 见第十一节; 受控值 / 禁用 / 行内图标 / 键盘 / 值语义 / 面板显隐 / 指示条滑动已由现有 `tabs` 承担; `onTabClick` 待实现(批次 B), 可关闭 / 可新增页签待评估(批次 C); 卡片外观 / 尺寸档 / 滑动与折叠菜单 / 自定义页签头不搬 |
+| 10 | Tabs 标签页 | [tabs-cn](https://ant.design/components/tabs-cn) | `tabs`(已有 Tabs / TabsItem, 不新增组件) | 部分落地 | 见第十一节; 受控值 / 禁用 / 行内图标 / 键盘 / 值语义 / 面板显隐 / 指示条滑动已由现有 `tabs` 承担; `onTabClick` 已落地(批次 B), 可关闭 / 可新增页签待评估(批次 C); 卡片外观 / 尺寸档 / 滑动与折叠菜单 / 自定义页签头不搬 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -1458,7 +1458,7 @@ antd Tabs 的价值在**平级内容分区的标签栏语义**: 受控 `activeKe
 
 本库已有 `tabs`(`tabs.go`, 列表 Element + 每标签一个 Button, 全部自绘)已覆盖大部分核心语义: default / line 两变体、横向与纵向堆叠、`WithTabsWrap` 换行、行内前置图标、单标签禁用与选中项禁用自动回退、index 与字符串值双模型(`Active` / `ActiveValue`)、可否决切换(`OnValueChangeVeto`)、无选中态 `-1`(对应 `value=null`)、`BindPanel` 面板显隐、整块列表一个 Tab 站点 + `←/→/↑/↓` / `Home/End` / `Enter·Space`(automatic / manual)、focus-visible 环、line 变体指示条 150ms 滑动。
 
-缺口与待办: ① **点击回调** —— 目前只有"值变化"通知(`OnChange` / `OnValueChange`), 重复点击当前标签走 `setActive` 同值早退、无任何通知(antd 的 `onTabClick` 每次点击都触发, 与 `onChange` 区分) → 批次 B 待实现; ② **可关闭 / 可新增页签** —— 无 `closable`、关闭钮、`+` 钮、动态增删条目与 `onEdit`; 标签在构造时固定建 Button 并按 `cx` 等分, 需要动态条目 API + 重建重排(换行 / 指示条 / 面板绑定) → 批次 C 待评估; ③ 附加内容由外层流式布局行组合承担; 溢出容纳已用 `WithTabsWrap` 换行覆盖(不做滑动条与折叠菜单); ④ 卡片式外观、尺寸档、`indicator` 自定义宽度 / 对齐、`bottom` / `right` 位置、`renderTabBar` / 吸顶、自定义节点图标 / 标签、拖拽排序归 11.3 不做。结论: **不新增组件**, 补在现有 `tabs.go`。
+缺口与待办: ① **点击回调**已补齐(批次 B) —— `OnTabClick(func(index))` 每次点击可用标签都回调(含重复点击当前项), 禁用项 / 程序化 `SetActive` 不触发, 点击同时切换时先回调它再触发 `OnChange` / `OnValueChange`; ② **可关闭 / 可新增页签** —— 无 `closable`、关闭钮、`+` 钮、动态增删条目与 `onEdit`; 标签在构造时固定建 Button 并按 `cx` 等分, 需要动态条目 API + 重建重排(换行 / 指示条 / 面板绑定) → 批次 C 待评估; ③ 附加内容由外层流式布局行组合承担; 溢出容纳已用 `WithTabsWrap` 换行覆盖(不做滑动条与折叠菜单); ④ 卡片式外观、尺寸档、`indicator` 自定义宽度 / 对齐、`bottom` / `right` 位置、`renderTabBar` / 吸顶、自定义节点图标 / 标签、拖拽排序归 11.3 不做。结论: **不新增组件**, 补在现有 `tabs.go`; 批次 B 已落地, 批次 C 待评估。
 
 ### 11.2 特性汲取表
 
@@ -1478,7 +1478,7 @@ antd Tabs 的价值在**平级内容分区的标签栏语义**: 受控 `activeKe
 | TAB12 | 卡片式页签 `type=card` | 卡片式页签外观(`cardBg` / `cardGutter` / `cardHeight` 等 token), 不提供垂直样式 | 不搬视觉: 保持 shadcn 的 `TabsDefault`(bg-muted 胶囊列表 + 选中 bg-background / 暗色 bg-input/30 + border-input) 与 `TabsLine`(透明列表 + 下划线) 两个变体, 不新增卡片外观 | P2 | 不做 |
 | TAB13 | 可关闭页签 `closable` / `closeIcon` / `onEdit('remove')` | `type="editable-card"` 时每项 `closable` 默认 true、`closeIcon` 可自定义(传 null/false 隐藏关闭钮); `onEdit(targetKey, 'remove')` 通知移除 | 未实现(待评估): `TabsItem` 只有 Text / Icon / Disabled, 没有关闭钮与动态移除 API; 若要吸收(批次 C): 标签内末端 X 钮(固定 lucide `x`, 沿用 default / line 外观不搬卡片)、`TabsItem.Closable` / 组级开关、`OnTabClose(index) bool` 可否决、`RemoveTab(index)` 重建按钮并同步等宽 / 换行 / 指示条 / `BindPanel` 索引; 关闭当前项回退相邻项、是否允许关空由实现拍板 | P2 | 待评估 |
 | TAB14 | 可新增页签 `addIcon` / `hideAdd` / `onEdit('add')` / 自定义触发器 | editable-card 列表末尾默认显示 `+`(默认 PlusOutlined, `addIcon` 可自定义), `hideAdd` 隐藏; 「自定义新增页签触发器」demo 隐藏默认加号, 外部按钮调 `onEdit('add')` | 未实现(待评估, 随批次 C): 无动态新增 API 与加号钮; 若做: `AddTab(item TabsItem)` 追加条目并重建 / 重排(等宽、换行、指示条), 可选列表末尾 `+` 钮(固定 lucide `plus`) + 回调; 外部自定义触发器由调用方 Button 调 `AddTab` 即可, 不搬 `addIcon` / `removeIcon` 自定义节点 | P2 | 待评估 |
-| TAB15 | 点击回调 `onTabClick` | 标签被点击即回调 `onTabClick(key, event)` —— 点当前激活项也会触发, 与 `onChange`(值变化)区分 | 未实现(待实现, 批次 B): 现有只有 `OnChange` / `OnValueChange` 且只在选中值变化时触发, 重复点击当前标签走 `setActive` 同值早退、无通知; 新增 `OnTabClick(func(index))`: 点击可用标签(含当前项)触发, 禁用项不触发, 程序化 `SetActive` 不触发; 无事件对象 | P1 | 待实现 |
+| TAB15 | 点击回调 `onTabClick` | 标签被点击即回调 `onTabClick(key, event)` —— 点当前激活项也会触发, 与 `onChange`(值变化)区分 | 已落地(批次 B): `OnTabClick(func(index))` 每次点击可用标签都触发(含重复点击当前项, 不因选中值未变早退); 禁用项 / 越界不触发; 程序化 `SetActive` / `SetActiveValue` 不触发; 点击同时导致切换时先回调 `OnTabClick` 再触发 `OnChange` / `OnValueChange`(切换被否决时点击回调仍已发生); 无事件对象 | P1 | 已落地 |
 | TAB16 | 面板内容与生命周期 `children` / `destroyOnHidden` / `forceRender` | `TabItemType.children` 面板内容; `destroyOnHidden`(默认 false)隐藏时销毁; `forceRender`(默认 false)隐藏时也渲染 | 已落地等价: 面板元素由调用方创建, `BindPanel(index, hEle)` 按选中项 `Show` 显隐并 `XEle_AdjustLayout` 父级重排(未绑定索引不影响任何元素, 传 0 解除); 元素常驻 = `forceRender` / 默认不销毁; 需要 `destroyOnHidden` 语义时在 `OnChange` 里自行销毁 / 重建, 不设这两个开关 | P1 | 已落地 |
 | TAB17 | 切换动画 `animated` | `boolean \| { inkBar, tabPane }`, 默认 `{ inkBar: true, tabPane: false }` | 部分落地: inkBar = line 变体指示条 150ms `PresenceOnce` 滑动(常开无开关); tabPane = `BindPanel` 即时 `Show` / 隐藏, 不做面板切换动画(shadcn 无此动画) | P2 | 部分落地 |
 | TAB18 | 折叠更多菜单 `more` / `MoreProps` / `popupClassName` | 标签溢出时收进末尾下拉菜单(默认 Ellipsis 图标、hover 触发), 可自定义 `more.icon` 与菜单属性 / 类名 | 不做: 溢出由 `WithTabsWrap` 换行解决(TAB6), 不做省略号下拉 / 折叠菜单 / 自定义图标 / DOM 类名 | P2 | 不做 |
@@ -1542,10 +1542,8 @@ Tabs: Active() / SetActive(i int32) / ClearActive() / Activate(i int32)
       ActiveValue() / SetActiveValue(v string)
       SetText(i, text) / SetIcon(i, icon) / SetDisabled(i, disabled) / Disabled(i)
       BindPanel(index int32, hEle int) / OnChange(fn func(int32)) / OnValueChange(fn func(string))
+      OnTabClick(fn func(index int32)) // 每次点击可用标签都触发(含当前项); 禁用 / 程序化不触发
       OnValueChangeVeto(fn func(value string) bool)
-
-// 批次 B(待实现): 点击回调(TAB15)
-func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs // 每次点击可用标签都触发(含当前项); 禁用 / 程序化不触发
 
 // 批次 C(待评估, 仅方向, 未定):
 //   TabsItem 加 Closable 字段 + WithTabsClosable / WithTabsAddable 组级开关
@@ -1556,7 +1554,7 @@ func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs // 每次点击可用标�
 
 ### 11.6 交互与键盘
 
-- **切换路径**: 点击 / 方向键(automatic) / `Enter·Space`(manual) 统一走可否决入口, `OnValueChangeVeto` 任一返回 false 取消切换(焦点已移到目标); 程序化 `SetActive` / `SetActiveValue` 不走否决但同步通知 `OnChange` / `OnValueChange`(同值早退); 无 `onTabClick` 前重复点击当前项无通知(批次 B 补)。
+- **切换路径**: 点击 / 方向键(automatic) / `Enter·Space`(manual) 统一走可否决入口, `OnValueChangeVeto` 任一返回 false 取消切换(焦点已移到目标); 程序化 `SetActive` / `SetActiveValue` 不走否决但同步通知 `OnChange` / `OnValueChange`(同值早退)。点击另走 `OnTabClick`: 每次点击可用标签都先回调它(含重复点击当前项, 不因选中值未变早退), 再走切换与 `OnChange` / `OnValueChange`; 禁用项与程序化 `SetActive` 不触发 `OnTabClick`。
 - **键盘**: 列表是一个 Tab 站点; `←/→/↑/↓` 相邻移动(跳过禁用, 端点不循环), `Home/End` 首末; automatic 默认(焦点移动即切换), manual 用 `WithTabsActivation(TabsManual)` 或 `WithTabsManual()` 时 `Enter/Space` 才激活; Tab 移出列表; focus-visible 环只在键盘焦点时画, 鼠标点击后退出。
 - **禁用 / 回退 / 无选中**: 禁用项不响应点击、不进焦点; 当前选中项 `SetDisabled(true)` 自动落到最近可用标签, 全禁用清空到 `-1`; `WithTabsActive(-1)` / `SetActive(-1)` / `ClearActive()` 表示无选中, 绑定面板全部隐藏、`OnValueChange` 收空串、键盘从第一个可用标签进入(对应 Base UI `value=null`)。
 - **面板**: `BindPanel(index, hEle)` 只交换 `Show` 并重排父级, 元素常驻(调用方管理生命周期); 未绑定的索引无副作用, 传 0 解除绑定。
@@ -1569,7 +1567,7 @@ func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs // 每次点击可用标�
 ### 11.7 落地批次
 
 1. **批次 A（既有能力对照，无需改码）** — TAB1–TAB3 / TAB6 / TAB8 / TAB10 / TAB16 / TAB17(inkBar) / TAB21 已由现有 `tabs` 覆盖, 不新增组件或 API; 本次只登记对照结论与写法(11.4 / 11.5 / 11.6)。
-2. **批次 B（P1，待实现）** — TAB15 点击回调: `tabs.go` 增加 `OnTabClick(func(index int32))`(点击可用标签都触发, 含重复点击当前项; 禁用不触发; 程序化 `SetActive` 不触发; 与 `OnChange` / `OnValueChange` 并存), `tabs_test.go` 补单测, demo 导航2 标签页卡片补「点击当前项」对照示例与状态文案。
+2. **批次 B（P1，已落地）** — TAB15 点击回调: `tabs.go` 新增 `OnTabClick(func(index int32))`; 点击先经 `handleTabClick`(越界 / 禁用拦下, 可用标签回调 `OnTabClick`) 再聚焦与 `setActive`, 点击同时切换时 `OnTabClick` 先于 `OnChange` / `OnValueChange`、被否决时点击回调仍已发生; 程序化 `SetActive` / `SetActiveValue` 不触发 `OnTabClick`; `tabs_test.go` 新增 `TestTabsOnTabClick`; demo 导航2 标签页卡片新增「点击回调」对照示例与状态 Label。
 3. **批次 C（P2，待评估）** — TAB13 / TAB14 可关闭 / 可新增页签: `TabsItem.Closable` / 组级开关 / 动态增删 API / `OnTabClose` 可否决 / 关闭钮与加号钮(固定 lucide `x` / `plus`); 增删后重建标签并同步等宽 / 换行 / 指示条 / `BindPanel` 索引; 改动面中-大, 先拍板再做。
 4. 其余按 11.3 不搬。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
 
@@ -1584,13 +1582,13 @@ func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs // 每次点击可用标�
   - 键盘与焦点: 整块只有一个 Tab 站点; focus-visible 环只在键盘焦点显示、鼠标点后消失; 列表内空隙点击不留环。
   - 面板: `BindPanel` 显隐 + 父级 `AdjustLayout` 正常, 解除绑定传 0 不报错; 未绑定索引无副作用。
   - 主题: 切浅 / 暗色后列表、选中、禁用、指示条、焦点环实时换色; 暗色 default 选中为 `bg-input/30` + `border-input`。
-- **批次 B 实测(待实现)**: 单测覆盖 `OnTabClick` —— 点击未选 / 已选标签均回调, 禁用标签不回调, 程序化 `SetActive` 不回调; 实机 demo 点当前标签触发提示文案(不触发 `OnChange`), 切换到别的标签 `OnTabClick` 与 `OnChange` 都触发(先后顺序实现时固定并写进注释 / 单测)。
+- **批次 B 实测(已落地)**: 单测 `TestTabsOnTabClick` 覆盖返回自身 / 清空回调 / nil 安全、可用标签(含当前项重复点击)每次回调、禁用与越界不回调; 实机 demo 导航2「点击回调(OnTabClick)」: 点当前项只显示「点击: N」、不触发 `OnChange`, 切到别的标签由 `OnChange` 落到「切换: N」。
 - **批次 C 实测(若做)**: 关闭钮命中只关该项不切换、可否决时保留; 关闭当前项回退相邻(右优先, 末尾回退左); 增删后标签等宽重算、换行重排、line 指示条落新位置、`BindPanel` 索引随调用方重新绑定; 加号钮与外部自定义触发器等价; 150% DPI / 暗色像素对照; 不做拖拽排序。
 
 ### 11.9 验收要点
 
 - 批次 A: 11.8 复核项全部通过且不回归现有 `tabs` 行为; `go test ./...` / `go vet ./...` 全绿(无组件改动时也应保持全绿)。
-- 批次 B(待实现): `OnTabClick` 语义符合 TAB15 / 11.8; 点击当前项有回调且不触发 `OnChange`; 禁用项 / 程序化不触发; demo 导航2 对照示例与单测补齐; 键盘与焦点环不回归。
+- 批次 B(已落地): `OnTabClick` 语义符合 TAB15 / 11.8; 点击当前项有回调且不触发 `OnChange`; 禁用项 / 程序化不触发; demo 导航2 对照示例与单测补齐; 键盘与焦点环不回归。
 - 批次 C(若做): 关闭 / 新增交互见 11.8 且先拍板范围; 未做前 `TabsItem` 不新增字段, 保持现有 API 不变。
 - 边界口径: 卡片外观、size 三档、`indicator` 自定义宽度 / 对齐、`bottom` / `right`、滑动与 `onTabScroll`、`more` 折叠菜单、`renderTabBar` / 吸顶、拖拽排序、`destroyOnHidden` / `forceRender` 开关、`animated` 的 tabPane 部分均不做(11.3), 结论与 11.2 一致。
 - 回归与分发: 批次 B 只改 `tabs.go` / `tabs_test.go` 与 demo 对照(无新增下发文件, `registry.json` 的 `tabs` 闭包不变), 临时项目 `add tabs` + `go build ./ui` 通过; 纯装饰元素无原生焦点框(见 DESIGN 210)。

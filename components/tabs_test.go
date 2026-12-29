@@ -80,3 +80,39 @@ func TestTabsVetoAndNoSelection(t *testing.T) {
 		t.Fatalf("无选中时 ActiveValue = %q, want 空串", got)
 	}
 }
+
+// TestTabsOnTabClick 固定点击回调语义: 每次点击可用标签都回调(含重复点当前项),
+// 禁用 / 越界不回调, nil 安全.
+func TestTabsOnTabClick(t *testing.T) {
+	tb := &Tabs{items: []TabsItem{{}, {Disabled: true}, {}}, active: 0}
+	var got []int32
+	if tb.OnTabClick(func(i int32) { got = append(got, i) }) != tb {
+		t.Fatal("OnTabClick 应返回自身")
+	}
+	// 当前项(0)连续点两次 + 另一项(2)都回调: 不因"选中值没变"而早退
+	for _, idx := range []int32{0, 0, 2} {
+		if !tb.handleTabClick(idx) {
+			t.Fatalf("可用标签 %d 应允许点击", idx)
+		}
+	}
+	if len(got) != 3 || got[0] != 0 || got[1] != 0 || got[2] != 2 {
+		t.Fatalf("OnTabClick 回调序列 = %v, want [0 0 2]", got)
+	}
+	if tb.handleTabClick(1) {
+		t.Fatal("禁用标签不应允许点击")
+	}
+	if tb.handleTabClick(-1) || tb.handleTabClick(3) {
+		t.Fatal("越界下标不应允许点击")
+	}
+	if len(got) != 3 {
+		t.Fatalf("禁用 / 越界不应回调, got %v", got)
+	}
+	tb.OnTabClick(nil)
+	if !tb.handleTabClick(0) {
+		t.Fatal("清空回调后点击仍可用")
+	}
+	var nilTabs *Tabs
+	if nilTabs.OnTabClick(func(int32) {}) != nil || nilTabs.handleTabClick(0) {
+		t.Fatal("nil Tabs 应安全")
+	}
+}

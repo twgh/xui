@@ -17,7 +17,7 @@ func buildNav2Page(body *widget.LayoutEle) {
 	// ---- 列 1: 标签页 ----
 	_, v := autoCard(xui.VStack(r.Handle, 1, gap).Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "标签页", v.Handle))
-	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "default / line 两个变体 + 纵向取向; 行内图标、单标签禁用、键盘导航", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "default / line 两个变体 + 纵向取向; 行内图标、单标签禁用、点击回调、键盘导航", v.Handle))
 
 	xui.ItemFill(hint(v.Handle, "default · 行内图标 / 单项禁用"))
 	tabs := ui.NewTabsItems(0, 0, 240, v.Handle, []ui.TabsItem{
@@ -73,6 +73,18 @@ func buildNav2Page(body *widget.LayoutEle) {
 	vclear.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
 		vetoTabs.ClearActive()
 		return 0
+	})
+
+	xui.ItemFill(hint(v.Handle, "点击回调(OnTabClick): 再点当前项只显示「点击」, 不触发 OnChange"))
+	clickTabs := ui.NewTabs(0, 0, 200, v.Handle, []string{"概览", "详情", "日志"})
+	xui.ItemWidth(clickTabs, 200)
+	clickInfo := ui.NewLabel(0, 0, 0, 20, "当前: 概览", v.Handle).SetMuted().SetFontSize(14)
+	xui.ItemFill(clickInfo)
+	clickTabs.OnTabClick(func(i int32) {
+		clickInfo.SetText(fmt.Sprintf("点击: %d", i)).Redraw()
+	})
+	clickTabs.OnChange(func(i int32) {
+		clickInfo.SetText(fmt.Sprintf("切换: %d", i)).Redraw()
 	})
 
 	xui.ItemFill(hint(v.Handle, "纵向 · 图标"))
