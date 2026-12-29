@@ -40,8 +40,8 @@ const (
 	colorPickerHexH      int32 = 32
 )
 
-// 触发区清除钮(幽灵图标钮)的几何, 口径同 DatePicker / TimePicker: 32 高用 24,
-// sm 28 高缩到 20, 靠左贴边距 6 —— 正好盖住 16×16 色块的位置(色块在 10..26)。
+// 触发区清除钮(幽灵图标钮)的几何, 口径同 Combobox / DatePicker: 32 高用 24,
+// sm 28 高缩到 20, 靠右贴边距 6 —— 替代右侧 chevron, 与箭头同中心。
 const (
 	colorPickerBtnEdge   int32 = 6
 	colorPickerBtnMax    int32 = 24
@@ -106,7 +106,7 @@ func WithColorPickerPresets(list []string) ColorPickerOption {
 }
 
 // WithColorPickerClear 设置触发区清除钮(对应 antd allowClear, 默认关).
-// 不传参默认开启, 显式传 false 关闭: 有值且悬停 / 键盘聚焦 / 弹层打开时色块处显示 ×,
+// 不传参默认开启, 显式传 false 关闭: 有值且悬停 / 键盘聚焦 / 弹层打开时右侧 chevron 处显示 ×,
 // 点击清空且不展开弹层, 依次回调 OnChange("") 与 OnClear.
 func WithColorPickerClear(on ...bool) ColorPickerOption {
 	return func(c *ColorPicker) {
@@ -450,12 +450,13 @@ func colorPickerButtonSize(h int32) int32 {
 	return sz
 }
 
-// colorPickerClearRect 算清除钮在触发区内的矩形(视觉与命中共用): 靠左贴边距 6, 垂直居中,
-// 正好盖住 16×16 色块的位置.
+// colorPickerClearRect 算清除钮在触发区内的矩形(视觉与命中共用): 靠右贴边距 6, 垂直居中,
+// 与右侧 chevron 同中心(32 高 24×24 盖住箭头位; sm 28 高缩到 20×20).
 func colorPickerClearRect(w, h int32) xc.RECT {
 	sz := colorPickerButtonSize(h)
+	right := w - colorPickerBtnEdge
 	top := (h - sz) / 2
-	return xc.RECT{Left: colorPickerBtnEdge, Top: top, Right: colorPickerBtnEdge + sz, Bottom: top + sz}
+	return xc.RECT{Left: right - sz, Top: top, Right: right, Bottom: top + sz}
 }
 
 // clearButtonRect 返回触发区清除钮的矩形.
@@ -925,7 +926,23 @@ func (c *ColorPicker) presetAt(x, y int32) int {
 
 // ===== 绘制 =====
 
-// onPaintTrigger 触发区: 圆角底 + 16×16 色块(或清除钮 ×) + hex 文本 + chevron。
+// colorPickerOver 把前景 fg(可带透明度)叠到不透明底 bg 上, 返回不透明合成色.
+func colorPickerOver(bg, fg xui.Color) xui.Color {
+	r, g, b, _ := bg.RGBA()
+	fr, fg2, fb, fa := fg.RGBA()
+	if fa == 255 {
+		return fg
+	}
+	a := float64(fa) / 255
+	return xui.RGBA(
+		byte(float64(r)*(1-a)+float64(fr)*a),
+		byte(float64(g)*(1-a)+float64(fg2)*a),
+		byte(float64(b)*(1-a)+float64(fb)*a),
+		255,
+	)
+}
+
+// onPaintTrigger 触发区: 圆角底 + 16×16 色块 + hex 文本 + 右侧 chevron(或清除钮 ×)。
 func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -963,30 +980,25 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 		p.StrokeRoundCorners(&p.Rc, border, corners, 1)
 	}
 
-	// 清除钮: 有值且悬停 / 键盘聚焦 / 弹层打开 / 光标压在 × 上时, 占住色块的位置
-	// (对应 antd allowClear 的 × 替换色块).
-	focused := st.Focused && !st.Disabled && xui.FocusedByKeyboard()
-	showClear := c.clear && c.value != "" && !st.Disabled && (st.Hover || focused || c.IsOpen() || c.hoverClear)
-	x := p.Rc.Left + 10 // pl-2.5
-	if showClear {
-		c.paintClearButton(p, t, hEle, c.clearButtonRect())
-	} else {
-		// 色块: 未选过用 muted 底, 免得占位状态下画出一块黑
-		sw := xc.RECT{
-			Left:   x,
-			Top:    p.Rc.Top + (p.H()-16)/2,
-			Right:  x + 16,
-			Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
-		}
-		swatch := t.Muted
-		if c.value != "" {
-			swatch = xui.Hex(c.value)
-		}
-		p.FillRound(&sw, swatch, 4)
-		p.StrokeRound(&sw, t.Border, 4, 1)
+	// 色块: 未选过用 muted 底, 免得占位状态下画出一块黑。
+	// 边框不用 FillRound + StrokeRound: StrokeRound 沿路径居中描边会外扩 0.5px, 16px 小圆角的
+	// 四角会叠出填充色的杂边; 改成"外圈 = 色值上叠边框色的合成色, 内缩 1px 再铺色芯"两次
+	// FillRound(等价 CSS 背景 + border-box 边框), 四角只剩干净的抗锯齿.
+	sw := xc.RECT{
+		Left:   p.Rc.Left + 10, // pl-2.5
+		Top:    p.Rc.Top + (p.H()-16)/2,
+		Right:  p.Rc.Left + 10 + 16,
+		Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
 	}
-	x += 16 + 8 // 色块 16 + 间距 8; 显示清除钮时文本位置不跳
+	swatch := t.Muted
+	if c.value != "" {
+		swatch = xui.Hex(c.value)
+	}
+	p.FillRound(&sw, colorPickerOver(swatch, t.Border), 4)
+	inner := xc.RECT{Left: sw.Left + 1, Top: sw.Top + 1, Right: sw.Right - 1, Bottom: sw.Bottom - 1}
+	p.FillRound(&inner, swatch, 3)
 
+	x := sw.Right + 8 // 色块 16 + 间距 8
 	fore := t.Foreground
 	text := c.value
 	if c.value == "" {
@@ -1009,17 +1021,26 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 	// NoWrap: 窄列(表格单元格)里不让 "#rrggbb" 折成两行 —— 触发区只显示一行文本。
 	p.TextF(text, &rc, fore, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 
-	icon := xc.RECT{
-		Left:   p.Rc.Right - 26,
-		Top:    p.Rc.Top + (p.H()-16)/2,
-		Right:  p.Rc.Right - 10,
-		Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+	// 右侧: 清除钮与 chevron 同位置, 有值且悬停 / 键盘聚焦 / 弹层打开 / 按在清除钮上时替代箭头
+	// (口径同 Combobox / DatePicker; 按下态也保持显示, 免得点下去的瞬间 × 闪回箭头).
+	focused := st.Focused && !st.Disabled && xui.FocusedByKeyboard()
+	showClear := c.clear && c.value != "" && !st.Disabled &&
+		(st.Hover || st.Pressed || focused || c.IsOpen() || c.hoverClear)
+	if showClear {
+		c.paintClearButton(p, t, hEle, c.clearButtonRect())
+	} else {
+		icon := xc.RECT{
+			Left:   p.Rc.Right - 26,
+			Top:    p.Rc.Top + (p.H()-16)/2,
+			Right:  p.Rc.Right - 10,
+			Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+		}
+		iconCol := t.MutedForeground
+		if st.Disabled {
+			iconCol = iconCol.Mix(t.Card, 0.5)
+		}
+		p.Icon(icons.IconChevronDown, &icon, iconCol, 2)
 	}
-	iconCol := t.MutedForeground
-	if st.Disabled {
-		iconCol = iconCol.Mix(t.Card, 0.5)
-	}
-	p.Icon(icons.IconChevronDown, &icon, iconCol, 2)
 	return 0
 }
 

@@ -92,7 +92,8 @@ func TestColorPickerClear(t *testing.T) {
 	}
 }
 
-// TestColorPickerClearGeometry 固定清除钮几何: 32 高 24×24、sm 28 高 20×20, 靠左盖住色块.
+// TestColorPickerClearGeometry 固定清除钮几何: 32 高 24×24、sm 28 高 20×20, 靠右贴边距 6
+// (替代 chevron, 与箭头同中心).
 func TestColorPickerClearGeometry(t *testing.T) {
 	cases := []struct {
 		h    int32
@@ -106,12 +107,12 @@ func TestColorPickerClearGeometry(t *testing.T) {
 		}
 	}
 	rc := colorPickerClearRect(232, 32)
-	want := [4]int32{6, 4, 30, 28}
+	want := [4]int32{202, 4, 226, 28}
 	if got := [4]int32{rc.Left, rc.Top, rc.Right, rc.Bottom}; got != want {
 		t.Errorf("clearRect(232,32) = %v, want %v", got, want)
 	}
 	rc = colorPickerClearRect(232, 28)
-	want = [4]int32{6, 4, 26, 24}
+	want = [4]int32{206, 4, 226, 24}
 	if got := [4]int32{rc.Left, rc.Top, rc.Right, rc.Bottom}; got != want {
 		t.Errorf("clearRect(232,28) = %v, want %v", got, want)
 	}
