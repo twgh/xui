@@ -24,6 +24,7 @@
 | 8 | Dropdown 下拉菜单 | [dropdown-cn](https://ant.design/components/dropdown-cn) | `menu`(已有 Menu / ContextMenu, 不新增组件; 触发区与分裂按钮用 `button` / `button-group` 组合) | 已落地 | 见第九节; 条目 / 多级 / 12 向定位 / 右键触发 / 可选(Check·Radio) / 禁用 / 开合回调已由现有 `menu` 承担; 分裂按钮与 loading 用 `ButtonGroup + Button + Menu` 组合; 悬停触发 / 箭头 / 自定义内容不搬; 探针确认原生菜单选择事件在关闭后异步派发、受控保持打开不做(见 9.8); demo 对照示例已补 |
 | 9 | Menu 导航菜单 | [menu-cn](https://ant.design/components/menu-cn) | `navigation-menu` / `menubar` / `sidebar` / `menu`(已有，不新增组件) | 已落地 | 见第十节; 顶部导航 / 菜单栏 / 内嵌侧栏 / 缩起图标栏由现有组件分担; 批次 A 既有能力对照、批次 B 顶部当前项选中态、批次 C 水平溢出折叠（固定省略号 + MaxWidth）均已落地 |
 | 10 | Tabs 标签页 | [tabs-cn](https://ant.design/components/tabs-cn) | `tabs`(已有 Tabs / TabsItem, 不新增组件) | 已落地 | 见第十一节; 受控值 / 禁用 / 行内图标 / 键盘 / 值语义 / 面板显隐 / 指示条滑动 / 点击回调 / 可关闭与可新增页签(批次 A–C)均已落地; 卡片外观 / 尺寸档 / 滑动与折叠菜单 / 自定义页签头不搬 |
+| 11 | ColorPicker 颜色选择器 | [color-picker-cn](https://ant.design/components/color-picker-cn) | `color-picker`(已有 ColorPicker) | 部分落地 | 见第十二节; 触发区 + SV 方块 / 色相条 / 预设色 / Hex 输入已有; 批次 B(待实现: 完成事件 / 清除 / 开合回调 / 尺寸与禁用 API / Field)与批次 C(待评估: 格式 / 透明度 / 分组预设 / 定位 / 焦点 / 键盘)待落地; 渐变色 / Color 对象 / panelRender / hover 触发不搬 |
 
 > 新组件: 在上表末尾追加一行, 并在下文新增同名小节(格式见文末模板)。
 
@@ -1594,6 +1595,156 @@ Tabs: Active() / SetActive(i int32) / ClearActive() / Activate(i int32)
 - 批次 C(已落地): 关闭 / 新增交互符合 TAB13 / TAB14 / 11.8: 关闭钮命中只关该项、可否决保留、关当前项回退右邻 / 末尾左邻、允许关空 `Active()=-1`; 增删后等宽 / 纵向与换行高度 / `values` / `BindPanel` 同步; `+` 钮点击与键盘(Enter / Space)触发 `OnTabAdd`, 外部触发器用 `AddTab` 等价; 单测见 11.8 全部通过。
 - 边界口径: 卡片外观、size 三档、`indicator` 自定义宽度 / 对齐、`bottom` / `right`、滑动与 `onTabScroll`、`more` 折叠菜单、`renderTabBar` / 吸顶、拖拽排序、`destroyOnHidden` / `forceRender` 开关、`animated` 的 tabPane 部分均不做(11.3), 结论与 11.2 一致。
 - 回归与分发: 批次 B / C 只改 `tabs.go` / `tabs_test.go` 与 demo 对照(无新增下发文件, `registry.json` 的 `tabs` 闭包不变), 临时项目 `add tabs` + `go build ./ui` 通过; 纯装饰元素无原生焦点框(见 DESIGN 210)。
+
+## 十二、ColorPicker
+
+### 12.1 结论
+
+antd ColorPicker 的价值在**完整取色控件语义**: 受控值与连续 / 完成双回调、HEX / RGB / HSB 编码切换、透明度、分组预设色、清除、开合受控、自定义触发方式与触发器、尺寸档、表单集成; 视觉全部不搬(蓝框、面板几何、箭头、阴影、zoom 动画)。本库已有 `color-picker`(`colorpicker.go`; 桌面扩展, shadcn 无官方 color-picker, 视觉按生态 color-picker 约定 + shadcn Slider 的 thumb 观感), 已落地核心: 触发区(色块 + `#rrggbb` + chevron) + 弹层(SV 方块 / 色相条 / 预设色 / Hex 输入)、拖动捕获、主题令牌、禁用、定位翻转与复用弹层。
+
+缺口集中在**表单控件周边语义**(批次 B, 待实现): `OnChangeComplete`、`allowClear` + `OnClear`、`OnOpenChange` + `DefaultOpen`、尺寸档与统一禁用 API、Field 集成; 面板能力扩展(批次 C, 待评估): 编码格式切换、透明度、分组预设、定位配置、焦点 / 键盘补全、仅色块紧凑形态; 明确不做: 渐变色、Color 对象、`panelRender` / `classNames` / `styles`、hover 触发、箭头。
+
+### 12.2 特性汲取表
+
+| 编号 | 特性 | antd 语义 | 本库处理 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| CP1 | 基础值与受控模式 | `defaultValue` 非受控初值; `value` 受控(字符串或 `Color` 对象); `onChange(value, css)` 拖动中连续回调, 第二参为 CSS 字符串 | 已落地: `WithColorPickerValue(hex)` / `Value()` / `SetValue(hex)` / `OnChange(func(hex))` / `WithColorPickerOnChange`; 值恒为小写 `#rrggbb` 字符串(3 / 6 位 hex 输入自动规整, 空串 = 未选); 拖动 / 预设 / Hex 输入每次有效变化回调一次; 程序化 `SetValue` 不回调; 无 Color 对象与 css 第二参(Go 侧用 `xui.Hex` / `xui.Color` 自行格式化) | P0 | 已落地 |
+| CP2 | 变更 / 完成双事件(`onChange` / `onChangeComplete`) | `onChange` 拖动中连续触发; `onChangeComplete` 在松手 / 选完触发一次; 文档: 用 `onChangeComplete` 受控会锁定展示颜色(拖动中触发区不跟变) | 未实现(待实现, 批次 B): 现有只有 `OnChange`(每次拖动都回调), 无完成事件; 若做: `OnChangeComplete(func(hex))` / `WithColorPickerOnChangeComplete`, 在 SV / 色相条松手(`LButtonUp`)、预设点击、Hex 输入有效变化时各回调一次(拖动中只走 `OnChange`); 不搬"onChangeComplete 受控锁定展示颜色" —— 本库拖动中触发区始终实时显示当前色, 完成事件只决定通知时机 | P1 | 待实现 |
+| CP3 | 清除(`allowClear` / `onClear`) | 默认 false; 开启且有值时触发区出现清除钮, 点击清空不展开弹层; `onChange` 回传 `{ cleared: true }` 并触发 `onClear` | 未实现(待实现, 批次 B): 程序化 `SetValue("")` 可清空(触发区回占位符 + muted 色块, 面板以主题主色为起点), 但无清除钮 / `OnClear` / 构造开关; 若做: `WithColorPickerClear(on ...bool)`(不传默认开, 显式开启, 对齐 antd 默认 false) + `OnClear(func())`; 有值且悬停 / 聚焦 / 弹层打开时在色块处显示 ×(口径同 DatePicker / TimePicker 清除钮), 点击清空不展开弹层、焦点留触发区, `OnChange("")` 与 `OnClear` 各一次; 程序化 `SetValue("")` 不回调 | P1 | 待实现 |
+| CP4 | 面板取色核心(SV 方块 + 色相条) | SV 调色板(饱和度 / 亮度) + 色相滑块, 拖动实时取色; 透明度滑块归 CP7 | 已落地: SV 方块 208×132(面板 232 宽减左右内边距 12) = 纯色相底 + 横向白(255)→透明 + 纵向透明→黑(255) 两层 alpha 渐变; 色相条 22 高元素(条 14 居中) = 六段 60° 渐变 + 每段右边界 +1 盖缝; 按下即取色并 `SetCapture` 拖出元素继续调; 色相位置先夹进 `[0, w-1]` 防 `math.Mod` 折返; 内部保留 HSV 浮点精度(`lastSynced` 只在外部值真的变化时反推, 纯黑不丢色相); 触发区 / 面板色值实时取自当前色 | P0 | 已落地 |
+| CP5 | 输入区 Hex 编辑 | 输入行 = 格式下拉(HEX / RGB / HSB) + 对应编码输入框 + 透明度百分比输入; 输入即校验应用 | 已落地(Hex 部分): 弹层底部 `Input`(`#` 前缀, 占位符 `rrggbb`, 高 32); 输入有效 3 / 6 位 hex 即规整应用并回调, 非法 / 未到有效位不应用; 回写带 `syncing` 防 `Edit_Changed` 把半成品再解析; 格式下拉与透明度输入归 CP6 / CP7 | P0 | 已落地 |
+| CP6 | 颜色编码格式(`format` / `defaultFormat` / `onFormatChange` / `disabledFormat`) | `hex` / `rgb` / `hsb` 三格式; `defaultFormat` 默认 `hex`; `onFormatChange` 通知格式变化; `disabledFormat` 禁用格式选择; 面板输入行按当前格式切换输入框与解析 | 未实现(待评估, 批次 C): 现仅 Hex 一种输入; 若做: `WithColorPickerFormat(ColorFormat)`(`ColorFormatHex` 默认 / `ColorFormatRGB` / `ColorFormatHSB`) + `OnFormatChange(func(ColorFormat))`; 面板输入行左侧加格式下拉(HEX / RGB / HSB), 按格式渲染 1 / 3 个输入框并解析; 值进出恒为 `#rrggbb`(格式只影响输入区显示与解析, 触发区文本不变); `disabledFormat` 等价于锁定格式(不显示下拉, 仅 `WithColorPickerFormat` 指定一种) | P2 | 待评估 |
+| CP7 | 透明度(`disabledAlpha` + 透明度条 / 输入) | 默认支持 alpha(滑块 + 百分比输入); `disabledAlpha` 禁用透明度; 值含 alpha(rgba / 8 位 hex) | 未实现(待评估, 批次 C): 现值为不透明 `#rrggbb`(`xui.HexE` 只认 3 / 6 位, `Color.String()` 恒 `#rrggbb`); 若做: 显式 `WithColorPickerAlpha(on bool)` 开启(默认关 = 等价 `disabledAlpha`), 开启后色相条下加透明度条(棋盘格底 + 当前色→透明渐变)与百分比输入, 值格式扩为 8 位 `#rrggbbaa`(或另行拍板 `Alpha()` 独立读写), 落地前先拍板值格式与回调签名 | P2 | 待评估 |
+| CP8 | 渐变色(`mode`: single / gradient / 两者数组) | `mode` 切换单色 / 渐变; 渐变值为 `{color, percent}[]` stops, 面板支持多色标与百分比编辑; 可同时允许两种模式切换 | 不做: 值模型是单个 `#rrggbb` 字符串, 渐变要引入 stops 数组、多色标滑块、百分比编辑与渐变序列化, 桌面表单场景少见; 需要渐变背景由调用方用 `xui.Painter` 的 `GradientFill2` / SVG 自行绘制 | P2 | 不做 |
+| CP9 | 触发器文本与自定义触发器(`showText` / `children`) | 默认只显示色块, `showText` 才显示文本(bool 或 `(color)=>ReactNode` 自定义); `children` 任意节点替换触发器(官方 demo 用 Button) | 已有: 触发区固定自绘 Button = 16×16 色块 + `#rrggbb` 文本(空值用 `WithColorPickerPlaceholder`, 默认"选择颜色", NoWrap) + 右端 ChevronDown 16; 文本恒显示(等价 showText=true), focus-visible 环、禁用 50% 预混、暗色叠 `input/30` 悬停底; 缺口(待评估, 批次 C): `showText=false` 的"仅色块"紧凑形态(若做: `WithColorPickerHideText()` 只画色块 + chevron 并收窄默认宽, 命中 / 占位符同步); 不搬函数式自定义文本与 children 任意节点(自定义文案用外层 Label, 自定义触发区不开放) | P2 | 部分落地 |
+| CP10 | 预设色(`presets`) | `presets: {label, colors, defaultOpen?, key?}[]` 分组预设(如 primary / red / green / cyan 色阶), 可折叠 / 默认展开, 组标题可为任意节点 | 已有: 扁平预设 `WithColorPickerPresets([]string)`, 默认 10 色(#000 / #fff + 六主色 + 两辅助色)按每行 5 个 20px 圆点排, 当前色外圈 Ring 环 + 1px 缝, 命中按圆内判定; 缺口(待评估, 批次 C): 分组 + 可折叠: `ColorPickerPresetGroup{Label string; Colors []string; DefaultOpen bool}` + `WithColorPickerPresetGroups(...)`, 组头可点击折叠(chevron 旋转), 折叠 / 展开重算弹层高, 与扁平 `WithColorPickerPresets` 二选一; 不搬 ReactNode 组标题与 key | P2 | 部分落地 |
+| CP11 | 开合与受控(`open` / `defaultOpen` / `onOpenChange` / `destroyOnHidden`) | `open` 受控 / `defaultOpen` 初始展开 / `onOpenChange(open)`; `destroyOnHidden` 关闭后销毁弹窗(默认 false 保留) | 已有: `Open()` / `Close()` / `Toggle()` / `IsOpen()`; 触发区点击 / Enter / Space 开合; 失焦 / Esc / 宿主滚轮 / 主动 Close 关闭; 弹层懒创建复用(默认不销毁 = destroyOnHidden false), 随触发区销毁; 缺口(待实现, 批次 B): `OnOpenChange(func(open bool))` 与 `WithColorPickerDefaultOpen()`; 受控 `open` 不另设否决(同 Select / DatePicker 口径: `Open` / `Close` + 回调, 需受控在回调里 Close); `destroyOnHidden` 开关不搬(常驻复用, 同 DatePicker / TimePicker) | P1 | 待实现 |
+| CP12 | 定位与箭头(`placement` / `arrow`) | `placement` 同 Tooltip(默认 `bottomLeft`, 空间不足自动翻转); `arrow` 默认显示箭头, 可 `false` 或 `{ pointAtCenter }` | 已有: 默认下方起始边对齐 + 间距 6, 放不下翻上方并夹进显示器工作区(`popupPosition`); 缺口(待评估, 批次 C): 可配方位 / 对齐 / 间距: `WithColorPickerSide(PopoverSide)` / `WithColorPickerAlign(PopoverAlign)` / `WithColorPickerSideOffset(px)`(同 Select / DatePicker / TimePicker 口径); 箭头不做(shadcn 弹层无箭头, 阴影异型窗叠箭头破坏圆角与投影) | P2 | 部分落地 |
+| CP13 | 尺寸档与禁用(`size` / `disabled`) | `size` large / medium / small 三档触发区尺寸; `disabled` 禁用触发器与弹层 | 已有: 高度走构造 `cy`(默认 32)、宽度 `WithColorPickerWidth`(默认 232, 触发区与弹层同宽); 禁用经 Button 继承的 `Enable(false)`(不可点、`Open` 早退、50% 预混, demo 表单5 有禁用态); 缺口(待实现, 批次 B): `WithColorPickerSize(SelectSize)`(只取 default 32 / sm 28, 同 Select / DatePicker / TimePicker 口径, 不做 large; sm 色块 / 字号 / 图标 / 内边距同口径, 弹层几何不随尺寸变) + `WithColorPickerDisabled()` / `SetDisabled(bool)` / `Disabled()`(统一入口, 内部等价 `Enable`) | P1 | 待实现 |
+| CP14 | 表单集成(`Form.Item`) | `Form.Item` 直接受控 `value` / `onChange`, 无需 `valuePropName` 映射 | 未实现(待实现, 批次 B): 未实现 `FieldValueProvider` / `FieldControl`, `Field.Attach(cp)` 后必填校验读不到值、字段禁用不级联; 若做: `FieldValue()` 返回当前 `#rrggbb`(空值空串)、`SetFieldState(invalid, disabled)` 与 `FieldDisabled()` 只级联禁用(antd ColorPicker 无 status 校验红态, 同 Slider 口径; 后续若要 invalid 再补 destructive 边框) | P1 | 待实现 |
+| CP15 | 焦点事件与方法(`focus()` / `blur()` / `onFocus` / `onBlur`) | 通用属性: `focus()` / `blur()` 方法与 `onFocus` / `onBlur` 回调 | 已有: 触发区是原生 Button 且 `AttachWindow` 登记 Tab 站点(可 Tab 聚焦、Enter / Space 开合、focus-visible 环仅键盘焦点显示), 弹层 Esc 关闭并 `SetFocus()` 把焦点还给触发区; 缺口(待评估, 批次 C): 未导出 `Focus()` / `Blur()` / `OnFocus(func())` / `OnBlur(func())`(口径同 Checkbox / Slider / DatePicker / TimePicker: 挂 SetFocus / KillFocus 成对触发、禁用不触发、`Blur()` 归还宿主窗口焦点) | P2 | 待评估 |
+| CP16 | 键盘操作 | 触发区 Enter / Space / 点击开合; 面板内色相条 / 透明度条是 `role=slider` 可 Tab 聚焦、方向键调值; 输入框可键入; Esc 关闭 | 已有: 触发区 Enter / Space / 点击开合、Esc 关层还焦点、Hex 输入可键入; 缺口(待评估, 批次 C): SV 方块 / 色相条 / 预设色均 `EnableFocus(false)` 不进焦点链, 无方向键调整; 若做: 色相条注册焦点 + `←/→` 步进 1° / `Home/End` 首尾, SV 方向键按 1% 调饱和度 / 亮度, 预设 `←/→` 移动 + `Enter` 选中; 面板不做 Tab 逐色点遍历 | P2 | 待评估 |
+| CP17 | 颜色对象与格式转换(`Color`: toHexString / toRgb / toHsb / toCssString 等) | `value` 可传字符串或 `Color` 对象; `Color` 提供 hex / rgb / hsb / css 字符串互转; FAQ 建议受控用 `Color` 对象避免格式转换精度损失 | 不做: 值就是 `#rrggbb` 字符串(与 `xui.Hex` / `xui.Color.String()` 同口径); 需要 RGB / HSB / CSS 字符串由调用方用 `xui.Color` 的 `RGBA()` 或自行格式化; 面板内部保留 HSV 浮点精度 + `lastSynced`, 不存在反复转换磨精度问题 | P2 | 不做 |
+| CP18 | 自定义面板与样式钩子(`panelRender` / `classNames` / `styles` / 语义 DOM) | `panelRender(panel, {components:{Picker, Presets}})` 替换 / 包裹面板; `classNames` / `styles` 按语义结构定制类与行内样式; Semantic DOM 六部位(root / body / content / description / popup.root / popup.container) | 不做: 面板结构固定(SV 方块 / 色相条 / 预设色 / Hex 输入), 不开放 render prop / 自定义面板组件 / DOM 类名样式钩子; 外观统一走主题令牌, 自定义内容由调用方在弹层外布局; 无 DOM 语义类概念 | P2 | 不做 |
+| CP19 | 触发方式(`trigger`: hover / click) | 默认 `click`; `hover` 移入开 / 移出关 | 不做 hover: 表单控件统一点击触发(同 Select / DatePicker / TimePicker), 悬停开层易误触且与失焦关闭 / 面板内拖动冲突; 需要悬停展示用 `hover-card` | P2 | 不做 |
+
+### 12.3 不搬
+
+- **antd 视觉与 token**: `#1677ff` 触发区描边 / 选中环、面板圆角与阴影、箭头、`zoom-big` 进出场动画、触发器三档尺寸像素、预设色组样式 —— 全换成 shadcn 令牌与现有自绘几何(触发区同 Select 口径; 弹层复用 `popoverPanel`: bg-popover / rounded-lg / ring foreground/10 / shadow-md; 面板 232 宽 / 内边距 12 / 间距 10)。
+- **React / DOM 专属 API 与自定义渲染**: `classNames` / `styles` / 语义 DOM、`panelRender` 与 `components.Picker` / `components.Presets`、`children` 任意节点触发器、`showText` 函数式文本、`presets` 的 ReactNode `label` / `key`、`getPopupContainer`、`id` / `name` —— Go 侧不引入等价物。
+- **渐变色 `mode`**: 值模型从单一 `#rrggbb` 变 stops 数组, 需多色标滑块 / 百分比编辑 / 渐变序列化; 不搬, 渐变背景由调用方自绘。
+- **颜色对象 `Color` 与多格式字符串 API**(`toHex` / `toRgb` / `toHsb` / `toCssString`): 值恒 `#rrggbb` 字符串; 格式转换用 `xui.Color` 或调用方自行格式化。
+- **箭头 `arrow`**: shadcn 弹层无箭头, 阴影异型窗叠箭头破坏圆角与投影。
+- **hover 触发 `trigger="hover"`**: 表单控件统一点击触发(同 Select / DatePicker / TimePicker); 悬停展示用 `hover-card`。
+- **`onChange` 第二参 `css` 字符串与 `{ cleared: true }` 对象**: 不搬; 回调只给 `#rrggbb` 字符串, 清空 = 空串 + `OnClear`。
+- **`destroyOnHidden` 开关**: 弹层懒创建常驻复用(默认不销毁), 随触发区销毁; 不单设开关。
+- **`disabledAlpha` / `disabledFormat` 开关**: 不单独设 —— 未开启透明度即无透明度条(等价 `disabledAlpha`); 格式切换落地后, 只指定一种格式即锁定(无下拉, 等价 `disabledFormat`)。
+- **antd FAQ「受控赋值用 `Color` 对象避免精度误差」**: 本库值就是字符串, 面板内部保留 HSV 浮点 + `lastSynced`, 不靠对象避精度。
+
+### 12.4 shadcn 映射
+
+```
+┌──────────────────────────────┐
+│ ■ #3b82f6                 ⌄ │ ← 触发区: 色块 16 + #rrggbb + chevron
+└──────────────────────────────┘
+        ┌────────────────────┐
+        │ ░░░░ SV 方块 ░░░░░ │ ← 208×132, 纯色相底 + 白→透明 / 透明→黑 两层 alpha 渐变
+        │                    │
+        ├────────────────────┤
+        │ ━━━━━ 色相条 ━━━━━ │ ← 22 高元素, 条 14, 六段 60° 渐变, 白圆 thumb
+        ├────────────────────┤
+        │ ● ● ● ● ●          │ ← 预设色 20px 圆点, 每行 5 个, 当前色带 ring
+        │ ● ● ● ● ●          │
+        ├────────────────────┤
+        │ # [ rrggbb      ]  │ ← Hex 输入 32 高, 有效 3 / 6 位才应用
+        └────────────────────┘
+```
+
+| 部位 | 规格 |
+|---|---|
+| 触发区 | Button 全自绘: 默认宽 232(`WithColorPickerWidth`, 弹层同宽)/ 高 32(`cy`), rounded-lg; 底 `Card` + 1px `Input` 边(暗色叠 `input/30` 且悬停加深); 左 10px 内边距 16×16 圆角色块(空值 `Muted`, 有值当前色, 1px `Border` 描边) + 8px 间距 `#rrggbb`(空值 `MutedForeground` 占位符, `NoWrap`) + 右端 ChevronDown 16 `MutedForeground`; focus-visible 环 = 3px `Ring` 环带; 禁用 50% 预混(暗色不发亮灰, 见 DESIGN 第八节 61); 点击 / Enter / Space 开合 |
+| 弹层 | 复用 `popoverPanel`(阴影异型窗): bg-popover、rounded-lg、1px `foreground/10` ring、shadow-md; 232 宽; 内容区布局内边距 12 / 间距 10; 默认下方起始边对齐 + 6, 放不下翻上方并夹进工作区; 懒创建复用, 弹层自己订阅主题切换重绘(见 DESIGN 8.58); 面板内不放独立色块预览(触发区色块即预览) |
+| SV 方块 | 208×132(面板 232 宽减左右内边距 12); 底色 = 纯色相 `hsvToColor(h,1,1)`, 叠横向白(255)→透明 + 纵向透明→黑(255) 两层 alpha 渐变(不要用"白→纯色""纯色→黑"两组实色渐变, 中段灰调偏移); 1px `Border` 描边; 指示圈 = 半径 7 白圈 + 外侧 1px 暗圈; 按下即取色 + `SetCapture` 拖出元素继续调 |
+| 色相条 | 元素高 22(条 14 垂直居中, 上下各留 4 给 thumb); 六段 60° `GradientFill2`, 每段右边界 +1 盖抗锯齿缝; 1px `Border`; 滑块 = 半径 7 白圆 + 半径 8 `Ring` 外圆(两层实心 `FillEllipse`); 点 / 拖改色相, 位置先夹 `[0, w-1]` |
+| 预设色 | 默认 10 色(#000 / #fff + 六主色 + 两辅助色), 每行 5 个 20px 圆点(间距 8, 上下留 5 给选中环); 当前色外圈 `Ring` 环 + `Popover` 挖洞 + 1px 缝; 圆点两层实心 `FillEllipse`(`Border` 外 + 色芯内); 命中按圆内判定, 空白不响应 |
+| Hex 输入 | `Input`(`#` 前缀, 占位符 `rrggbb`, 高 32); 输入有效 3 / 6 位 hex 即规整应用并回调; 回写带 `syncing` 防 `Edit_Changed` 回环; 非法输入不应用 |
+| 焦点 / 键盘 | 触发区原生 Button 作 Tab 站点(`AttachWindow`); focus-visible 环只键盘焦点画, 鼠标按下退出; Esc 关弹层并把焦点还触发区; Hex 输入可键入; SV / 色相条 / 预设不进焦点链(键盘调整见 CP16 待评估) |
+| 状态 / 边界 | 空值 = 占位符 + muted 色块(面板以主题主色为起点, 不改 value); 禁用 = `Enable(false)` 50% 预混 + 不可点 / 不可开层; 面板内操作(拖动 / 预设 / 输入)不关层, 点外部 / Esc / 宿主滚轮 / 主动 `Close` 关闭; 值恒 `#rrggbb`; 无 alpha / 格式切换 / 分组预设 / 清除钮(见 12.2 待实现 / 待评估) |
+
+### 12.5 现有与建议 API
+
+```go
+// 已有: colorpicker.go
+func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) *ColorPicker
+WithColorPickerValue(hex string) / WithColorPickerOnChange(fn func(hex string))
+WithColorPickerWidth(w int32) / WithColorPickerPlaceholder(s string)
+WithColorPickerPresets(list []string)
+
+ColorPicker: Value() string / SetValue(hex string) *ColorPicker / OnChange(fn func(string)) *ColorPicker
+              Open() / Close() / Toggle() / IsOpen() bool
+              // 继承 widget.Button: Enable(bool) / SetFocus() 等
+
+// 批次 B(待实现): 完成事件 / 清除 / 开合回调 / 尺寸与禁用 / Field 集成
+func WithColorPickerOnChangeComplete(fn func(hex string)) ColorPickerOption
+func (c *ColorPicker) OnChangeComplete(fn func(hex string)) *ColorPicker
+func WithColorPickerClear(on ...bool) ColorPickerOption // 不传默认开; 显式开启触发区清除钮
+func (c *ColorPicker) OnClear(fn func()) *ColorPicker
+func WithColorPickerOnOpenChange(fn func(open bool)) ColorPickerOption
+func (c *ColorPicker) OnOpenChange(fn func(open bool)) *ColorPicker
+func WithColorPickerDefaultOpen() ColorPickerOption
+func WithColorPickerSize(s SelectSize) ColorPickerOption // default 32 / sm 28
+func WithColorPickerDisabled() ColorPickerOption
+func (c *ColorPicker) SetDisabled(v bool) *ColorPicker / Disabled() bool
+func (c *ColorPicker) FieldValue() string                   // FieldValueProvider: 当前 #rrggbb / 空串
+func (c *ColorPicker) SetFieldState(invalid, disabled bool) // FieldControl: 只级联禁用(无校验红态)
+func (c *ColorPicker) FieldDisabled() bool
+
+// 批次 C(待评估, 仅方向):
+//   编码格式: WithColorPickerFormat(ColorFormat) / OnFormatChange(func(ColorFormat)) / 锁定格式(无下拉)
+//   透明度:   WithColorPickerAlpha(on bool) + 透明度条(棋盘格底)+ 百分比输入(值格式 #rrggbbaa 待拍板)
+//   分组预设: WithColorPickerPresetGroups([]ColorPickerPresetGroup{Label, Colors, DefaultOpen})
+//   定位:     WithColorPickerSide(PopoverSide) / WithColorPickerAlign(PopoverAlign) / WithColorPickerSideOffset(px)
+//   紧凑形态: WithColorPickerHideText() 只画色块 + chevron 并收窄默认宽
+//   焦点:     Focus() / Blur() / OnFocus(func()) / OnBlur(func())
+//   键盘:     色相条 ←→ 1° / Home / End, SV 方向键 1%, 预设 ←→ + Enter
+```
+
+### 12.6 交互与键盘
+
+- **打开 / 关闭**: 触发区是原生 Button, 鼠标点击 / Enter / Space 走 `BnClick` → `Open()`; 弹层 `ShowAt` 下方起始对齐 + 6, 放不下翻上方并夹进工作区, 显示即激活窗口接管键盘。关闭路径: 点外部 / 失焦(`KillFocus`)、Esc(先 `Hide` 再 `OnEsc` 把焦点 `SetFocus` 还给触发区)、宿主窗口滚轮、主动 `Close()` / `Toggle()`; 弹层开着时点触发区 = 先失焦关闭、`RecentlyClosed` 挡住立刻重开(再点一下关掉)。面板内拖动 / 点预设 / Hex 输入都不关层。
+- **取值路径**: SV 按下即取色 + `SetCapture` 拖出元素继续调; 色相条同, 位置先夹进 `[0, w-1]` 再换算角度; 预设圆点按圆内命中跳色; Hex 输入有效 3 / 6 位才应用。统一落到 `setHSV` / 值写入: 同步 HSV、`Value()`、Hex 输入框(带 `syncing` 保护)、重绘触发区与面板三个自绘区, 再回调 `OnChange`; 程序化 `SetValue` 只同步不回调, 传空串清空到占位符。
+- **精度与受控**: 值恒为小写 `#rrggbb`; 面板内部保留 HSV 浮点, `lastSynced` 只在外部值真的变化时反推 HSV(拖动到纯黑后色相不丢、反复打开不磨精度); 对应 antd FAQ 的精度问题不靠 `Color` 对象解决。
+- **焦点**: 触发区登记 Tab 站点(`AttachWindow`), Tab 可达、Enter / Space 开合、focus-visible 环仅键盘焦点显示、鼠标按下退出; 弹层打开后焦点在弹层窗口, Esc 归还触发区; Hex 输入是原生 Edit 可键入; SV / 色相条 / 预设当前 `EnableFocus(false)`(不进焦点链, 键盘调整见 CP16 待评估); 暂无 `Focus()` / `Blur()` / `OnFocus` / `OnBlur`(CP15 待评估)。
+- **禁用**: `Enable(false)` 后点击不响应、`Open()` 早退、触发区 50% 预混(暗色不发亮灰, DESIGN 第八节 61); 批次 B 补 `WithColorPickerDisabled()` / `SetDisabled(bool)` / `Disabled()` 统一入口。
+- **主题**: 触发区与面板全部实时取 `xui.Current()` 令牌(不缓存颜色); 弹层是独立窗口, 由 `popoverPanel` 自己 `OnThemeChangeFor` 订阅重绘, 切主题时正挂着的取色面板同步换色。
+- **边界**: 值进出恒 `#rrggbb`; 面板固定 232 宽(`WithColorPickerWidth` 同时改触发区与弹层, 构造 `cx` 只改触发区); 无 alpha / 格式切换 / 分组预设 / 清除钮 / 完成事件(批次 B / C 见 12.2); 无箭头 / hover 触发 / 自定义触发器 / 自定义面板(12.3 不做)。
+
+### 12.7 落地批次
+
+1. **批次 A（既有能力对照，无需改码）** — CP1 / CP4 / CP5 / CP11(Open / Close / Toggle / IsOpen 与懒创建复用) / CP12(默认定位与翻转) / CP13(宽高与 `Enable(false)` 禁用) 已由现有 `color-picker` 覆盖, 不新增组件或 API; 本次只登记对照结论与写法(12.4 / 12.5 / 12.6)。
+2. **批次 B（P1，待实现）** — CP2 / CP3 / CP11 / CP13 / CP14: `colorpicker.go` 补 `OnChangeComplete`(松手 / 预设点击 / Hex 有效变化各一次)、`WithColorPickerClear(on ...bool)` + `OnClear`(触发区 × 清除钮, 点击不展开弹层, `OnChange("")` + `OnClear` 各一次)、`OnOpenChange` + `WithColorPickerDefaultOpen`、`WithColorPickerSize(SelectSize)`(default 32 / sm 28) + `WithColorPickerDisabled()` / `SetDisabled` / `Disabled`、`FieldValue()` / `SetFieldState(invalid, disabled)` / `FieldDisabled()`(只级联禁用); 补单测与 demo 表单5 颜色选择器对照示例。
+3. **批次 C（P2，待评估）** — CP6 编码格式切换 / CP7 透明度 / CP9 仅色块紧凑触发区 / CP10 预设色分组折叠 / CP12 `Side`·`Align`·`SideOffset` / CP15 焦点方法与回调 / CP16 面板键盘; 涉及值格式(alpha 8 位 hex 或独立 `Alpha()`)与面板结构扩展, 先拍板范围再做。
+4. 其余按 12.3 不搬(CP8 / CP17 / CP18 / CP19 等)。每批落地后: 更新本表状态 → `已落地`, 完成记录进 [CHANGELOG.md](CHANGELOG.md); 不写日期。
+
+### 12.8 实现前探针验证
+
+- **批次 A 既有边界复核(验收时对照, 无代码改动)**:
+  - 值: `WithColorPickerValue` 接受 `#rgb` / `#rrggbb` 并规整为小写; `SetValue` 同值早退、异值重绘、空串清空到占位符; 程序化 `SetValue` 不触发 `OnChange`。
+  - 拖动: SV 按下拖出元素仍连续取色(`SetCapture`), 松手释放; 色相条拖出两端不折返(夹 `[0, w-1]`); 拖到纯黑后再开面板色相不丢(`lastSynced`)。
+  - 预设 / Hex: 点预设当前环切换、面板不关; Hex 输入有效 3 / 6 位应用并回调, 回写不触发二次回调(`syncing`), 非法输入不应用。
+  - 弹层: 下方起始 + 6、底部空间不足翻上方、夹进工作区; 点外部 / Esc(焦点回触发区)/ 宿主滚轮关闭; 开着时点触发区先关且不立刻重开; 面板内点击 / 拖动不关层。
+  - 禁用: `Enable(false)` 后点击不开层、`Open()` 无效、触发区 50% 预混(暗色不发亮灰)。
+  - 主题 / 焦点: 切主题触发区与正挂着的面板实时换色; Tab 可达触发区、Enter / Space 开合、focus-visible 环仅键盘焦点显示。
+- **批次 B 实测(待实现)**: 单测覆盖 `OnChangeComplete`(拖动多次 `OnChange` + 松手一次完成、预设点击 / Hex 有效变化各一次、`SetValue` 不触发、回调值 = `Value()`)、清除(× 显示条件、点 × 不展开弹层且焦点留触发区、`OnChange("")` → `OnClear` 顺序、`WithColorPickerClear(false)` 关闭、`SetValue("")` 不回调)、开合(`OnOpenChange(true)` 在显示前 / 时、`OnOpenChange(false)` 在 Esc / 失焦 / `Close` 后、`DefaultOpen` 首次自动展开一次、点触发区开关不双发)、尺寸 / 禁用(sm 28 色块 / 字号 / 图标 / 内边距与 Select sm 同口径、弹层几何不变、`SetDisabled` 不可点 / 不可开层 / `Disabled()` 一致)、Field(`Field.Attach` 必填校验空值报错、有值通过、字段禁用级联、invalid 不画红边同 Slider 口径); 实机 demo 表单5 对照示例(150% DPI, 亮 / 暗主题)。
+- **批次 C 实测(若做)**: 格式(HEX / RGB / HSB 输入解析与回显、格式切换回调、值恒 `#rrggbb`、非法输入不应用、锁定格式无下拉); 透明度(开启后棋盘格底透明度条 + 拖动 + 百分比输入、值与回调含 alpha、默认关等价 `disabledAlpha`); 预设分组(组标题 / 折叠 / `DefaultOpen` / 展开收起重算弹层高、与扁平预设二选一); 键盘(色相条 `←/→` 1° / `Home/End`、SV 方向键、预设 `←/→` + `Enter`、焦点环可见、Esc 还焦点); 定位(`Side` / `Align` / `SideOffset` 四向翻转与工作区夹取); 紧凑触发区(仅色块宽度 / 命中 / 占位符)。
+
+### 12.9 验收要点
+
+- 批次 A: 12.8 复核项全部通过且不回归现有 `ColorPicker` 行为; `go test ./...` / `go vet ./...` 全绿(无组件改动时也应保持全绿)。
+- 批次 B(待实现): `OnChangeComplete` / 清除 / `OnOpenChange` / `DefaultOpen` / `Size` / `Disabled` / `FieldValue` / `SetFieldState` 语义符合 12.2 与 12.8; demo 表单5 颜色选择器卡补对照示例(完成事件状态、清除钮、sm 尺寸、禁用 API、Field 必填); 单测补齐; `registry.json` 的 `color-picker` 闭包不变(若新增文件再补登)。
+- 批次 C(若做): 先拍板范围(尤其 alpha 值格式与是否做格式切换), 按 12.8 验证; 未做前不新增 API, 保持现有签名不变。
+- 边界口径: 渐变色 / Color 对象 / `panelRender` / `classNames` / `styles` / 语义 DOM / `children` 任意触发器 / `showText` 函数式文本 / hover 触发 / 箭头均不做(12.3), 结论与 12.2 一致。
+- 回归与分发: 只改 `colorpicker.go` / 单测与 demo 对照(无新增下发文件时 `registry.json` 闭包不变), 临时项目 `add color-picker` + `go build ./ui` 通过; 150% DPI 与暗色主题像素对照; 纯装饰元素无原生焦点框(见 DESIGN 210)。
 
 ## 附录、新组件记录模板
 
