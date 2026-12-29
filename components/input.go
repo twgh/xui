@@ -134,6 +134,9 @@ type Input struct {
 	// padY 是文本域形态的上下文字内边距(0 = 默认 6)。Textarea 用 8 对齐上游 textarea.tsx
 	// 的 py-2; 单行输入框的 7/5 与它无关。
 	padY int32
+	// padX 是单行输入框左右文字内边距覆盖(0 = 默认 inputPadX)。ColorPicker 的 RGB/HSB
+	// 三数值框较窄, 用小一点的留白让三位数字完整显示。
+	padX int32
 	// minRows / resize 只由 Textarea 读写(同 padY): minRows 是"至少显示几行"(按实际行高
 	// 换算最小高度), resize 打开右下角拖拽抓手。
 	minRows int32
@@ -187,6 +190,9 @@ type InputOption func(*Input)
 
 // WithPlaceholder 设置占位文本。
 func WithPlaceholder(s string) InputOption { return func(i *Input) { i.placeholder = s } }
+
+// withInputPadX 覆盖单行输入框的左右文字内边距(0 = 默认 inputPadX).
+func withInputPadX(px int32) InputOption { return func(i *Input) { i.padX = px } }
 
 // WithMultiline 启用多行(文本域)模式。
 func WithMultiline() InputOption { return func(i *Input) { i.multiline = true } }
@@ -580,8 +586,12 @@ func (i *Input) syncPadding() {
 		return
 	}
 	t := xui.Current()
+	padX := i.padX
+	if padX <= 0 {
+		padX = inputPadX
+	}
 
-	left := inputPadX
+	left := padX
 	if i.leadingIcon != "" {
 		left += inputIconSz + inputTextGap
 	}
@@ -614,7 +624,7 @@ func (i *Input) syncPadding() {
 		items = append(items, inputTextWidth(t, i.suffix, t.FontDefault.Size))
 	}
 
-	right := inputPadX
+	right := padX
 	if len(items) > 0 {
 		total := int32(0)
 		for k, w := range items {

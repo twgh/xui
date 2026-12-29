@@ -49,13 +49,14 @@ const (
 	colorPickerCompactW int32 = 64
 
 	// 输入行: 格式下拉钮 + 当前格式的输入框(1 个 hex 或 3 个数值框) + 透明度百分比输入.
-	colorPickerFmtBtnW  int32 = 44
-	colorPickerMenuW    int32 = 64
-	colorPickerMenuIH   int32 = 28
-	colorPickerMenuPad  int32 = 4
-	colorPickerAlphaIW  int32 = 68 // 透明度百分比输入框宽(要容得下 "100" + % 后缀与内边距)
-	colorPickerPreviewS int32 = 44 // 滑块区右侧当前颜色预览块边长
-	colorPickerPreviewG int32 = 10 // 滑块列与预览块间距
+	colorPickerFmtBtnW       int32 = 60 // 容得下 "RGB" + 间距 + chevron 与左右留白
+	colorPickerMenuW         int32 = 80 // 容得下 "RGB" + 右侧对勾与内边距
+	colorPickerMenuIH        int32 = 28
+	colorPickerMenuPad       int32 = 4
+	colorPickerAlphaIW       int32 = 68 // 透明度百分比输入框宽(要容得下 "100" + % 后缀与内边距)
+	colorPickerPreviewS      int32 = 44 // 滑块区右侧当前颜色预览块边长(色相 + 透明度两条轨道)
+	colorPickerPreviewSingle int32 = 28 // 只有色相条时的预览块边长(44 在单条滑块旁太抢眼)
+	colorPickerPreviewG      int32 = 10 // 滑块列与预览块间距
 
 	// 预设色分组: 组头高 24(chevron + 标题), 组间间距 4.
 	colorPickerGroupHdrH int32 = 24
@@ -955,14 +956,23 @@ func (c *ColorPicker) popupWidth() int32 {
 	return colorPickerPopupW
 }
 
+// previewSize 返回滑块行右侧预览块边长: 只有色相条时用 28(44 在单条滑块旁太抢眼),
+// 开启透明度后两条轨道并排用 44.
+func (c *ColorPicker) previewSize() int32 {
+	if c.alphaOn {
+		return colorPickerPreviewS
+	}
+	return colorPickerPreviewSingle
+}
+
 // sliderRowHeight 返回色相条 / 透明度条 + 右侧预览块这一行的高度。
 func (c *ColorPicker) sliderRowHeight() int32 {
 	colH := colorPickerHueBox
 	if c.alphaOn {
 		colH += colorPickerGap + colorPickerHueBox // 两条窄轨道竖排
 	}
-	if colH < colorPickerPreviewS {
-		colH = colorPickerPreviewS
+	if s := c.previewSize(); colH < s {
+		colH = s
 	}
 	return colH
 }
@@ -1190,7 +1200,8 @@ func (c *ColorPicker) build() {
 	}
 
 	// 当前颜色预览块: 纯展示(不参与焦点 / 点击)
-	pv := widget.NewElement(0, 0, 0, colorPickerPreviewS, srow.Handle)
+	pvS := c.previewSize()
+	pv := widget.NewElement(0, 0, 0, pvS, srow.Handle)
 	if pv == nil {
 		return
 	}
@@ -1200,8 +1211,8 @@ func (c *ColorPicker) build() {
 	pv.EnableDrawFocus(false)
 	pv.EnableSwitchFocus(false)
 	pv.EnableMouseThrough(true)
-	xui.ItemWidth(pv, colorPickerPreviewS)
-	xui.ItemHeight(pv, colorPickerPreviewS)
+	xui.ItemWidth(pv, pvS)
+	xui.ItemHeight(pv, pvS)
 	pv.AddEvent_Paint(c.onPaintPreview)
 	c.previewEle = pv
 
@@ -1326,7 +1337,7 @@ func (c *ColorPicker) rebuildInputs() {
 	case ColorFormatRGB:
 		for _, ph := range []string{"R", "G", "B"} {
 			idx := len(c.fmtInputs)
-			in := mk(ph, WithPlaceholder(ph))
+			in := mk(ph, WithPlaceholder(ph), withInputPadX(5))
 			if in != nil {
 				in.OnChange(func(text string) {
 					if !c.syncing {
@@ -1338,7 +1349,7 @@ func (c *ColorPicker) rebuildInputs() {
 	case ColorFormatHSB:
 		for _, ph := range []string{"H", "S", "B"} {
 			idx := len(c.fmtInputs)
-			in := mk(ph, WithPlaceholder(ph))
+			in := mk(ph, WithPlaceholder(ph), withInputPadX(5))
 			if in != nil {
 				in.OnChange(func(text string) {
 					if !c.syncing {
@@ -1704,16 +1715,16 @@ func (c *ColorPicker) onPaintFormatBtn(hEle int, hDraw int, pbHandled *bool) int
 	}
 	dy := textVDy(label)
 	trc := xc.RECTF{
-		Left:   float32(p.Rc.Left + 2),
+		Left:   float32(p.Rc.Left + 6),
 		Top:    float32(p.Rc.Top) - dy,
-		Right:  float32(p.Rc.Right - 14),
+		Right:  float32(p.Rc.Right - 18),
 		Bottom: float32(p.Rc.Bottom) - dy,
 	}
 	p.TextF(label, &trc, t.MutedForeground, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
 	icon := xc.RECT{
-		Left:   p.Rc.Right - 14,
+		Left:   p.Rc.Right - 16,
 		Top:    p.Rc.Top + (p.H()-12)/2,
-		Right:  p.Rc.Right - 2,
+		Right:  p.Rc.Right - 4,
 		Bottom: p.Rc.Top + (p.H()+12)/2,
 	}
 	p.Icon(icons.IconChevronDown, &icon, t.MutedForeground, 2)
@@ -2827,8 +2838,11 @@ func (c *ColorPicker) onPaintPreview(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	*pbHandled = true
 	t := xui.Current()
-	const radius int32 = 8
 	rc := p.Rc
+	radius := int32(8)
+	if rc.Right-rc.Left <= colorPickerPreviewSingle {
+		radius = 6 // 小预览块用更小的圆角, 比例才不显臃肿
+	}
 	swatch := t.Muted
 	hasColor := false
 	if c.value != "" {
@@ -2845,7 +2859,7 @@ func (c *ColorPicker) onPaintPreview(hEle int, hDraw int, pbHandled *bool) int {
 		p.FillRound(&rc, borderCol, radius)
 	}
 	if c.alphaOn && hasColor && c.alpha < 255 {
-		// 棋盘格内缩 3px: 四角落在色芯圆角(半径 10)内, 不会从圆角外露出来
+		// 棋盘格内缩 3px: 四角落在色芯圆角(半径 radius+2)内, 不会从圆角外露出来
 		inner := xc.RECT{Left: rc.Left + 3, Top: rc.Top + 3, Right: rc.Right - 3, Bottom: rc.Bottom - 3}
 		colorPickerCheckerRect(p, inner, 4, t.Background, t.Muted)
 		if !fillRoundRectSmooth(p, hEle, rc, float32(radius+2), swatch.WithAlpha(c.alpha)) {

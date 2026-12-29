@@ -397,13 +397,13 @@ func TestColorPickerPresetGroups(t *testing.T) {
 // TestColorPickerPopupGeometry 固定弹层尺寸(透明度行 / 分组折叠)与定位 / 紧凑 / 焦点选项装配.
 func TestColorPickerPopupGeometry(t *testing.T) {
 	c := &ColorPicker{width: colorPickerWidth, presets: append([]string(nil), colorPickerDefaultPresets...)}
-	// 宽 296; 高 = 24(内边距) + 156(SV) + 10 + 44(滑块行 = 预览块高) + 10 + 58(两行圆点) + 10 + 32(输入行)
-	if w, h := c.popupSize(); w != 296 || h != 344 {
-		t.Fatalf("默认 popupSize = %dx%d, want 296x344", w, h)
+	// 宽 296; 高 = 24(内边距) + 156(SV) + 10 + 28(单滑块行 = 小预览块高) + 10 + 58(两行圆点) + 10 + 32(输入行)
+	if w, h := c.popupSize(); w != 296 || h != 328 {
+		t.Fatalf("默认 popupSize = %dx%d, want 296x328", w, h)
 	}
 	c.alphaOn = true
-	// 滑块行左侧 = 色相 22 + 间距 10 + 透明度条 22 = 54, 高过预览块 44 → 行高 54
-	if _, h := c.popupSize(); h != 344+54-44 {
+	// 滑块行左侧 = 色相 22 + 间距 10 + 透明度条 22 = 54, 高过预览块 44 → 行高 54; 328 + 54 - 28 = 354
+	if _, h := c.popupSize(); h != 328+54-28 {
 		t.Fatalf("开启透明度 popupSize 高 = %d, want 354", h)
 	}
 	c.widthSet = true
