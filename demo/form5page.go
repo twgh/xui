@@ -222,20 +222,68 @@ func buildForm5Page(body *widget.LayoutEle) {
 	_, vCP := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "颜色选择器(ColorPicker)", vCP.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"SV 方块调饱和度/亮度(可拖出方块继续调), 色相条, 预设色, Hex 输入满 6 位才应用", vCP.Handle))
+		"SV 方块调饱和度/亮度(可拖出方块继续调), 色相条, 预设色, Hex 输入满 6 位才应用; 清除钮 / 完成事件 / sm / Field", vCP.Handle))
 
-	cp := ui.NewColorPicker(0, 0, 0, 0, vCP.Handle, ui.WithColorPickerValue("#3b82f6"))
+	cp := ui.NewColorPicker(0, 0, 0, 0, vCP.Handle,
+		ui.WithColorPickerValue("#3b82f6"), ui.WithColorPickerClear())
 	xui.ItemFill(cp)
 	cpState := ui.NewLabel(0, 0, 0, 0, "当前颜色: #3b82f6", vCP.Handle).SetMuted()
 	xui.ItemFill(cpState)
+	cpDone := ui.NewLabel(0, 0, 0, 0, "完成回调: (未触发)", vCP.Handle).SetMuted()
+	xui.ItemFill(cpDone)
 	cp.OnChange(func(hex string) {
-		cpState.SetText("当前颜色: " + hex).Redraw()
+		text := hex
+		if text == "" {
+			text = "(未选)"
+		}
+		cpState.SetText("当前颜色: " + text).Redraw()
+	})
+	cp.OnChangeComplete(func(hex string) {
+		cpDone.SetText("完成回调: " + hex).Redraw()
 	})
 
-	xui.ItemFill(hint(vCP.Handle, "禁用态与自定义预设"))
-	cpDis := ui.NewColorPicker(0, 0, 0, 0, vCP.Handle, ui.WithColorPickerValue("#22c55e"))
+	xui.ItemFill(hint(vCP.Handle, "sm 尺寸(WithColorPickerSize(SelectSizeSm)) + 清除钮"))
+	cpSm := ui.NewColorPicker(0, 0, 0, 0, vCP.Handle,
+		ui.WithColorPickerValue("#f97316"), ui.WithColorPickerSize(ui.SelectSizeSm), ui.WithColorPickerClear())
+	xui.ItemFill(cpSm)
+
+	xui.ItemFill(hint(vCP.Handle, "禁用态(WithColorPickerDisabled / SetDisabled)"))
+	cpDis := ui.NewColorPicker(0, 0, 0, 0, vCP.Handle,
+		ui.WithColorPickerValue("#22c55e"), ui.WithColorPickerDisabled())
 	xui.ItemFill(cpDis)
-	cpDis.Enable(false)
+	cpDisRow := xui.HStack(vCP.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	cpDisBtn := ui.NewButton(0, 0, 0, 0, "切换禁用", cpDisRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	cpDisBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		cpDis.SetDisabled(!cpDis.Disabled())
+		return 0
+	})
+
+	xui.ItemFill(hint(vCP.Handle, "Field 必填校验(FieldValue / SetFieldState 级联禁用)"))
+	fCP := ui.NewField(0, 0, 0, 0, vCP.Handle,
+		ui.WithFieldRequired(), ui.WithFieldRequiredMessage("请选择颜色"))
+	xui.ItemFill(fCP)
+	fCP.Label("主题色")
+	cpField := ui.NewColorPicker(0, 0, 0, 0, fCP.Handle, ui.WithColorPickerClear())
+	xui.ItemFill(cpField)
+	fCP.Attach(cpField)
+	cpErr := ui.NewFieldError(0, 0, 0, 0, fCP.Handle)
+	xui.ItemFill(cpErr)
+	fCP.AttachError(cpErr)
+	cpFieldState := ui.NewLabel(0, 0, 0, 0, "校验: (尚未校验)", vCP.Handle).SetMuted()
+	xui.ItemFill(cpFieldState)
+	cpValRow := xui.HStack(vCP.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	cpValBtn := ui.NewButton(0, 0, 0, 0, "校验必填", cpValRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	cpValBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if fCP.Validate() {
+			cpFieldState.SetText("校验: 通过(" + cpField.Value() + ")")
+		} else {
+			cpFieldState.SetText("校验: 未通过")
+		}
+		cpFieldState.Redraw()
+		return 0
+	})
 }
 
 // buildRadioChoiceCards 是 shadcn radio-group「选择卡片」示例: 三张套餐卡片, 整卡可点。

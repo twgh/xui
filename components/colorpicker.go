@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 
+	"github.com/twgh/xcgui/app"
+	"github.com/twgh/xcgui/wapi"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
@@ -35,7 +37,18 @@ const (
 	// colorPickerPresetPad 是预设色行上下留白: 选中环画在圆点外 4px 处,
 	// 不留这圈空白, 环的上下就被元素矩形裁掉(只剩左右两段弧)。
 	colorPickerPresetPad int32 = 5
-	colorPickerHexH    int32 = 32
+	colorPickerHexH      int32 = 32
+)
+
+// 触发区清除钮(幽灵图标钮)的几何, 口径同 DatePicker / TimePicker: 32 高用 24,
+// sm 28 高缩到 20, 靠左贴边距 6 —— 正好盖住 16×16 色块的位置(色块在 10..26)。
+const (
+	colorPickerBtnEdge   int32 = 6
+	colorPickerBtnMax    int32 = 24
+	colorPickerBtnMin    int32 = 16
+	colorPickerBtnRadius int32 = 5
+	// colorPickerHoverClear 是清除钮的 hover 过渡键(同元素上的 xui.Hover 用 0 号键).
+	colorPickerHoverClear int32 = 900
 )
 
 // colorPickerDefaultPresets 是内置预设色: 黑/白 + 六种主色 + 两种辅助色(与 shadcn 常见色板一致)。
@@ -55,6 +68,12 @@ func WithColorPickerValue(hex string) ColorPickerOption {
 // WithColorPickerOnChange 颜色变化回调(拖动时每次都回调, 松手不额外回调)。
 func WithColorPickerOnChange(fn func(hex string)) ColorPickerOption {
 	return func(c *ColorPicker) { c.onChange = fn }
+}
+
+// WithColorPickerOnChangeComplete 颜色变更完成回调: 拖动松手、点预设色、Hex 输入
+// 有效变化时各回调一次(拖动过程中只走 OnChange).
+func WithColorPickerOnChangeComplete(fn func(hex string)) ColorPickerOption {
+	return func(c *ColorPicker) { c.onComplete = fn }
 }
 
 // WithColorPickerWidth 触发区宽度(默认 232, 弹层同宽)。
@@ -86,6 +105,40 @@ func WithColorPickerPresets(list []string) ColorPickerOption {
 	}
 }
 
+// WithColorPickerClear 设置触发区清除钮(对应 antd allowClear, 默认关).
+// 不传参默认开启, 显式传 false 关闭: 有值且悬停 / 键盘聚焦 / 弹层打开时色块处显示 ×,
+// 点击清空且不展开弹层, 依次回调 OnChange("") 与 OnClear.
+func WithColorPickerClear(on ...bool) ColorPickerOption {
+	return func(c *ColorPicker) {
+		if len(on) == 0 {
+			c.clear = true
+			return
+		}
+		c.clear = on[0]
+	}
+}
+
+// WithColorPickerOnOpenChange 注册弹层开合回调(打开为 true; ESC / 失焦 / 主动关闭为 false).
+func WithColorPickerOnOpenChange(fn func(open bool)) ColorPickerOption {
+	return func(c *ColorPicker) { c.onOpen = fn }
+}
+
+// WithColorPickerDefaultOpen 初始即展开弹层(只展开一次).
+func WithColorPickerDefaultOpen() ColorPickerOption {
+	return func(c *ColorPicker) { c.defaultOpen = true }
+}
+
+// WithColorPickerSize 设置尺寸档: default 32 / sm 28(同 Select / DatePicker / TimePicker 口径,
+// 不做 large; 弹层几何不随尺寸变).
+func WithColorPickerSize(s SelectSize) ColorPickerOption {
+	return func(c *ColorPicker) { c.size = s }
+}
+
+// WithColorPickerDisabled 设置整控件禁用.
+func WithColorPickerDisabled() ColorPickerOption {
+	return func(c *ColorPicker) { c.disabled = true }
+}
+
 // ColorPicker 颜色选择器。
 type ColorPicker struct {
 	*widget.Button
@@ -94,21 +147,33 @@ type ColorPicker struct {
 	built bool
 
 	value       string
-	lastSynced  string // 上次由 value 反推 HSV 时的值, 避免重复 Open 把拖动得到的精度冲掉
+	lastSynced  string  // 上次由 value 反推 HSV 时的值, 避免重复 Open 把拖动得到的精度冲掉
 	h, s, v     float64 // 色相 0~360, 饱和度/亮度 0~1
 	width       int32
 	placeholder string
 	presets     []string
 	onChange    func(string)
+	onComplete  func(string)
+	onClear     func()
+	onOpen      func(bool)
 	syncing     bool // 回写 Hex 输入框时置位, 避免 Edit_Changed 再把半成品解析成颜色
+
+	size        SelectSize
+	clear       bool // 触发区清除钮(WithColorPickerClear 开启)
+	disabled    bool
+	defaultOpen bool
+
+	hoverClear  bool // 光标落在清除钮上(驱动悬停底色与显隐)
+	pointerDown bool // 本次 BnClick 来自鼠标按下(区分键盘 Enter / Space)
 
 	svEle     *widget.Element
 	hueEle    *widget.Element
 	presetEle *widget.Element
 	hexInput  *Input
 
-	dragSV  bool
-	dragHue bool
+	dragSV      bool
+	dragHue     bool
+	dragChanged bool // 本次拖动改过色(松手时决定是否回调 OnChangeComplete)
 }
 
 // NewColorPicker 创建颜色选择器。
@@ -128,7 +193,11 @@ func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) 
 		c.placeholder = "选择颜色"
 	}
 	if cy <= 0 {
-		cy = 32
+		if c.size == SelectSizeSm {
+			cy = 28
+		} else {
+			cy = 32
+		}
 	}
 	btn := widget.NewButton(x, y, cx, cy, "", hParent)
 	if btn == nil {
@@ -141,14 +210,42 @@ func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) 
 	btn.EnableBkTransparent(true)
 	btn.SetTextColor(0) // 文字自绘
 	btn.AddEvent_Paint(c.onPaintTrigger)
+	btn.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		// 标记这次点击来自鼠标: 键盘 Enter / Space 同样走 BnClick, 不能按光标位置误判成点清除钮.
+		c.pointerDown = true
+		return 0
+	})
+	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		hit := c.clear && c.value != "" && c.inClearRect()
+		if hit != c.hoverClear {
+			c.hoverClear = hit
+			c.Redraw(false)
+		}
+		return 0
+	})
+	btn.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+		c.pointerDown = false // 按下后拖出元素松开不会触发 BnClick, 这里复位
+		if c.hoverClear {
+			c.hoverClear = false
+			c.Redraw(false)
+		}
+		return 0
+	})
 	// 用 BnClick 而不是 LButtonUp: 触发区是原生 Button, 点击语义由它自己判定(按下又抬在同一
 	// 元素上); 键盘 Enter/Space 也会走这里。LButtonUp 在 Button 上收不到 —— 按钮内部已经把
 	// 按下/抬起消化成 BnClick, 表现为"点了没反应"。
 	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
-		if !c.IsEnable() {
+		if !c.IsEnable() || c.disabled {
 			return 0
 		}
+		mouse := c.pointerDown
+		c.pointerDown = false
 		xui.NotePointerPress()
+		// 清除钮优先: 命中后只清值不展开弹层(键盘激活不看光标位置).
+		if mouse && c.clear && c.value != "" && c.inClearRect() {
+			c.clearByUser()
+			return 0
+		}
 		// 弹层开着时点触发区: 弹层先因失焦关闭(记进了 lastClose), 这里不再重开(同 Select)
 		if c.panel != nil && (c.panel.IsOpen() || c.panel.RecentlyClosed()) {
 			return 0
@@ -165,6 +262,16 @@ func NewColorPicker(x, y, cx, cy int32, hParent int, opts ...ColorPickerOption) 
 	})
 	c.syncFromValue()
 	xui.AttachWindow(btn.Handle)
+	if c.disabled {
+		c.SetDisabled(true)
+	}
+	if c.defaultOpen {
+		app.AfterFunc(0, func() {
+			if c.Button != nil && xc.XC_IsHXCGUI(c.Handle, xcc.XC_ELE) {
+				c.Open()
+			}
+		})
+	}
 	return c
 }
 
@@ -201,9 +308,81 @@ func (c *ColorPicker) OnChange(fn func(hex string)) *ColorPicker {
 	return c
 }
 
+// OnChangeComplete 追加颜色变更完成回调(拖动松手 / 预设点击 / Hex 有效变化时一次).
+func (c *ColorPicker) OnChangeComplete(fn func(hex string)) *ColorPicker {
+	if c != nil && fn != nil {
+		c.onComplete = fn
+	}
+	return c
+}
+
+// OnClear 注册清空回调(点触发区清除钮时触发).
+func (c *ColorPicker) OnClear(fn func()) *ColorPicker {
+	if c != nil {
+		c.onClear = fn
+	}
+	return c
+}
+
+// OnOpenChange 注册弹层开合回调(打开为 true; ESC / 失焦 / 主动关闭为 false).
+func (c *ColorPicker) OnOpenChange(fn func(open bool)) *ColorPicker {
+	if c != nil {
+		c.onOpen = fn
+	}
+	return c
+}
+
+// SetDisabled 禁用 / 启用整个取色器(开着时一并关闭弹层); 禁用后不可点、不可聚焦.
+func (c *ColorPicker) SetDisabled(v bool) *ColorPicker {
+	if c == nil {
+		return nil
+	}
+	c.disabled = v
+	if c.Button != nil {
+		c.Enable(!v)
+		c.EnableFocus(!v)
+		c.EnableSwitchFocus(!v)
+	}
+	if v && c.panel != nil && c.panel.IsOpen() {
+		c.panel.Hide()
+	}
+	if c.Button != nil {
+		c.Redraw(false)
+	}
+	return c
+}
+
+// Disabled 报告是否处于禁用态(含外部经 Enable(false) 禁用).
+func (c *ColorPicker) Disabled() bool {
+	if c == nil {
+		return false
+	}
+	if c.disabled {
+		return true
+	}
+	return c.Button != nil && !c.IsEnable()
+}
+
+// FieldValue 实现 FieldValueProvider: 返回当前颜色 "#rrggbb", 未选为空串.
+func (c *ColorPicker) FieldValue() string {
+	if c == nil {
+		return ""
+	}
+	return c.value
+}
+
+// SetFieldState 实现 FieldControl: 由 Field 级联校验失败 / 禁用态.
+// 取色器没有校验失败红态(antd ColorPicker 无 status), 只级联禁用(同 Slider 口径).
+func (c *ColorPicker) SetFieldState(_, disabled bool) {
+	c.SetDisabled(disabled)
+}
+
+// FieldDisabled 实现 FieldControl.
+func (c *ColorPicker) FieldDisabled() bool { return c == nil || c.Disabled() }
+
 // Open 打开弹层。
 func (c *ColorPicker) Open() *ColorPicker {
-	if c == nil || !c.IsEnable() || (c.panel != nil && c.panel.IsOpen()) {
+	if c == nil || c.Button == nil || c.disabled || !c.IsEnable() || (c.panel != nil && c.panel.IsOpen()) {
 		return c
 	}
 	if !c.built {
@@ -218,6 +397,9 @@ func (c *ColorPicker) Open() *ColorPicker {
 	c.redrawAll()
 	x, y := c.popupPos()
 	c.panel.ShowAt(c.Handle, x, y)
+	if c.panel.IsOpen() && c.onOpen != nil {
+		c.onOpen(true)
+	}
 	return c
 }
 
@@ -251,6 +433,120 @@ func normalizeHex(s string) string {
 		return ""
 	}
 	return c.String()
+}
+
+// ===== 清除 =====
+
+// colorPickerButtonSize 返回触发区内嵌钮(清除钮)的边长: 32 高用 24, sm 28 高缩到 20,
+// 上下各留 4px(环带 3px + 1px 余量, 同 DatePicker).
+func colorPickerButtonSize(h int32) int32 {
+	sz := h - 8
+	if sz > colorPickerBtnMax {
+		sz = colorPickerBtnMax
+	}
+	if sz < colorPickerBtnMin {
+		sz = colorPickerBtnMin
+	}
+	return sz
+}
+
+// colorPickerClearRect 算清除钮在触发区内的矩形(视觉与命中共用): 靠左贴边距 6, 垂直居中,
+// 正好盖住 16×16 色块的位置.
+func colorPickerClearRect(w, h int32) xc.RECT {
+	sz := colorPickerButtonSize(h)
+	top := (h - sz) / 2
+	return xc.RECT{Left: colorPickerBtnEdge, Top: top, Right: colorPickerBtnEdge + sz, Bottom: top + sz}
+}
+
+// clearButtonRect 返回触发区清除钮的矩形.
+func (c *ColorPicker) clearButtonRect() xc.RECT {
+	return colorPickerClearRect(c.GetWidth(), c.GetHeight())
+}
+
+// inClearRect 报告光标当前是否落在清除钮命中区内.
+// 不用 BnClick 的坐标(它没有坐标参数), 用物理光标换算成元素逻辑坐标(同 Tabs / Sidebar 口径).
+func (c *ColorPicker) inClearRect() bool {
+	x, y, ok := colorPickerCursorLocal(c.Handle)
+	if !ok {
+		return false
+	}
+	rc := c.clearButtonRect()
+	return x >= rc.Left && x < rc.Right && y >= rc.Top && y < rc.Bottom
+}
+
+// colorPickerCursorLocal 把物理光标位置换算成元素内逻辑坐标:
+// 光标(物理屏幕) − 元素窗口客户区在屏幕上的原点(物理) − 元素物理矩形, 再除以 DPI.
+func colorPickerCursorLocal(hEle int) (int32, int32, bool) {
+	hwnd := xc.XWidget_GetHWND(hEle)
+	if hwnd == 0 {
+		return 0, 0, false
+	}
+	var cursor wapi.POINT
+	if !wapi.GetCursorPos(&cursor) {
+		return 0, 0, false
+	}
+	var origin wapi.POINT
+	if !wapi.ClientToScreen(hwnd, &origin) {
+		return 0, 0, false
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRectDPI(hEle, &rc)
+	scale := 1.0
+	if hw := xui.HostWindowOf(hEle); hw != 0 {
+		if dpi := xc.XWnd_GetDPI(hw); dpi > 0 {
+			scale = float64(dpi) / 96
+		}
+	}
+	x := float64(cursor.X-origin.X-rc.Left) / scale
+	y := float64(cursor.Y-origin.Y-rc.Top) / scale
+	return int32(x), int32(y), true
+}
+
+// clearByUser 是用户点触发区清除钮的动作: 清空但不展开弹层, 焦点留在触发区,
+// 依次回调 OnChange("") 与 OnClear.
+func (c *ColorPicker) clearByUser() {
+	if c == nil || c.value == "" {
+		return
+	}
+	c.value = ""
+	c.lastSynced = ""
+	c.hoverClear = false
+	c.dragChanged = false
+	c.syncFromValue()
+	c.syncHexInput()
+	if c.panel != nil && c.panel.IsOpen() {
+		c.panel.Hide()
+	}
+	xui.NotePointerPress()
+	if c.Button != nil {
+		c.SetFocus()
+		c.Redraw(false)
+	}
+	c.emitChange()
+	if c.onClear != nil {
+		c.onClear()
+	}
+}
+
+// paintClearButton 画清除钮: 幽灵图标钮, 悬停底色同 DatePicker / TimePicker 清除钮.
+func (c *ColorPicker) paintClearButton(p *xui.Painter, t *xui.Theme, hEle int, rc xc.RECT) {
+	hv := xui.HoverItem(hEle, colorPickerHoverClear, c.hoverClear)
+	if hv > 0 {
+		hover := t.Muted
+		if t.IsDark() {
+			hover = t.Muted.ScaleAlpha(0.5) // dark:hover:bg-muted/50(ghost 按钮)
+		}
+		p.FillRound(&rc, hover.ScaleAlpha(hv), colorPickerBtnRadius)
+	}
+	col := xui.Fade(t.MutedForeground, t.Foreground, hv)
+	const gs = int32(14)
+	ir := xc.RECT{
+		Left:   rc.Left + (rc.Right-rc.Left-gs)/2,
+		Top:    rc.Top + (rc.Bottom-rc.Top-gs)/2,
+		Right:  rc.Left + (rc.Right-rc.Left+gs)/2,
+		Bottom: rc.Top + (rc.Bottom-rc.Top+gs)/2,
+	}
+	p.Icon(icons.IconX, &ir, col, 2)
 }
 
 // syncFromValue 由 value 反推 HSV; 空值时用主题主色作为面板起点(不改 value)。
@@ -312,6 +608,14 @@ func (c *ColorPicker) build() {
 	panel.OnEsc = func() { c.SetFocus() }
 	panel.OnHide = func() {
 		c.dragSV, c.dragHue = false, false
+		c.dragChanged = false
+		c.hoverClear = false
+		if c.Button != nil {
+			c.Redraw(false)
+		}
+		if c.onOpen != nil {
+			c.onOpen(false)
+		}
 	}
 	content := panel.LayoutContent(colorPickerPad, colorPickerGap)
 	if content == nil {
@@ -391,6 +695,7 @@ func (c *ColorPicker) build() {
 		c.syncFromValue()
 		c.redrawAll()
 		c.emitChange()
+		c.emitComplete()
 	})
 	c.hexInput = in
 	c.syncHexInput()
@@ -440,6 +745,21 @@ func (c *ColorPicker) emitChange() {
 	}
 }
 
+// emitComplete 触发颜色变更完成回调。
+func (c *ColorPicker) emitComplete() {
+	if c.onComplete != nil {
+		c.onComplete(c.value)
+	}
+}
+
+// endDrag 在拖动松手时收尾: 本次拖动改过色才回调一次 OnChangeComplete。
+func (c *ColorPicker) endDrag() {
+	if c.dragChanged {
+		c.dragChanged = false
+		c.emitComplete()
+	}
+}
+
 // setHSV 应用新的 HSV(夹取到合法区间), 更新 value/输入框并回调。
 func (c *ColorPicker) setHSV(h, s, v float64, fire bool) {
 	h = math.Mod(h, 360)
@@ -447,11 +767,16 @@ func (c *ColorPicker) setHSV(h, s, v float64, fire bool) {
 		h += 360
 	}
 	c.h, c.s, c.v = h, clamp01(s), clamp01(v)
-	c.value = hsvToColor(c.h, c.s, c.v).String()
+	nv := hsvToColor(c.h, c.s, c.v).String()
+	changed := nv != c.value
+	c.value = nv
 	c.lastSynced = c.value
 	c.syncHexInput()
 	c.redrawAll()
 	if fire {
+		if changed {
+			c.dragChanged = true
+		}
 		c.emitChange()
 	}
 }
@@ -493,6 +818,7 @@ func (c *ColorPicker) onSVUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *boo
 	if c.dragSV {
 		c.dragSV = false
 		xc.XEle_SetCapture(hEle, false)
+		c.endDrag()
 	}
 	return 0
 }
@@ -533,6 +859,7 @@ func (c *ColorPicker) onHueUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bo
 	if c.dragHue {
 		c.dragHue = false
 		xc.XEle_SetCapture(hEle, false)
+		c.endDrag()
 	}
 	return 0
 }
@@ -563,6 +890,7 @@ func (c *ColorPicker) onPresetUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled 
 	c.syncHexInput()
 	c.redrawAll()
 	c.emitChange()
+	c.emitComplete()
 	return 0
 }
 
@@ -597,7 +925,7 @@ func (c *ColorPicker) presetAt(x, y int32) int {
 
 // ===== 绘制 =====
 
-// onPaintTrigger 触发区: 圆角底 + 16×16 色块 + hex 文本 + chevron。
+// onPaintTrigger 触发区: 圆角底 + 16×16 色块(或清除钮 ×) + hex 文本 + chevron。
 func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -613,7 +941,16 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 		// 用 WithAlpha 覆盖会把暗色的"白 15%"拉成亮灰(见 DESIGN 第八节 61)。
 		border = t.Input.ScaleAlpha(0.5)
 	}
-	corners := xui.UniformCorners(t.RadiusLg())
+	radius := t.RadiusLg()
+	if c.size == SelectSizeSm {
+		// sm 档圆角 min(--radius-md, 10px), 与 Select / DatePicker / TimePicker 同口径
+		if md := t.RadiusMd(); md < 10 {
+			radius = md
+		} else {
+			radius = 10
+		}
+	}
+	corners := xui.UniformCorners(radius)
 	switch {
 	case st.Focused && !st.Disabled && xui.FocusedByKeyboard():
 		p.FocusFrameCorners(t.Ring, bg, corners)
@@ -626,21 +963,29 @@ func (c *ColorPicker) onPaintTrigger(hEle int, hDraw int, pbHandled *bool) int {
 		p.StrokeRoundCorners(&p.Rc, border, corners, 1)
 	}
 
+	// 清除钮: 有值且悬停 / 键盘聚焦 / 弹层打开 / 光标压在 × 上时, 占住色块的位置
+	// (对应 antd allowClear 的 × 替换色块).
+	focused := st.Focused && !st.Disabled && xui.FocusedByKeyboard()
+	showClear := c.clear && c.value != "" && !st.Disabled && (st.Hover || focused || c.IsOpen() || c.hoverClear)
 	x := p.Rc.Left + 10 // pl-2.5
-	// 色块: 未选过用 muted 底, 免得占位状态下画出一块黑
-	sw := xc.RECT{
-		Left:   x,
-		Top:    p.Rc.Top + (p.H()-16)/2,
-		Right:  x + 16,
-		Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+	if showClear {
+		c.paintClearButton(p, t, hEle, c.clearButtonRect())
+	} else {
+		// 色块: 未选过用 muted 底, 免得占位状态下画出一块黑
+		sw := xc.RECT{
+			Left:   x,
+			Top:    p.Rc.Top + (p.H()-16)/2,
+			Right:  x + 16,
+			Bottom: p.Rc.Top + (p.H()-16)/2 + 16,
+		}
+		swatch := t.Muted
+		if c.value != "" {
+			swatch = xui.Hex(c.value)
+		}
+		p.FillRound(&sw, swatch, 4)
+		p.StrokeRound(&sw, t.Border, 4, 1)
 	}
-	swatch := t.Muted
-	if c.value != "" {
-		swatch = xui.Hex(c.value)
-	}
-	p.FillRound(&sw, swatch, 4)
-	p.StrokeRound(&sw, t.Border, 4, 1)
-	x = sw.Right + 8
+	x += 16 + 8 // 色块 16 + 间距 8; 显示清除钮时文本位置不跳
 
 	fore := t.Foreground
 	text := c.value

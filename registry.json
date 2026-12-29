@@ -16,7 +16,7 @@
       "deps": []
     },
     "color-picker": {
-      "files": ["colorpicker.go", "popup.go", "input.go", "scrollbar.go", "group.go", "textopt.go", "filedialog.go"],
+      "files": ["colorpicker.go", "select_model.go", "popup.go", "input.go", "scrollbar.go", "group.go", "textopt.go", "filedialog.go"],
       "deps": []
     },
     "file-dialog": {
