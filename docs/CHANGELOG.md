@@ -5,6 +5,14 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Tabs 台账批次 C 落地: 可关闭 / 可新增页签 + 动态条目 + demo 导航2 对照示例(2026-12-29)**:
+  - **新增 API**: `WithTabsClosable(on ...bool)` / `WithTabsAddable(on ...bool)` 组级开关; `TabsItem.Closable *bool`(nil 跟随组级, true / false 单标签覆盖); `Tabs.OnTabClose(func(index) bool)` 可否决; `Tabs.OnTabAdd(func())`(+ 钮触发); `AddTab(item TabsItem, value ...string) int32` / `RemoveTab(index)` / `SetItems(items)` 动态条目; `TabsItem` 文字加 `nowrap` + 省略号(shadcn `whitespace-nowrap`).
+  - **关闭交互**: 标签内右侧 20×20 命中区画 14px 固定 lucide `x`(颜色随标签文字, 悬停 `bg-accent` 圆角底; 禁用项不响应), 命中判定用光标物理坐标到元素逻辑坐标换算(同 `Sidebar.cursorInAction`, 见 DESIGN 157/158); 点 × 只关该项不切换、不触发 `OnTabClick`; 关闭当前项回退右邻(末尾回退左邻), 关空 `Active()=-1` 且值回调空串、列表保留 + 钮; 关前面的项选中下标前移并通知新下标 / 同值, 关后面的项不通知; 程序化 `RemoveTab` 不经过 `OnTabClose`.
+  - **新增交互**: 列表末尾 24×24 幽灵 `+` 钮(16px lucide `plus`, 悬停 `bg-accent`), 独立原生 Button 作 Tab 站点(Tab 可聚焦, Enter 原生触发, Space 用 KeyDown 补齐, 焦点环带 + 内描边); `OnTabAdd` 回调里调 `AddTab` 追加并按需 `SetActive`; 外部触发器直接调 `AddTab` 即可.
+  - **动态重排**: 按钮槽位与下标绑定复用(删条目隐藏尾部冗槽, 不在点击回调里销毁自身); 增删后重算等宽 / 纵向高度 / 换行行数(换行下 `+` 优先末行空位, 放不下另起一行)并同步布局项高度 + 通知祖先重排; `values` 同步增删, `panels` 绑定随下标前移、被移除项面板隐藏解绑; 指示条过渡在重建时作废旧序号、按当前选中标签重新落位.
+  - **demo / 台账**: demo 导航2「标签页」卡新增「可关闭 / 可新增」对照示例(概览固定不可关, 详情 / 日志带 ×, 末尾 +, 状态 Label); [ANTD-AUDIT.md](ANTD-AUDIT.md) 组件清单第 10 项 → 已落地, 第十一节 TAB13 / TAB14 与 11.1 / 11.3–11.9 同步(批次 A / B / C 全部落地).
+  - **验收**: 新增 `TestTabsLayoutAddable` / `TestTabsCloseGeometryAndOverride` / `TestTabsDynamicItems` / `TestTabsCloseCallback` / `TestTabsPanelShift`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add tabs` + `go build ./ui` 通过; demo 150% DPI 亮 / 暗主题实机点验: 点非当前项 × 只关不切换、点当前项 × 回退左邻更新状态、宽度随数量重算、+ 鼠标点击与 Tab 聚焦后 Enter / Space 均新增并选中、× 悬停底色与 + 焦点环带正常.
+
 - ✅ **antd Tabs 台账批次 B 落地: `OnTabClick` 点击回调 + demo 导航2 对照示例(2026-12-29)**:
   - **新增 API**: `Tabs.OnTabClick(func(index int32)) *Tabs`(nil 安全, 传 nil 清空); 每次点击可用标签都回调(含重复点击当前选中项), 与只在选中值变化时触发的 `OnChange` / `OnValueChange` 区分; 禁用项 / 越界不触发, 程序化 `SetActive` / `SetActiveValue` 不触发.
   - **顺序**: 点击路径先 `handleTabClick`(判定 + 回调 `OnTabClick`) 再聚焦与 `setActive`; 点击同时导致切换时 `OnTabClick` 先于 `OnChange` / `OnValueChange`, 切换被 `OnValueChangeVeto` 否决时点击回调仍已发生.

@@ -4,11 +4,13 @@ import (
 	"time"
 
 	"github.com/twgh/xcgui/app"
+	"github.com/twgh/xcgui/wapi"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/window"
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
+	"github.com/twgh/xui/icons"
 )
 
 // TabsOrientation 标签栏取向, 对应 shadcn tabs.tsx 的 orientation。
@@ -54,6 +56,15 @@ const (
 	// 可用宽装不下时按"行数最少、每行数量均衡"换行, 不去压窄标签。
 	tabsWrapMinW int32 = 72
 	tabsRowGap   int32 = 4
+
+	// 可关闭标签的关闭钮: 标签内右侧 20×20 命中区(距右缘 3px, 垂直居中), 画 14px lucide x。
+	tabsCloseIcon  int32 = 14
+	tabsCloseHit   int32 = 20
+	tabsCloseInset int32 = 3
+
+	// 可新增标签的 + 钮: 列表末尾的 24×24 幽灵按钮, 与最后一枚标签留 4px。
+	tabsAddSize int32 = 24
+	tabsAddGap  int32 = 4
 )
 
 // TabsItem 是单个标签的内容与状态, 对应 TabsTrigger 的 children 与 disabled。
@@ -61,6 +72,7 @@ type TabsItem struct {
 	Text     string // 标签文字
 	Icon     string // 行内前置图标(path 或整段 SVG, 用法同 xui.Painter.Icon); 空 = 纯文字
 	Disabled bool   // 单个标签禁用(disabled:opacity-50; 不可点击、不被方向键选中)
+	Closable *bool  // 是否显示关闭钮: nil 跟随 WithTabsClosable; true / false 可单标签覆盖
 }
 
 // Tabs 自绘标签栏(等价 shadcn 的 Tabs + TabsList + TabsTrigger)。
@@ -81,7 +93,7 @@ type TabsItem struct {
 // 注意: 标签内容是面板 —— 用 BindPanel 交给组件显隐, 或自己用 OnChange 切换。
 type Tabs struct {
 	*widget.Element
-	list  []*widget.Button
+	list  []*widget.Button // 槽位与下标一一对应; 删条目只隐藏尾部多余按钮, 复用槽位避免在点击回调里销毁自身
 	items []TabsItem
 
 	active   int32
@@ -90,6 +102,13 @@ type Tabs struct {
 	manual   bool
 	vertical bool
 	wrap     bool
+	baseW    int32 // 构造时列表宽(非换行模式下标签等分按它算, 不随元素拉伸重排)
+
+	closable   bool
+	addable    bool
+	addBtn     *widget.Button
+	addFocus   bool
+	hoverClose int32 // 光标正悬停其关闭钮的标签下标, -1 = 无
 
 	values   []string
 	panels   map[int32]int // 标签索引 -> 面板元素句柄
@@ -102,6 +121,8 @@ type Tabs struct {
 	cb      func(index int32)
 	vcb     func(value string)
 	clickCb func(index int32)         // 点击可用标签(含当前项)回调, 与只报值变化的 cb 区分
+	closeCb func(index int32) bool    // 关闭钮点击前回调, 返回 false 保留标签
+	addCb   func()                    // + 钮激活回调
 	vetoes  []func(value string) bool // 可否决的切换, 返回 false 即取消这次切换
 
 	// 换行模式的状态: 上一次宽度(尺寸事件节流)与延迟重排标记。
@@ -160,6 +181,27 @@ func WithTabsValues(values ...string) TabsOption {
 // 纵向标签忽略该选项。
 func WithTabsWrap() TabsOption { return func(t *Tabs) { t.wrap = true } }
 
+// WithTabsClosable 让所有标签默认显示关闭钮(对应 antd editable-card 的 closable 默认开);
+// 传 false 关闭。单标签可用 TabsItem.Closable 单独覆盖(true 强制显示 / false 强制隐藏)。
+// 点关闭钮只移除该标签不切换选中; 关当前项自动回退相邻项(右优先, 末尾回退左)。
+func WithTabsClosable(on ...bool) TabsOption {
+	v := true
+	if len(on) > 0 {
+		v = on[0]
+	}
+	return func(t *Tabs) { t.closable = v }
+}
+
+// WithTabsAddable 在列表末尾显示新增钮(+), 点击或键盘激活时触发 OnTabAdd;
+// 传 false 隐藏。外部自定义新增触发器不必开它 —— 直接调用 AddTab 即可。
+func WithTabsAddable(on ...bool) TabsOption {
+	v := true
+	if len(on) > 0 {
+		v = on[0]
+	}
+	return func(t *Tabs) { t.addable = v }
+}
+
 // NewTabs 创建标签栏。cx 是列表宽度: 横向时标签等宽平分, 纵向时是标签宽度(高度自适应为 n 行)。
 // 开启 WithTabsWrap 后, 横向列表按布局给的实际宽度换行, cx 只作为首帧宽度。
 func NewTabs(x, y, cx int32, hParent int, labels []string, opts ...TabsOption) *Tabs {
@@ -172,7 +214,7 @@ func NewTabs(x, y, cx int32, hParent int, labels []string, opts ...TabsOption) *
 
 // NewTabsItems 创建带图标/禁用状态的标签栏(等价 NewTabs, 但每个标签是一个 TabsItem)。
 func NewTabsItems(x, y, cx int32, hParent int, items []TabsItem, opts ...TabsOption) *Tabs {
-	tb := &Tabs{items: append([]TabsItem(nil), items...)}
+	tb := &Tabs{items: append([]TabsItem(nil), items...), active: 0, focus: 0, hoverClose: -1}
 	for _, o := range opts { // 先应用配置: 取向决定列表尺寸
 		o(tb)
 	}
@@ -181,17 +223,18 @@ func NewTabsItems(x, y, cx int32, hParent int, items []TabsItem, opts ...TabsOpt
 			tb.items[i].Disabled = true
 		}
 	}
-	count := int32(len(tb.items))
-	if count <= 0 {
-		count = 1
-	}
-	cy := tabsH
-	if tb.vertical {
-		cy = int32(len(tb.items))*tabsVTabH + tabsPad*2
-	}
 	if cx <= 0 {
 		cx = tabsVTabH * 8
 	}
+	tb.baseW = cx
+	if tb.active < -1 || (len(tb.items) > 0 && tb.active >= int32(len(tb.items))) {
+		tb.active = 0 // 越界收回 0(与旧实现一致); 空列表在 rebuildTabs 里归一为 -1
+	}
+	if len(tb.items) == 0 {
+		tb.active = -1
+	}
+	tb.focus = tb.active
+	_, _, _, cy := tabsLayout(cx, len(tb.items), tb.tabGap(), tb.vertical, tb.wrap, tb.addable)
 
 	el := widget.NewElement(x, y, cx, cy, hParent)
 	if el == nil {
@@ -202,7 +245,8 @@ func NewTabsItems(x, y, cx int32, hParent int, items []TabsItem, opts ...TabsOpt
 	el.EnableDrawBorder(false)
 	el.AddEvent_Paint(tb.onPaintList)
 	// 整块列表是一个 Tab 站点(radix 的 roving focus): 标签自己不再是 Tab 站点,
-	// 进入列表后用方向键在标签间移动(见 installKeys)。
+	// 进入列表后用方向键在标签间移动(见 installKeys); + 钮是独立的原生 Button,
+	// 原生控件天然进 Tab 链, 不需要登记为自绘 Tab 站点。
 	el.EnableFocus(true)
 	el.EnableSwitchFocus(true)
 	el.EnableDrawFocus(false)
@@ -228,53 +272,9 @@ func NewTabsItems(x, y, cx int32, hParent int, items []TabsItem, opts ...TabsOpt
 		return 0
 	})
 
-	tabW := tb.tabWidth(cx, count)
-	for i := range tb.items {
-		idx := int32(i)
-		var bx, by, bw, bh int32
-		if tb.vertical {
-			bx, by = tabsPad, tabsPad+idx*tabsVTabH
-			bw, bh = cx-tabsPad*2, tabsVTabH
-		} else {
-			bx, by = tabsPad+idx*(tabW+tb.tabGap()), tabsPad
-			bw, bh = tabW, tabsH-tabsPad*2
-		}
-		// 标签是列表的子元素, 坐标相对列表
-		btn := widget.NewButton(bx, by, bw, bh, tb.items[i].Text, el.Handle)
-		if btn == nil {
-			continue
-		}
-		// 标签不再是独立 Tab 站点: 焦点归列表, 键盘导航由组件自己搬(见 installKeys)。
-		btn.EnableFocus(false)
-		btn.EnableSwitchFocus(false)
-		btn.EnableBkTransparent(true) // 灭掉原生外观, 外观在 onPaintTab
-		btn.SetText("")               // 文本自绘(要与背景同一图层, 便于选中态换色)
-		if tb.items[i].Disabled {
-			btn.Enable(false)
-		}
-		btn.AddEvent_Paint(tb.onPaintTab)
-		btn.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-			// 鼠标点击后不再匹配 focus-visible: 焦点环画在**列表**上(onPaintList), 而点击
-			// 已选中的标签不会改变 active、也就不会触发列表重绘 —— 不在这里主动重绘列表,
-			// 环会留在屏幕上, 表现成"点完反而冒出一个矩形框"。
-			xui.NotePointerPress()
-			tb.Redraw(false)
-			return 0
-		})
-		btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
-			tb.onClick(idx)
-			return 0
-		})
-		tb.list = append(tb.list, btn)
-	}
-	// active = -1 是合法的"无选中", 只把越界值收回 0
-	if tb.active < -1 || tb.active >= int32(len(tb.list)) {
-		tb.active = 0
-	}
-	tb.focus = tb.active
-	if tb.focus < 0 {
-		tb.focus = tb.nearestEnabled(0) // 无选中时键盘从第一个可用标签起
-	}
+	tb.rebuildTabs(false)
+	tb.ensureAddButton()
+	tb.layoutTabs(false)
 	if tb.wrap && !tb.vertical {
 		el.AddEvent_Size(tb.onSize)
 		tb.scheduleWrap()
@@ -329,7 +329,7 @@ func (t *Tabs) animateIndicator() {
 		t.indValid = false
 		return
 	}
-	if t.active < 0 || int(t.active) >= len(t.list) || t.list[t.active] == nil {
+	if t.active < 0 || int(t.active) >= len(t.items) || int(t.active) >= len(t.list) || t.list[t.active] == nil {
 		t.indValid = false
 		return
 	}
@@ -436,6 +436,211 @@ func (t *Tabs) OnTabClick(fn func(index int32)) *Tabs {
 	return t
 }
 
+// OnTabClose 注册关闭前回调(可否决): 点击标签关闭钮时先调用, 返回 false 保留该标签并跳过移除;
+// 未注册时直接移除。程序化 RemoveTab 不经过本回调(同 SetActive 不经过 OnValueChangeVeto)。
+// 需要确认框等异步决策时在回调里返回 false 并自行调用 RemoveTab; 返回 true 时由组件移除, 不要重复移除。
+func (t *Tabs) OnTabClose(fn func(index int32) bool) *Tabs {
+	if t == nil {
+		return t
+	}
+	t.closeCb = fn
+	return t
+}
+
+// OnTabAdd 注册新增回调: 点击列表末尾 + 钮(WithTabsAddable)或键盘激活它时调用;
+// 回调里通常调用 AddTab 追加并 SetActive 选中; 未注册时 + 钮不产生动作。
+func (t *Tabs) OnTabAdd(fn func()) *Tabs {
+	if t == nil {
+		return t
+	}
+	t.addCb = fn
+	return t
+}
+
+// AddTab 在末尾追加一个标签并重建布局, 返回新下标; 不改变当前选中。
+// 若配置了 WithTabsValues 或传入 value, 新标签会占用对应的字符串值(未传时补空串),
+// 其余标签的下标与值保持不变。
+func (t *Tabs) AddTab(item TabsItem, value ...string) int32 {
+	if t == nil {
+		return -1
+	}
+	idx := int32(len(t.items))
+	oldN := len(t.items)
+	t.items = append(t.items, item)
+	if len(t.values) > 0 || len(value) > 0 {
+		for len(t.values) < oldN {
+			t.values = append(t.values, "")
+		}
+		v := ""
+		if len(value) > 0 {
+			v = value[0]
+		}
+		t.values = append(t.values, v)
+	}
+	t.rebuildTabs(true)
+	return idx
+}
+
+// RemoveTab 移除指定下标的标签并重建布局(程序化移除, 不经过 OnTabClose)。
+// 移除当前选中标签时选中自动回退到右侧相邻项(末尾则回退左侧), 关空后 Active() = -1;
+// 字符串值与绑定面板同步移除 / 前移, 不改变剩余标签与面板的对应关系。
+func (t *Tabs) RemoveTab(index int32) *Tabs {
+	if t == nil || index < 0 || index >= int32(len(t.items)) {
+		return t
+	}
+	t.removeAt(index)
+	return t
+}
+
+// SetItems 用新列表替换全部标签并重建布局(动态条目场景)。
+// 当前选中下标仍在范围内则保留; 越界时夹到最后一个(空列表为 -1); 字符串值按前缀保留并补齐 / 截断;
+// 超出新长度的面板绑定被解除并隐藏; 选中下标变化时通知 OnChange / OnValueChange。
+func (t *Tabs) SetItems(items []TabsItem) *Tabs {
+	if t == nil {
+		return t
+	}
+	oldActive := t.active
+	t.items = append([]TabsItem(nil), items...)
+	if len(t.values) > 0 {
+		if len(t.values) > len(t.items) {
+			t.values = t.values[:len(t.items)]
+		} else {
+			for len(t.values) < len(t.items) {
+				t.values = append(t.values, "")
+			}
+		}
+	}
+	if len(t.items) == 0 {
+		t.active = -1
+	} else if t.active >= int32(len(t.items)) {
+		t.active = int32(len(t.items)) - 1
+	} else if t.active < -1 {
+		t.active = -1
+	}
+	hideParent := 0
+	for k, h := range t.panels {
+		if k >= int32(len(t.items)) {
+			if h != 0 && xc.XC_IsHXCGUI(h, xcc.XC_ELE) {
+				xc.XWidget_Show(h, false)
+				if hideParent == 0 {
+					hideParent = xc.XWidget_GetParentEle(h)
+				}
+			}
+			delete(t.panels, k)
+		}
+	}
+	if hideParent != 0 {
+		xc.XEle_AdjustLayout(hideParent)
+	}
+	t.hoverClose = -1
+	t.rebuildTabs(true)
+	t.syncPanels()
+	if t.active != oldActive {
+		t.notify(t.active)
+	}
+	return t
+}
+
+// removeAt 移除指定下标的条目并维护与之关联的选中 / 焦点 / 字符串值 / 面板绑定。
+func (t *Tabs) removeAt(idx int32) {
+	oldActive := t.active
+	oldFocus := t.focus
+	oldN := int32(len(t.items))
+
+	// 面板: 被移除标签的面板隐藏并解绑, 其余绑定随下标前移(保持面板跟住各自的标签)。
+	if len(t.panels) > 0 {
+		var removed int
+		t.panels, removed = tabsRemovePanel(t.panels, idx)
+		if removed != 0 && xc.XC_IsHXCGUI(removed, xcc.XC_ELE) {
+			xc.XWidget_Show(removed, false)
+			if p := xc.XWidget_GetParentEle(removed); p != 0 {
+				xc.XEle_AdjustLayout(p)
+			}
+		}
+	}
+
+	t.items = append(t.items[:idx], t.items[idx+1:]...)
+	if len(t.values) > 0 {
+		for int32(len(t.values)) < oldN {
+			t.values = append(t.values, "")
+		}
+		if int(idx) < len(t.values) {
+			t.values = append(t.values[:idx], t.values[idx+1:]...)
+		}
+		if int32(len(t.values)) > int32(len(t.items)) {
+			t.values = t.values[:len(t.items)]
+		}
+	}
+
+	newN := int32(len(t.items))
+	switch {
+	case oldActive == idx:
+		if newN == 0 {
+			t.active = -1
+		} else if idx < newN {
+			t.active = idx
+		} else {
+			t.active = newN - 1
+		}
+	case oldActive > idx:
+		t.active = oldActive - 1
+	}
+	switch {
+	case oldFocus == idx:
+		if newN == 0 {
+			t.focus = -1
+		} else if t.active >= 0 {
+			t.focus = t.active
+		} else {
+			from := idx
+			if from >= newN {
+				from = newN - 1
+			}
+			t.focus = t.nearestEnabled(from)
+		}
+	case oldFocus > idx:
+		t.focus = oldFocus - 1
+	default:
+		t.focus = oldFocus
+	}
+	t.hoverClose = -1
+	t.rebuildTabs(true)
+	t.syncPanels()
+	if t.active != oldActive || oldActive == idx {
+		t.notify(t.active)
+	}
+}
+
+// itemClosable 报告某个标签是否显示关闭钮: 单项 Closable 非 nil 时覆盖组级开关。
+func (t *Tabs) itemClosable(i int) bool {
+	if t == nil || i < 0 || i >= len(t.items) {
+		return false
+	}
+	if t.items[i].Closable != nil {
+		return *t.items[i].Closable
+	}
+	return t.closable
+}
+
+// tabsRemovePanel 移除指定标签的面板绑定, 其余绑定下标前移; 返回新映射与被移除项的面板句柄(纯函数便于单测)。
+func tabsRemovePanel(panels map[int32]int, idx int32) (map[int32]int, int) {
+	if len(panels) == 0 {
+		return panels, 0
+	}
+	removed := panels[idx]
+	out := make(map[int32]int, len(panels))
+	for k, h := range panels {
+		if k == idx {
+			continue
+		}
+		if k > idx {
+			k--
+		}
+		out[k] = h
+	}
+	return out, removed
+}
+
 // ActiveValue 返回当前选中项的字符串值(配合 WithTabsValues; 未配置时返回空串)。
 func (t *Tabs) ActiveValue() string {
 	if t == nil || int(t.active) < 0 || int(t.active) >= len(t.values) {
@@ -508,8 +713,11 @@ func (t *Tabs) SetDisabled(index int32, disabled bool) *Tabs {
 		return t
 	}
 	t.items[index].Disabled = disabled
-	if b := t.list[index]; b != nil {
+	if b := t.tabButtonAt(index); b != nil {
 		b.Enable(!disabled)
+	}
+	if disabled {
+		t.clearCloseHover(index)
 	}
 	if disabled && t.focus == index {
 		t.focus = t.nearestEnabled(index)
@@ -533,8 +741,15 @@ func (t *Tabs) Disabled(index int32) bool {
 	return t != nil && index >= 0 && index < int32(len(t.items)) && t.items[index].Disabled
 }
 
-// onClick 处理标签点击: 禁用项不响应; 顺带把键盘焦点交给整个列表(roving focus 的进入点)。
+// onClick 处理标签点击: 禁用项不响应; 命中关闭钮时只关该项不切换; 其余情况切换并聚焦列表。
 func (t *Tabs) onClick(idx int32) {
+	if t == nil || idx < 0 || idx >= int32(len(t.items)) || t.items[idx].Disabled {
+		return
+	}
+	if t.cursorInClose(idx) {
+		t.requestClose(idx)
+		return
+	}
 	if !t.handleTabClick(idx) {
 		return
 	}
@@ -543,6 +758,104 @@ func (t *Tabs) onClick(idx int32) {
 		xc.XWnd_SetFocusEle(t.hWindow, t.Handle)
 	}
 	t.setActive(idx, true)
+}
+
+// requestClose 处理用户关闭动作: 先问 OnTabClose, 返回 false 保留; 否则移除该标签。
+func (t *Tabs) requestClose(idx int32) {
+	if t == nil || idx < 0 || idx >= int32(len(t.items)) {
+		return
+	}
+	if t.closeCb != nil && !t.closeCb(idx) {
+		return
+	}
+	t.removeAt(idx)
+}
+
+// tabsCloseRect 算标签内关闭钮的命中区: 20×20, 垂直居中, 距标签右缘 3px。
+func tabsCloseRect(rc xc.RECT) xc.RECT {
+	cy := (rc.Top + rc.Bottom) / 2
+	left := rc.Right - tabsCloseInset - tabsCloseHit
+	top := cy - tabsCloseHit/2
+	return xc.RECT{Left: left, Top: top, Right: left + tabsCloseHit, Bottom: top + tabsCloseHit}
+}
+
+// cursorInClose 报告光标当前是否落在第 idx 个标签的关闭钮命中区内。
+// 不用 Button 事件里的 pPt: 它在滚动容器里的口径与元素客户区不一致(同 Sidebar.cursorInAction, 见 DESIGN 157)。
+func (t *Tabs) cursorInClose(idx int32) bool {
+	if t == nil || idx < 0 || int(idx) >= len(t.items) || t.items[idx].Disabled || !t.itemClosable(int(idx)) {
+		return false
+	}
+	btn := t.tabButtonAt(idx)
+	if btn == nil {
+		return false
+	}
+	x, y, ok := tabsCursorLocal(btn.Handle)
+	if !ok {
+		return false
+	}
+	rc := xc.RECT{Left: 0, Top: 0, Right: btn.GetWidth(), Bottom: btn.GetHeight()}
+	cr := tabsCloseRect(rc)
+	return x >= cr.Left && x < cr.Right && y >= cr.Top && y < cr.Bottom
+}
+
+// tabsCursorLocal 把物理光标位置换算成元素内逻辑坐标:
+// 光标(物理屏幕) − 元素窗口客户区在屏幕上的原点(物理) − 元素物理矩形, 再除以 DPI(同 Sidebar.cursorInAction)。
+func tabsCursorLocal(hEle int) (int32, int32, bool) {
+	hwnd := xc.XWidget_GetHWND(hEle)
+	if hwnd == 0 {
+		return 0, 0, false
+	}
+	var cursor wapi.POINT
+	if !wapi.GetCursorPos(&cursor) {
+		return 0, 0, false
+	}
+	var origin wapi.POINT
+	if !wapi.ClientToScreen(hwnd, &origin) {
+		return 0, 0, false
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRectDPI(hEle, &rc)
+	scale := 1.0
+	if hw := xui.HostWindowOf(hEle); hw != 0 {
+		if dpi := xc.XWnd_GetDPI(hw); dpi > 0 {
+			scale = float64(dpi) / 96
+		}
+	}
+	x := float64(cursor.X-origin.X-rc.Left) / scale
+	y := float64(cursor.Y-origin.Y-rc.Top) / scale
+	return int32(x), int32(y), true
+}
+
+// updateCloseHover 在光标移动时更新关闭钮悬停态; 状态翻转才重绘对应标签。
+func (t *Tabs) updateCloseHover(idx int32) {
+	if t == nil || idx < 0 || int(idx) >= len(t.items) || t.items[idx].Disabled || !t.itemClosable(int(idx)) {
+		t.clearCloseHover(idx)
+		return
+	}
+	hit := t.cursorInClose(idx)
+	old := t.hoverClose
+	if hit {
+		if old == idx {
+			return
+		}
+		t.hoverClose = idx
+	} else {
+		if old != idx {
+			return
+		}
+		t.hoverClose = -1
+	}
+	t.redrawTab(old)
+	t.redrawTab(t.hoverClose)
+}
+
+// clearCloseHover 清除某个标签的关闭钮悬停态(焦点移出标签 / 标签被禁用时)。
+func (t *Tabs) clearCloseHover(idx int32) {
+	if t == nil || t.hoverClose != idx {
+		return
+	}
+	t.hoverClose = -1
+	t.redrawTab(idx)
 }
 
 // handleTabClick 判定一次点击并回调 OnTabClick(抽出来便于脱离元素单测): 越界 / 禁用返回 false;
@@ -565,16 +878,308 @@ func (t *Tabs) tabGap() int32 {
 	return 0
 }
 
-// tabWidth 按可用宽与标签数算等宽标签宽(扣掉标签间距)。
-func (t *Tabs) tabWidth(cx, count int32) int32 {
-	if count <= 0 {
-		count = 1
+// tabsSlot 是列表内一个标签或新增钮的矩形(逻辑像素, 相对列表左上角)。
+type tabsSlot struct {
+	x, y, w, h int32
+}
+
+// tabsLayout 计算列表内标签与 + 钮的矩形以及列表总高。
+// w = 列表宽; n = 标签数; gap = 标签间距; addable 时在末尾安排 24×24 的 + 钮; wrap 仅对横向生效。
+func tabsLayout(w int32, n int, gap int32, vertical, wrap, addable bool) (rects []tabsSlot, add tabsSlot, hasAdd bool, height int32) {
+	if w <= 0 {
+		w = tabsVTabH * 8
 	}
-	w := (cx - tabsPad*2 - t.tabGap()*(count-1)) / count
-	if w < 1 {
-		w = 1
+	inner := w - tabsPad*2
+	if inner < 1 {
+		inner = 1
 	}
-	return w
+	if vertical {
+		rows := int32(n)
+		if addable {
+			rows++
+		}
+		height = rows*tabsVTabH + tabsPad*2
+		rects = make([]tabsSlot, n)
+		for i := 0; i < n; i++ {
+			rects[i] = tabsSlot{x: tabsPad, y: tabsPad + int32(i)*tabsVTabH, w: inner, h: tabsVTabH}
+		}
+		if addable {
+			add = tabsSlot{x: tabsPad, y: tabsPad + int32(n)*tabsVTabH, w: tabsAddSize, h: tabsAddSize}
+			hasAdd = true
+		}
+		return
+	}
+	if wrap {
+		rows, perRow, tabW := tabsWrapGrid(inner, int32(n), gap)
+		totalRows := rows
+		rects = make([]tabsSlot, n)
+		for i := 0; i < n; i++ {
+			row := int32(i) / perRow
+			col := int32(i) % perRow
+			rects[i] = tabsSlot{
+				x: tabsPad + col*(tabW+gap),
+				y: tabsPad + row*(tabsH+tabsRowGap),
+				w: tabW,
+				h: tabsH - tabsPad*2,
+			}
+		}
+		if addable {
+			hasAdd = true
+			if n == 0 {
+				add = tabsSlot{x: tabsPad, y: (tabsH - tabsAddSize) / 2, w: tabsAddSize, h: tabsAddSize}
+				totalRows = 1
+			} else {
+				lastCount := int32(n) - (rows-1)*perRow
+				lastRight := tabsPad + lastCount*tabW + (lastCount-1)*gap
+				if lastRight+tabsAddGap+tabsAddSize <= w-tabsPad {
+					add = tabsSlot{
+						x: lastRight + tabsAddGap,
+						y: tabsPad + (rows-1)*(tabsH+tabsRowGap) + (tabsH-tabsAddSize)/2,
+						w: tabsAddSize, h: tabsAddSize,
+					}
+				} else {
+					add = tabsSlot{
+						x: tabsPad,
+						y: tabsPad + rows*(tabsH+tabsRowGap) + (tabsH-tabsAddSize)/2,
+						w: tabsAddSize, h: tabsAddSize,
+					}
+					totalRows = rows + 1
+				}
+			}
+		}
+		if totalRows > 0 {
+			height = totalRows*tabsH + (totalRows-1)*tabsRowGap
+		} else {
+			height = tabsH
+		}
+		return
+	}
+	// 横向单行: + 钮占末尾固定 24px + 4px 间隙, 标签在剩余宽度里等分。
+	avail := inner
+	if addable {
+		avail = inner - tabsAddSize - tabsAddGap
+		if avail < 1 {
+			avail = 1
+		}
+	}
+	tw := int32(1)
+	if n > 0 {
+		tw = (avail - gap*int32(n-1)) / int32(n)
+		if tw < 1 {
+			tw = 1
+		}
+	}
+	rects = make([]tabsSlot, n)
+	for i := 0; i < n; i++ {
+		rects[i] = tabsSlot{
+			x: tabsPad + int32(i)*(tw+gap),
+			y: tabsPad,
+			w: tw,
+			h: tabsH - tabsPad*2,
+		}
+	}
+	if addable {
+		add = tabsSlot{x: w - tabsPad - tabsAddSize, y: (tabsH - tabsAddSize) / 2, w: tabsAddSize, h: tabsAddSize}
+		hasAdd = true
+	}
+	height = tabsH
+	return
+}
+
+// layoutTabs 按当前条目数 / 新增钮状态重排标签与 + 钮。
+// wrap 横向优先用元素当前宽度(>0 时), 其余用构造时的 baseW; 高度变化同步布局项并按需通知祖先重排。
+func (t *Tabs) layoutTabs(reflow bool) {
+	if t == nil || t.Element == nil {
+		return
+	}
+	w := t.baseW
+	if t.wrap && !t.vertical {
+		if gw := t.GetWidth(); gw > 0 {
+			w = gw
+		}
+	}
+	rects, add, hasAdd, h := tabsLayout(w, len(t.items), t.tabGap(), t.vertical, t.wrap, t.addable)
+	for i, r := range rects {
+		if btn := t.tabButtonAt(int32(i)); btn != nil {
+			btn.SetRectEx(r.x, r.y, r.w, r.h, false, xcc.AdjustLayout_No)
+		}
+	}
+	if t.addBtn != nil {
+		if hasAdd {
+			t.addBtn.Show(true)
+			t.addBtn.SetRectEx(add.x, add.y, add.w, add.h, false, xcc.AdjustLayout_No)
+		} else {
+			t.addBtn.Show(false)
+		}
+	}
+	if t.wrap && !t.vertical && reflow {
+		t.lastWrapW = w
+	}
+	if t.GetHeight() != h {
+		t.SetHeight(h)
+		t.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, h)
+		if reflow {
+			t.reflowAncestors()
+		}
+	}
+}
+
+// rebuildTabs 归一选中 / 焦点并让按钮槽位与当前条目数一致(多余槽位隐藏复用, 不在回调里销毁)。
+func (t *Tabs) rebuildTabs(reflow bool) {
+	if t == nil {
+		return
+	}
+	n := int32(len(t.items))
+	if n == 0 {
+		t.active, t.focus = -1, -1
+	} else {
+		if t.active >= n {
+			t.active = n - 1
+		}
+		if t.active < -1 {
+			t.active = -1
+		}
+		if t.focus < 0 || t.focus >= n {
+			from := t.active
+			if from < 0 {
+				from = 0
+			}
+			t.focus = t.nearestEnabled(from)
+		}
+	}
+	t.hoverClose = -1
+	// 条目数量变化后旧指示条矩形已失效: 停掉正在跑的滑动过渡, 下次绘制按当前标签重新落位。
+	t.indSeq++
+	t.indAnim = false
+	t.indValid = false
+	if t.Element == nil {
+		return
+	}
+	for i := 0; i < int(n); i++ {
+		btn := t.ensureTabButton(i)
+		if btn == nil {
+			continue
+		}
+		btn.Show(true)
+		btn.Enable(!t.items[i].Disabled)
+	}
+	for i := int(n); i < len(t.list); i++ {
+		if t.list[i] != nil {
+			t.list[i].Show(false)
+		}
+	}
+	t.layoutTabs(reflow)
+	t.redrawAll()
+}
+
+// ensureTabButton 取得 / 创建第 i 个槽位的标签按钮。槽位下标固定, 按钮事件闭包绑定槽位而非条目身份,
+// 因此增删条目只需显示 / 隐藏 / 重排, 不需要创建后改绑或销毁正在派发点击的按钮。
+func (t *Tabs) ensureTabButton(i int) *widget.Button {
+	for len(t.list) <= i {
+		t.list = append(t.list, nil)
+	}
+	if t.list[i] != nil {
+		return t.list[i]
+	}
+	idx := int32(i)
+	btn := widget.NewButton(0, 0, 1, 1, "", t.Handle)
+	if btn == nil {
+		return nil
+	}
+	// 标签不再是独立 Tab 站点: 焦点归列表, 键盘导航由组件自己搬(见 installKeys)。
+	btn.EnableFocus(false)
+	btn.EnableSwitchFocus(false)
+	btn.EnableBkTransparent(true) // 灭掉原生外观, 外观在 onPaintTab
+	btn.SetText("")               // 文本自绘(要与背景同一图层, 便于选中态换色)
+	btn.AddEvent_Paint(t.onPaintTab)
+	btn.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		// 鼠标点击后不再匹配 focus-visible: 焦点环画在**列表**上(onPaintList), 而点击
+		// 已选中的标签不会改变 active、也就不会触发列表重绘 —— 不在这里主动重绘列表,
+		// 环会留在屏幕上, 表现成"点完反而冒出一个矩形框"。
+		xui.NotePointerPress()
+		t.Redraw(false)
+		return 0
+	})
+	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		t.onClick(idx)
+		return 0
+	})
+	btn.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		t.updateCloseHover(idx)
+		return 0
+	})
+	btn.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+		t.clearCloseHover(idx)
+		return 0
+	})
+	t.list[i] = btn
+	return btn
+}
+
+// ensureAddButton 创建列表末尾的 + 钮: 原生 Button(天然进 Tab 链与键盘激活), 外观自绘。
+func (t *Tabs) ensureAddButton() {
+	if t == nil || !t.addable || t.addBtn != nil || t.Element == nil {
+		return
+	}
+	btn := widget.NewButton(0, 0, tabsAddSize, tabsAddSize, "", t.Handle)
+	if btn == nil {
+		return
+	}
+	t.addBtn = btn
+	btn.EnableBkTransparent(true)
+	btn.SetText("")
+	btn.EnableDrawFocus(false)
+	btn.EnableFocus(true)
+	btn.EnableSwitchFocus(true)
+	btn.AddEvent_Paint(t.onPaintAdd)
+	btn.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		xui.NotePointerPress()
+		return 0
+	})
+	btn.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		t.addFocus = true
+		t.redrawAll()
+		return 0
+	})
+	btn.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		t.addFocus = false
+		t.redrawAll()
+		return 0
+	})
+	btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		t.fireAdd()
+		return 0
+	})
+	btn.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+		// 原生 Button 只响应 Enter 触发点击; Space 与标签栏 / 自绘按钮同口径补齐。
+		if wParam == 0x20 {
+			t.fireAdd()
+			*pbHandled = true
+		}
+		return 0
+	})
+}
+
+// fireAdd 触发新增回调(+ 钮点击 / 键盘激活)。
+func (t *Tabs) fireAdd() {
+	if t != nil && t.addCb != nil {
+		t.addCb()
+	}
+}
+
+// tabButtonAt 取槽位 i 的标签按钮(越界或隐藏槽位返回 nil 由调用方处理)。
+func (t *Tabs) tabButtonAt(i int32) *widget.Button {
+	if t == nil || i < 0 || int(i) >= len(t.list) {
+		return nil
+	}
+	return t.list[i]
+}
+
+// redrawTab 只重绘一个标签按钮(关闭钮悬停态变化时用)。
+func (t *Tabs) redrawTab(idx int32) {
+	if btn := t.tabButtonAt(idx); btn != nil {
+		btn.Redraw(false)
+	}
 }
 
 // installKeys 挂键盘导航。必须挂**窗口级**: 列表开了 EnableSwitchFocus(Tab 才进得来)后,
@@ -609,7 +1214,7 @@ func (t *Tabs) installKeys() {
 // onKeyDown 处理键盘: 方向键在可用标签间移动焦点(automatic 下同时切换), Home/End 首末,
 // Enter/Space 在 manual 模式下激活, Tab 由框架移出列表。
 func (t *Tabs) onKeyDown(wParam uintptr, pbHandled *bool) int {
-	if len(t.list) == 0 {
+	if len(t.items) == 0 {
 		return 0
 	}
 	if t.focus < 0 || t.focus >= int32(len(t.items)) {
@@ -623,7 +1228,7 @@ func (t *Tabs) onKeyDown(wParam uintptr, pbHandled *bool) int {
 	case 0x24, 0x23: // VK_HOME / VK_END
 		t.focusToEdge(wParam == 0x23)
 	case 0x0D, 0x20: // VK_RETURN / VK_SPACE
-		if !t.items[t.focus].Disabled {
+		if t.focus >= 0 && int(t.focus) < len(t.items) && !t.items[t.focus].Disabled {
 			t.setActive(t.focus, true)
 		}
 	default:
@@ -779,49 +1384,19 @@ func (t *Tabs) scheduleWrap() {
 	})
 }
 
-// relayoutWrap 按当前宽度重排换行标签:
+// relayoutWrap 按当前元素宽度重排换行标签与 + 钮(宽度没变不重复算):
 //   - 行数取最少(maxPerRow = 可用宽 / 最小标签宽), 再把标签数平均到各行;
-//   - 每行标签等宽、左对齐, 最后一行不足时右侧留空;
+//   - 每行标签等宽、左对齐, 最后一行不足时右侧留空; + 钮优先放末行空位, 放不下另起一行;
 //   - 行数变化时同步元素高度与布局项高度, 并逐级通知祖先重排(Auto 高的卡片/页面才会让位)。
 func (t *Tabs) relayoutWrap() {
-	if t == nil || !t.wrap || t.vertical || t.Element == nil || len(t.list) == 0 {
+	if t == nil || !t.wrap || t.vertical || t.Element == nil {
 		return
 	}
 	w := t.GetWidth()
 	if w <= 0 || w == t.lastWrapW {
 		return
 	}
-	inner := w - tabsPad*2
-	if inner <= 0 {
-		return
-	}
-	gap := t.tabGap()
-	rows, perRow, tabW := tabsWrapGrid(inner, int32(len(t.list)), gap)
-	if tabW <= 0 {
-		return
-	}
-	t.lastWrapW = w
-
-	for i, btn := range t.list {
-		if btn == nil {
-			continue
-		}
-		row := int32(i) / perRow
-		col := int32(i) % perRow
-		btn.SetRectEx(tabsPad+col*(tabW+gap), tabsPad+row*(tabsH+tabsRowGap), tabW, tabsH-tabsPad*2,
-			false, xcc.AdjustLayout_No)
-	}
-
-	h := rows*tabsH + (rows-1)*tabsRowGap
-	heightChanged := t.GetHeight() != h
-	if heightChanged {
-		t.SetHeight(h)
-		t.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, h)
-	}
-	t.redrawAll()
-	if heightChanged {
-		t.reflowAncestors()
-	}
+	t.layoutTabs(true)
 }
 
 // tabsWrapGrid 计算换行网格: 行数取最少(每行最多 inner/tabsWrapMinW 个),
@@ -879,7 +1454,8 @@ func (t *Tabs) onPaintList(hEle int, hDraw int, pbHandled *bool) int {
 		p.FillRound(&p.Rc, th.Muted, radius)
 	}
 
-	for i, btn := range t.list {
+	for i := 0; i < len(t.items) && i < len(t.list); i++ {
+		btn := t.list[i]
 		if btn == nil {
 			continue
 		}
@@ -905,6 +1481,12 @@ func (t *Tabs) onPaintList(hEle int, hDraw int, pbHandled *bool) int {
 			p.StrokeRound(&halo, th.Ring.WithAlpha(128), th.RadiusMd()+2, 3)
 		}
 	}
+	// + 钮是独立的原生 Button(Tab 站点), 键盘焦点环带画在列表层(与标签同一口径)。
+	if t.addBtn != nil && t.addFocus && xui.FocusedByKeyboard() {
+		rc := t.addBtn.GetRectEx()
+		halo := xc.RECT{Left: rc.Left - 2, Top: rc.Top - 2, Right: rc.Right + 2, Bottom: rc.Bottom + 2}
+		p.StrokeRound(&halo, th.Ring.WithAlpha(128), th.RadiusMd()+2, 3)
+	}
 	// 指示条统一在标签之后画(它可能跨在相邻标签的边界上, 先画会被后画的标签底盖住)
 	if t.variant == TabsLine && t.indValid && t.active >= 0 {
 		line := t.indRect
@@ -913,7 +1495,30 @@ func (t *Tabs) onPaintList(hEle int, hDraw int, pbHandled *bool) int {
 	return 0
 }
 
-// onPaintTab 绘制单个标签: 选中态底色 / 图标 + 文本 / focus-visible 边框。
+// onPaintAdd 绘制末尾的 + 钮: 24×24 幽灵按钮, 悬停 bg-accent, 键盘焦点在列表层画环带 + 自身描边。
+func (t *Tabs) onPaintAdd(hEle int, hDraw int, pbHandled *bool) int {
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	th := xui.Current()
+	st := xui.StateOf(hEle)
+	hv := xui.Hover(hEle, st.Hover)
+	if hv > 0 {
+		p.FillRound(&p.Rc, th.Accent.ScaleAlpha(hv), th.RadiusMd())
+	}
+	col := xui.Fade(th.Foreground.WithAlpha(153), th.Foreground, hv)
+	cx, cy := (p.Rc.Left+p.Rc.Right)/2, (p.Rc.Top+p.Rc.Bottom)/2
+	ir := xc.RECT{Left: cx - tabsIcon/2, Top: cy - tabsIcon/2, Right: cx + tabsIcon/2, Bottom: cy + tabsIcon/2}
+	p.Icon(icons.IconPlus, &ir, col, 2)
+	if t.addFocus && xui.FocusedByKeyboard() {
+		p.StrokeRound(&p.Rc, th.Ring, th.RadiusMd(), 1)
+	}
+	return 0
+}
+
+// onPaintTab 绘制单个标签: 选中态底色 / 图标 + 文本 / 关闭钮 / focus-visible 边框。
 func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 	p := xui.BeginPaint(hEle, hDraw)
 	if p == nil {
@@ -931,6 +1536,13 @@ func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 	active := idx == t.active
 	disabled := it.Disabled || st.Disabled
 	radius := th.RadiusMd() // rounded-md
+	closable := t.itemClosable(int(idx))
+	closeRc := xc.RECT{}
+	right := p.Rc.Right
+	if closable {
+		closeRc = tabsCloseRect(p.Rc)
+		right = closeRc.Left - 2
+	}
 
 	if active && t.variant == TabsDefault {
 		// data-active:bg-background; 暗色下是 data-active:bg-input/30 + border-input
@@ -970,7 +1582,8 @@ func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 		p.Draw.SetFont(f)
 	}
 
-	// 内容宽度: 图标(size-4)+ gap-1.5 + 文字; 横向整体居中, 纵向左对齐(px-1.5 / pl-1)。
+	// 内容宽度: 图标(size-4)+ gap-1.5 + 文字; 横向整体居中(有关闭钮时在关闭钮左侧剩余区域居中),
+	// 纵向左对齐(px-1.5 / pl-1)。
 	var tw int32
 	if it.Text != "" && f != 0 {
 		tw = xui.TextWidth(it.Text, f)
@@ -984,13 +1597,13 @@ func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 		}
 	}
 	cy := (p.Rc.Top + p.Rc.Bottom) / 2
-	x := p.Rc.Left + (p.Rc.Right-p.Rc.Left-content)/2
+	x := p.Rc.Left + (right-p.Rc.Left-content)/2
 	if t.vertical {
 		x = p.Rc.Left + tabsTextX
 		if hasIcon {
 			x = p.Rc.Left + tabsIconPadX // has-data-[icon=inline-start]:pl-1
 		}
-	} else if hasIcon && x < p.Rc.Left+tabsIconPadX {
+	} else if (hasIcon || closable) && x < p.Rc.Left+tabsIconPadX {
 		x = p.Rc.Left + tabsIconPadX
 	}
 	if hasIcon {
@@ -1003,17 +1616,38 @@ func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 		rcF := xc.RECTF{
 			Left:   float32(x),
 			Top:    float32(p.Rc.Top) - dy,
-			Right:  float32(p.Rc.Right),
+			Right:  float32(right),
 			Bottom: float32(p.Rc.Bottom) - dy,
 		}
-		p.TextF(it.Text, &rcF, color, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+		// whitespace-nowrap(tabs.tsx): 标签变窄(有更多标签 / 关闭钮)时不折成两行, 超宽省略号裁剪。
+		p.TextF(it.Text, &rcF, color,
+			xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap|xcc.TextTrimming_EllipsisCharacter)
+	}
+	if closable {
+		closeCol := color
+		if !disabled && t.hoverClose == idx {
+			p.FillRound(&closeRc, th.Accent, th.RadiusSm())
+			closeCol = th.Foreground
+		}
+		cx, ccy := (closeRc.Left+closeRc.Right)/2, (closeRc.Top+closeRc.Bottom)/2
+		ir := xc.RECT{
+			Left:   cx - tabsCloseIcon/2,
+			Top:    ccy - tabsCloseIcon/2,
+			Right:  cx + tabsCloseIcon/2,
+			Bottom: ccy + tabsCloseIcon/2,
+		}
+		p.Icon(icons.IconX, &ir, closeCol, 2)
 	}
 	return 0
 }
 
 func (t *Tabs) indexOf(hEle int) int32 {
-	for i, b := range t.list {
-		if b != nil && b.Handle == hEle {
+	n := len(t.list)
+	if len(t.items) < n {
+		n = len(t.items)
+	}
+	for i := 0; i < n; i++ {
+		if b := t.list[i]; b != nil && b.Handle == hEle {
 			return int32(i)
 		}
 	}

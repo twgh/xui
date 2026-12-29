@@ -87,6 +87,30 @@ func buildNav2Page(body *widget.LayoutEle) {
 		clickInfo.SetText(fmt.Sprintf("切换: %d", i)).Redraw()
 	})
 
+	xui.ItemFill(hint(v.Handle, "可关闭 / 可新增: 概览固定不可关, 点 × 关闭, 点 + 新增并选中"))
+	pinned := false
+	editTabs := ui.NewTabsItems(0, 0, 320, v.Handle, []ui.TabsItem{
+		{Text: "概览", Closable: &pinned},
+		{Text: "详情"},
+		{Text: "日志"},
+	}, ui.WithTabsClosable(), ui.WithTabsAddable())
+	xui.ItemWidth(editTabs, 320)
+	editInfo := ui.NewLabel(0, 0, 0, 20, "当前: 0", v.Handle).SetMuted().SetFontSize(14)
+	xui.ItemFill(editInfo)
+	editTabs.OnChange(func(i int32) {
+		if i < 0 {
+			editInfo.SetText("当前: (无选中)").Redraw()
+			return
+		}
+		editInfo.SetText(fmt.Sprintf("当前: %d", i)).Redraw()
+	})
+	added := 0
+	editTabs.OnTabAdd(func() {
+		added++
+		idx := editTabs.AddTab(ui.TabsItem{Text: fmt.Sprintf("新%d", added)})
+		editTabs.SetActive(idx)
+	})
+
 	xui.ItemFill(hint(v.Handle, "纵向 · 图标"))
 	vTabs := ui.NewTabsItems(0, 0, 112, v.Handle, []ui.TabsItem{
 		{Text: "账户", Icon: icons.Path("user")},
