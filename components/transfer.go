@@ -18,24 +18,26 @@ import (
 // 两栏等宽 + 中间 32 宽操作列(间距 12); 栏内边距 8; 标题行 32; 搜索框 28;
 // 列表行 32; 复选框 16; 分页页脚 28; 默认总高 320。
 const (
-	transferDefaultH   int32 = 320
-	transferGap        int32 = 12
-	transferPanePad    int32 = 8
-	transferHeaderH    int32 = 32
-	transferSearchH    int32 = 28
-	transferSearchGap  int32 = 6
-	transferRowH       int32 = 32
-	transferRowPad     int32 = 8
-	transferCheckSize  int32 = 16
-	transferCheckGap   int32 = 8
-	transferActionSize int32 = 32
-	transferActionGap  int32 = 8
-	transferFooterH    int32 = 28
-	transferFooterGap  int32 = 4
-	transferPagerBtn   int32 = 24
-	transferRemoveSize int32 = 24
-	transferScrollW    int32 = 4
-	transferScrollMinH int32 = 24
+	transferDefaultH     int32 = 320
+	transferGap          int32 = 12
+	transferPanePad      int32 = 8
+	transferHeaderH      int32 = 32
+	transferSearchH      int32 = 28
+	transferSearchGap    int32 = 6
+	transferSearchOutset int32 = 2 // 搜索框相对行内容(复选框 / 计数)左右外扩量
+	transferRowH         int32 = 32
+	transferRowPad       int32 = 8
+	transferCheckSize    int32 = 16
+	transferCheckGap     int32 = 8
+	transferActionSize   int32 = 32
+	transferActionGap    int32 = 8
+	transferFooterH      int32 = 28
+	transferFooterGap    int32 = 4
+	transferPagerBtn     int32 = 24
+	transferRemoveSize   int32 = 24
+	transferScrollW      int32 = 6  // 滑块宽(可拖拽)
+	transferScrollHitW   int32 = 10 // 滚动条命中区宽(贴列表右缘)
+	transferScrollMinH   int32 = 24
 )
 
 // TransferItem 是穿梭框条目(对应 antd Transfer 的 dataSource 记录):
@@ -80,6 +82,7 @@ const (
 	transferHitAction
 	transferHitPagerPrev
 	transferHitPagerNext
+	transferHitScrollbar
 	transferHitSearch
 )
 
@@ -287,11 +290,13 @@ type Transfer struct {
 	scroll        [2]int32
 	pages         [2]int
 
-	focusSide TransferDirection
-	focusIdx  [2]int // 过滤后列表下标(-1 无)
-	hover     transferHit
-	pressed   transferHit
-	shift     struct {
+	focusSide  TransferDirection
+	focusIdx   [2]int // 过滤后列表下标(-1 无)
+	hover      transferHit
+	pressed    transferHit
+	dragScroll int // 正在拖滚动条的栏(0/1; -1 = 无)
+	dragGrab   int32
+	shift      struct {
 		valid bool
 		side  TransferDirection
 		key   string
@@ -317,6 +322,7 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 		showSelectAll:     true,
 		height:            transferDefaultH,
 		focusSide:         TransferLeft,
+		dragScroll:        -1,
 	}
 	t.focusIdx = [2]int{-1, -1}
 	for _, o := range opts {
@@ -363,6 +369,11 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 		if t.disabled {
 			return 0
 		}
+		if t.dragScroll >= 0 {
+			t.dragScrollTo(TransferDirection(t.dragScroll), pPt.Y)
+			t.Redraw(false)
+			return 0
+		}
 		h := t.hitAt(pPt.X, pPt.Y)
 		if h != t.hover {
 			t.hover = h
@@ -371,6 +382,9 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 		return 0
 	})
 	ele.AddEvent_MouseLeave(func(hEle, hEleStay int, pbHandled *bool) int {
+		if t.dragScroll >= 0 {
+			return 0 // 拖拽中(已捕获鼠标)不清悬停/按下
+		}
 		if t.hover.kind != transferHitNone || t.pressed.kind != transferHitNone {
 			t.hover = transferHit{}
 			t.pressed = transferHit{}
@@ -384,6 +398,13 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 		}
 		xui.NotePointerPress()
 		h := t.hitAt(pPt.X, pPt.Y)
+		if h.kind == transferHitScrollbar {
+			t.pressed = transferHit{}
+			t.hover = h
+			t.beginScrollDrag(h.side, pPt.Y)
+			t.Redraw(false)
+			return 0
+		}
 		// 点在搜索框里不要抢焦点: 子 Edit 自己会拿到焦点, 这里再 ele.SetFocus() 会把
 		// 焦点从 Edit 抢回根元素(随后键入的字没人收); 点图标区由抬起时 activate 聚焦 Edit.
 		if h.kind != transferHitSearch {
@@ -401,6 +422,11 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 	// xcgui 不会派发 LButtonDown(同 Pagination / Input 的处理): 按下逻辑必须共用.
 	ele.AddEvent_LButtonDBClick(down)
 	ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+		if t.dragScroll >= 0 {
+			t.endScrollDrag()
+			t.Redraw(false)
+			return 0
+		}
 		if t.disabled {
 			t.pressed = transferHit{}
 			return 0
@@ -419,11 +445,17 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 		if delta == 0 {
 			return 0
 		}
+		// XE_MOUSEWHEEL 回调里的 pPt 是**屏幕物理坐标**(WM_MOUSEWHEEL 的 lParam),
+		// 不是元素内逻辑坐标(见 DESIGN 第八节 247); 先换算再按栏命中.
+		lx, ly, ok := transferWheelLocal(hEle, pPt)
+		if !ok {
+			lx, ly = pPt.X, pPt.Y
+		}
 		lc := t.layout()
 		side := -1
-		if pPt.X >= lc.pane[0].Left && pPt.X < lc.pane[0].Right {
+		if transferPointIn(lc.pane[0], lx, ly) {
 			side = 0
-		} else if pPt.X >= lc.pane[1].Left && pPt.X < lc.pane[1].Right {
+		} else if transferPointIn(lc.pane[1], lx, ly) {
 			side = 1
 		}
 		if side < 0 {
@@ -434,12 +466,14 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 			return 0
 		}
 		step := transferRowH * 3
+		old := t.scroll[side]
 		if delta > 0 {
-			t.scroll[side] -= step
+			t.scroll[side] = old - step
 		} else {
-			t.scroll[side] += step
+			t.scroll[side] = old + step
 		}
-		if t.clampScrollSide(TransferDirection(side)) {
+		t.clampScrollSide(TransferDirection(side))
+		if t.scroll[side] != old {
 			t.Redraw(false)
 			*pbHandled = true
 			return 0
@@ -482,6 +516,10 @@ func NewTransfer(x, y, cx, cy int32, hParent int, opts ...TransferOption) *Trans
 				return t.onKeyDown(wParam, pbHandled)
 			})
 			ele.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
+				if t.dragScroll >= 0 {
+					xc.XEle_SetCapture(hEle, false)
+					t.dragScroll = -1
+				}
 				if id > 0 {
 					if xc.XC_IsHXCGUI(hWindow, xcc.XC_WINDOW) {
 						w.RemoveEvent(xcc.WM_KEYDOWN, id)
@@ -1790,7 +1828,13 @@ func (t *Transfer) computeLayout(rc xc.RECT) transferLayout {
 		listTop := header.Bottom + 4
 		if t.search {
 			sbTop := header.Bottom + 4
-			sb := xc.RECT{Left: innerL, Top: sbTop, Right: innerR, Bottom: sbTop + transferSearchH}
+			// 搜索框在行内复选框 / 计数对齐(内缩 transferRowPad)的基础上, 左右再各向外扩 2px
+			sbL := innerL + transferRowPad - transferSearchOutset
+			sbR := innerR - transferRowPad + transferSearchOutset
+			if sbR < sbL {
+				sbR = sbL
+			}
+			sb := xc.RECT{Left: sbL, Top: sbTop, Right: sbR, Bottom: sbTop + transferSearchH}
 			lc.searchBox[i] = sb
 			icoTop := sb.Top + (transferSearchH-14)/2
 			lc.searchIco[i] = xc.RECT{Left: sb.Left + 8, Top: icoTop, Right: sb.Left + 8 + 14, Bottom: icoTop + 14}
@@ -1922,6 +1966,9 @@ func (t *Transfer) hitAtLayout(lc transferLayout, x, y int32) transferHit {
 		if !transferPointIn(listRc, x, y) {
 			continue
 		}
+		if _, _, _, _, _, ok := t.scrollbarMetricsIn(listRc, side); ok && x >= listRc.Right-transferScrollHitW {
+			return transferHit{kind: transferHitScrollbar, side: side}
+		}
 		items := t.pageItems(side)
 		scroll := t.scroll[i]
 		row := int((y - listRc.Top + scroll) / transferRowH)
@@ -1952,6 +1999,129 @@ func (t *Transfer) hitAtLayout(lc transferLayout, x, y int32) transferHit {
 		return transferHit{kind: transferHitRow, side: side, index: t.pageStart(side) + row, key: it.Key}
 	}
 	return transferHit{}
+}
+
+// scrollbarMetricsIn 计算某一栏列表的滚动条几何(与绘制 / 命中 / 拖拽共用同一套):
+// contentH / viewH / max 滚动上限 / thumbH 滑块高 / thumbTop 滑块顶(逻辑像素).
+// ok=false 表示内容未超出视口, 不需要滚动条.
+func (t *Transfer) scrollbarMetricsIn(listRc xc.RECT, side TransferDirection) (contentH, viewH, max, thumbH, thumbTop int32, ok bool) {
+	viewH = listRc.Bottom - listRc.Top
+	contentH = int32(len(t.pageItems(side))) * transferRowH
+	if viewH <= 0 || contentH <= viewH {
+		return 0, 0, 0, 0, 0, false
+	}
+	max = contentH - viewH
+	scroll := t.scroll[side]
+	if scroll < 0 {
+		scroll = 0
+	}
+	if scroll > max {
+		scroll = max
+	}
+	thumbH = viewH * viewH / contentH
+	if thumbH < transferScrollMinH {
+		thumbH = transferScrollMinH
+	}
+	if thumbH > viewH {
+		thumbH = viewH
+	}
+	thumbTop = listRc.Top
+	if track := viewH - thumbH; track > 0 {
+		thumbTop += scroll * track / max
+	}
+	return contentH, viewH, max, thumbH, thumbTop, true
+}
+
+// beginScrollDrag 按下滚动条: 点在滑块上保留抓取偏移; 点在轨道上先把滑块中心跳到点击处.
+func (t *Transfer) beginScrollDrag(side TransferDirection, y int32) {
+	lc := t.layout()
+	listRc := lc.list[side]
+	_, _, _, thumbH, thumbTop, ok := t.scrollbarMetricsIn(listRc, side)
+	if !ok {
+		return
+	}
+	thumb := xc.RECT{Left: listRc.Right - transferScrollW, Top: thumbTop, Right: listRc.Right, Bottom: thumbTop + thumbH}
+	onThumb := y >= thumb.Top && y < thumb.Bottom
+	grab := thumbH / 2
+	if onThumb {
+		grab = y - thumb.Top
+	}
+	t.dragScroll = int(side)
+	t.dragGrab = grab
+	if t.Element != nil {
+		xc.XEle_SetCapture(t.Handle, true)
+	}
+	if !onThumb {
+		t.dragScrollTo(side, y)
+	}
+}
+
+// dragScrollTo 按拖拽指针位置更新该栏滚动偏移.
+func (t *Transfer) dragScrollTo(side TransferDirection, y int32) {
+	lc := t.layout()
+	listRc := lc.list[side]
+	_, viewH, max, thumbH, _, ok := t.scrollbarMetricsIn(listRc, side)
+	if !ok {
+		return
+	}
+	track := viewH - thumbH
+	if track <= 0 {
+		t.scroll[side] = 0
+		return
+	}
+	top := y - t.dragGrab - listRc.Top
+	if top < 0 {
+		top = 0
+	}
+	if top > track {
+		top = track
+	}
+	s := top * max / track
+	if s < 0 {
+		s = 0
+	}
+	if s > max {
+		s = max
+	}
+	t.scroll[side] = s
+}
+
+func (t *Transfer) endScrollDrag() {
+	if t.dragScroll < 0 {
+		return
+	}
+	t.dragScroll = -1
+	t.dragGrab = 0
+	if t.Element != nil {
+		xc.XEle_SetCapture(t.Handle, false)
+	}
+}
+
+// transferWheelLocal 把 XE_MOUSEWHEEL 的屏幕物理坐标换算成元素内逻辑坐标
+// (与 colorPickerCursorLocal 同一套: 屏幕物理 − 窗口客户区屏幕原点 − 元素物理矩形, 再除 DPI).
+func transferWheelLocal(hEle int, pPt *xc.POINT) (int32, int32, bool) {
+	if hEle == 0 || pPt == nil {
+		return 0, 0, false
+	}
+	hwnd := xc.XWidget_GetHWND(hEle)
+	if hwnd == 0 {
+		return 0, 0, false
+	}
+	var origin wapi.POINT
+	if !wapi.ClientToScreen(hwnd, &origin) {
+		return 0, 0, false
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRectDPI(hEle, &rc)
+	scale := 1.0
+	if hw := xui.HostWindowOf(hEle); hw != 0 {
+		if dpi := xc.XWnd_GetDPI(hw); dpi > 0 {
+			scale = float64(dpi) / 96
+		}
+	}
+	x := float64(pPt.X-origin.X-rc.Left) / scale
+	y := float64(pPt.Y-origin.Y-rc.Top) / scale
+	return int32(x), int32(y), true
 }
 
 // ===== 绘制 =====
@@ -2229,30 +2399,21 @@ func (t *Transfer) paintList(p *xui.Painter, th *xui.Theme, lc transferLayout, s
 			p.StrokeRound(&ring, th.Ring, th.RadiusSm(), 2)
 		}
 	}
-	// 滚动条滑块(纯展示)
-	if contentH > viewH && viewH > 0 {
-		thumbH := viewH * viewH / contentH
-		if thumbH < transferScrollMinH {
-			thumbH = transferScrollMinH
-		}
-		if thumbH > viewH {
-			thumbH = viewH
-		}
-		maxOff := contentH - viewH
-		y := listRc.Top
-		if maxOff > 0 {
-			y += scroll * (viewH - thumbH) / maxOff
-		}
+	// 滚动条滑块(可拖拽: 命中区贴列表右缘, 拖动改 t.scroll)
+	if _, _, _, thumbH, thumbTop, ok := t.scrollbarMetricsIn(listRc, side); ok {
 		thumb := xc.RECT{
 			Left:   listRc.Right - transferScrollW,
-			Top:    y,
+			Top:    thumbTop,
 			Right:  listRc.Right,
-			Bottom: y + thumbH,
+			Bottom: thumbTop + thumbH,
 		}
-		col := th.Foreground.ScaleAlpha(0.45)
+		active := t.dragScroll == i || (t.hover.kind == transferHitScrollbar && t.hover.side == side)
+		hv := xui.HoverItem(t.Handle, transferScrollbarHoverKey(side), active && !disabled)
+		a0, a1 := 0.45, 0.61
 		if th.IsDark() {
-			col = th.Foreground.ScaleAlpha(0.22)
+			a0, a1 = 0.22, 0.35
 		}
+		col := th.Foreground.ScaleAlpha(a0 + (a1-a0)*hv)
 		if disabled {
 			col = col.ScaleAlpha(0.5)
 		}
@@ -2374,11 +2535,12 @@ func (t *Transfer) countText(side TransferDirection) string {
 // ===== 悬停键(单元素里逐项过渡用稳定下标键) =====
 
 const (
-	transferHoverActionRight int32 = 1
-	transferHoverActionLeft  int32 = 2
-	transferHoverPagerBase   int32 = 10
-	transferHoverRowBase     int32 = 1000
-	transferHoverRemoveBase  int32 = 1000000
+	transferHoverActionRight   int32 = 1
+	transferHoverActionLeft    int32 = 2
+	transferHoverPagerBase     int32 = 10
+	transferHoverScrollbarBase int32 = 20
+	transferHoverRowBase       int32 = 1000
+	transferHoverRemoveBase    int32 = 1000000
 )
 
 func transferActionHoverKey(dir TransferDirection) int32 {
@@ -2390,6 +2552,10 @@ func transferActionHoverKey(dir TransferDirection) int32 {
 
 func transferPagerHoverKey(side TransferDirection, which int) int32 {
 	return transferHoverPagerBase + int32(side)*2 + int32(which)
+}
+
+func transferScrollbarHoverKey(side TransferDirection) int32 {
+	return transferHoverScrollbarBase + int32(side)
 }
 
 func transferRowHoverKey(side TransferDirection, filteredIdx int) int32 {
@@ -2408,6 +2574,8 @@ func transferHitHoverKey(h transferHit) int32 {
 		return transferPagerHoverKey(h.side, 0)
 	case transferHitPagerNext:
 		return transferPagerHoverKey(h.side, 1)
+	case transferHitScrollbar:
+		return transferScrollbarHoverKey(h.side)
 	case transferHitRow:
 		return transferRowHoverKey(h.side, h.index)
 	case transferHitRemove:

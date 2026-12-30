@@ -510,6 +510,10 @@ func TestTransferLayoutAndHit(t *testing.T) {
 	if lc.searchBox[0].Top <= lc.header[0].Bottom || lc.edit[0].Left <= lc.searchBox[0].Left || lc.edit[0].Right > lc.searchBox[0].Right {
 		t.Fatalf("搜索框 / Edit 布局不对: sb=%+v edit=%+v", lc.searchBox[0], lc.edit[0])
 	}
+	// 搜索框在复选框左缘基础上向外扩 2px
+	if lc.searchBox[0].Left != lc.checkBox[0].Left-transferSearchOutset {
+		t.Fatalf("搜索框左缘 = %d, 应在复选框左缘 %d 外侧 %dpx", lc.searchBox[0].Left, lc.checkBox[0].Left, transferSearchOutset)
+	}
 	if lc.list[0].Top <= lc.searchBox[0].Bottom {
 		t.Fatalf("列表应在搜索框下方: list=%+v sb=%+v", lc.list[0], lc.searchBox[0])
 	}
@@ -568,5 +572,47 @@ func TestTransferLayoutAndHit(t *testing.T) {
 	rmX := olc.list[1].Right - transferRowPad - transferRemoveSize/2
 	if h := one.hitAtLayout(olc, rmX, ry); h.kind != transferHitRemove || h.key != "b" {
 		t.Fatalf("单向移除钮命中 = %+v, want remove b", h)
+	}
+}
+
+func TestTransferScrollbarMetricsAndHit(t *testing.T) {
+	items := make([]TransferItem, 20)
+	for i := range items {
+		items[i] = TransferItem{Key: string(rune('a' + i)), Label: "item"}
+	}
+	tr := newTransferForTest(WithTransferItems(items))
+	rc := xc.RECT{Left: 0, Top: 0, Right: 400, Bottom: 320}
+	lc := tr.computeLayout(rc)
+	listRc := lc.list[TransferLeft]
+	contentH, viewH, max, thumbH, thumbTop, ok := tr.scrollbarMetricsIn(listRc, TransferLeft)
+	if !ok || contentH != 20*transferRowH || viewH <= 0 || max != contentH-viewH {
+		t.Fatalf("滚动条度量不对: ok=%v content=%d view=%d max=%d", ok, contentH, viewH, max)
+	}
+	if thumbH < transferScrollMinH || thumbH > viewH || thumbTop != listRc.Top {
+		t.Fatalf("初始滑块不对: thumbH=%d thumbTop=%d view=%d", thumbH, thumbTop, viewH)
+	}
+	// 命中: 贴列表右缘 10px 内命中滚动条, 左侧仍命中行
+	sx := listRc.Right - transferScrollHitW/2
+	sy := listRc.Top + 20
+	if h := tr.hitAtLayout(lc, sx, sy); h.kind != transferHitScrollbar || h.side != TransferLeft {
+		t.Fatalf("滚动条命中 = %+v, want scrollbar left", h)
+	}
+	if h := tr.hitAtLayout(lc, listRc.Right-transferScrollHitW-2, sy); h.kind != transferHitRow {
+		t.Fatalf("滚动条命中区左侧应为行命中, got %+v", h)
+	}
+	// 滚到底: 滑块贴底
+	tr.scroll[TransferLeft] = max
+	_, _, _, thumbH2, thumbTop2, _ := tr.scrollbarMetricsIn(listRc, TransferLeft)
+	if thumbTop2 != listRc.Bottom-thumbH2 {
+		t.Fatalf("滚到底滑块应贴底: top=%d bottom=%d thumbH=%d", thumbTop2, listRc.Bottom, thumbH2)
+	}
+	// 内容不足: 不显示滚动条, 也不命中
+	short := newTransferForTest(WithTransferItems(items[:2]))
+	lc2 := short.computeLayout(rc)
+	if _, _, _, _, _, ok := short.scrollbarMetricsIn(lc2.list[TransferLeft], TransferLeft); ok {
+		t.Fatal("内容不足时不应有滚动条")
+	}
+	if h := short.hitAtLayout(lc2, lc2.list[TransferLeft].Right-2, lc2.list[TransferLeft].Top+10); h.kind == transferHitScrollbar {
+		t.Fatalf("内容不足时右缘不应命中滚动条, got %+v", h)
 	}
 }

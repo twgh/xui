@@ -1837,6 +1837,12 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
 246. **子元素开了 `EnableEvent_XE_MOUSEWHEEL(true)` 后会吞掉外层 ScrollArea 的滚轮: 滚不动时必须手动转发给父级 LayoutFrame**(`transfer.go` 的 `onMouseWheel` / `forwardWheel`):
      - **现象**: 指针停在穿梭框上滚轮时整个表单页滚不动, 即使该栏列表内容不足 / 已滚到边界; 指针移到别处(或卡片空白)又能滚。
      - **根因**: ScrollArea 的页面滚动依赖"子元素 `XE_MOUSEWHEEL` 默认禁用 → 滚轮冒泡到框架"; 一旦子元素自己 `EnableEvent_XE_MOUSEWHEEL(true)` 并挂了 `AddEvent_MouseWheel`, 框架把滚轮直接派发给该元素, 回调里不置 `pbHandled` 也不会再冒泡给外层 LayoutFrame(同 ScrollArea 注释里"子元素的 XE_MOUSEWHEEL 默认禁用"的前提)。
-     - **修法**: 元素自己的滚轮回调先滚自己的列表(每格 3 行 = 60px); 滚不动(内容不足 / 到边界 / 指针在非列表区)时沿 `XWidget_GetParentEle` 向上找 `XC_LAYOUT_FRAME` / `XC_SCROLLVIEW`, 用 `XSView_GetViewPosV` 取当前位置、`XSView_ScrollPosYV(pos ± 60)` 滚一档, 位置真的变了才置 `pbHandled = true`(到顶/到底自然继续交回上层).
+     - **修法**: 元素自己的滚轮回调先滚自己的列表(每格 3 行 = 96px); 滚不动(内容不足 / 到边界 / 指针在非列表区)时沿 `XWidget_GetParentEle` 向上找 `XC_LAYOUT_FRAME` / `XC_SCROLLVIEW`, 用 `XSView_GetViewPosV` 取当前位置、`XSView_ScrollPosYV(pos ± 60)` 滚一档, 位置真的变了才置 `pbHandled = true`(到顶/到底自然继续交回上层).
      - **实测**: demo 表单2 页指针停在内容不足的穿梭框右栏上滚轮, 整个表单页正常下滚; 列表内容超出时先滚列表自身、到边界后再带动外层页面滚动。
+
+247. **`XE_MOUSEWHEEL` 回调里的 `pPt` 是屏幕物理坐标不是元素内逻辑坐标; 滚轮只派发给当前悬停(stay)元素, 脚本不移动鼠标直接发滚轮会落到旧元素**(`transfer.go` 的 `transferWheelLocal` / `onMouseWheel`):
+     - **现象**: 列表内容溢出、滚动条可见时, 指针停在列表上滚轮完全没反应(或把外层页面滚走); 探针里只发 WM_MOUSEWHEEL 不先移动鼠标时, 滚轮事件打到上一次悬停的元素上。
+     - **根因**: ① xcgui 把 WM_MOUSEWHEEL 的 lParam(屏幕物理像素) 直接作为 pPt 传给 `XE_MOUSEWHEEL`, 与 `AddEvent_MouseMove` / `AddEvent_LButtonDown` 的元素内逻辑坐标不同 —— 拿 pPt 直接和布局矩形比较会恒落空, 栏命中失败后被当成"非列表区"处理; ② 滚轮派发给窗口当前的 stay 元素(`XWnd_GetStayEle`, 由 WM_MOUSEMOVE 更新), 只发滚轮不移动光标会命中旧 stay 元素; ③ 滚轮回调里先改了 `t.scroll` 再调 `clampScrollSide` 判断"是否变化", 比较的是已被写过的字段, 没夹取时恒返回 false → 既不重绘也不消费滚轮。
+     - **修法**: ① 滚轮回调先换算坐标: `wapi.ClientToScreen(XWidget_GetHWND(hEle))` 取窗口客户区屏幕原点 + `xc.XEle_GetWndClientRectDPI(hEle)` 取元素物理矩形 + `XWnd_GetDPI` 求缩放, `(pPt - origin - rc) / scale` 得到元素内逻辑坐标后再做栏命中; ② 改完 `t.scroll` 后用改动前的旧值比较决定是否重绘 / 置 `pbHandled`(夹取用单独的 clamp 调用, 不看它的返回值); ③ 滚动条做成可拖拽: 命中区贴列表右缘 10px、`SetCapture` 拖出元素继续、点轨道把滑块中心跳到点击处。
+     - **实测**: 探针(30 项 / 高 240): 鼠标移到列表后滚轮每格 3 行(content1..8 → content6..11), 拖动滑块滚到 content19..24; 内容不足时滚轮转发外层页面滚动; demo 表单2 搜索框左右在复选框 / 计数对齐基础上再各外扩 2px。
 

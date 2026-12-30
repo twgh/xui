@@ -5,6 +5,15 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Transfer 搜索框左右各外扩 2px(2026-12-30)**:
+  - **改动**: `transfer.go` 搜索框在行内容内缩 8px 的对齐基础上, 左右各再向外扩 2px(`transferSearchOutset = 2`, 左缘在复选框左缘外侧 2px、右缘在计数右缘外侧 2px); 搜索图标 / Edit 位置随壳体同步; 单测断言与 DESIGN / ANTD-AUDIT / README 同步.
+
+- ✅ **Transfer 用户报障修复: 列表滚轮失效 / 滚动条拖不动 + 搜索框左缘与复选框对齐(2026-12-30)**:
+  - **现象**: 列表内容溢出时滚动条滑块拖不动; 指针停在列表上滚轮没用(内容不足时反而把外层页面滚走); 要在列表里点很多下之后滚轮才偶发滚动; 搜索框左缘比表头 / 行复选框左缘靠左 8px。
+  - **根因**: ① `XE_MOUSEWHEEL` 回调里的 `pPt` 是屏幕物理坐标(WM_MOUSEWHEEL lParam), 与布局用的元素内逻辑坐标不同, 按栏命中恒失败被当成"非列表区"转发外层; ② 滚轮回调里先把 `t.scroll` 加上步长再调 `clampScrollSide` 看"是否变化", 比较的是已被写过的值, 没夹取时恒返回 false → 既不重绘也不消费滚轮(点很多下只是反复触发重绘/hover); ③ 滚动条只画不处理鼠标, 没有拖拽; ④ 搜索框从栏内边缘 `innerL` 起画, 而复选框 / 行内容内缩 8px(见 DESIGN 第八节 247)。
+  - **修法**: ① 新增 `transferWheelLocal` 把屏幕物理 `pPt` 经 `ClientToScreen` + `XEle_GetWndClientRectDPI` + DPI 换算成元素内逻辑坐标再做栏命中; ② 滚轮改完 `scroll` 后与改动前旧值比较决定重绘 / 置 `pbHandled`, 到边界 / 内容不足再转发外层 `LayoutFrame`; ③ 滚动条改 6px 宽可拖拽: 命中区贴列表右缘 10px, 点轨道把滑块中心跳到点击处并开始拖, `SetCapture` 拖出元素继续, 悬停 / 拖动加深; ④ 搜索框左右内缩 8px, 左缘与表头 / 行复选框对齐、右缘与计数对齐。
+  - **验收**: 单测新增 `TestTransferScrollbarMetricsAndHit` 并补搜索框左对齐断言; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add transfer` 与 `add --all` 后 `go build ./ui` 通过; 探针(30 项 / 高 240, 150% DPI)实测鼠标移到列表后滚轮每格 3 行(content1..8 → content6..11)、拖滑块到 content19..24、内容不足时滚轮转发外层页面滚动; demo 表单2 实测搜索框与复选框 / 计数对齐; DESIGN 第八节 247 与索引、ANTD-AUDIT 第十三节、README 同步.
+
 - ✅ **antd Transfer 台账与组件落地: 双栏穿梭 / 三态全选 / 双栏搜索 / 单向 / 分页 / 校验与 Field / 键盘 + demo 表单2 对照卡(2026-12-30)**:
   - **台账**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 新增第十三节(13.1–13.9)与组件清单第 12 项: TR1 双栏穿梭核心 / TR2 目标键与 OnChange / TR3 选中与 OnSelectChange / TR4 全选半选 / TR5 双栏搜索 / TR6 操作按钮 / TR7 oneWay / TR8 分页 / TR9 禁用 / TR10 校验与 Field / TR11 键盘与焦点 / TR12 滚动与列表高度 / TR13–TR17 不搬项(自定义渲染 / 自定义操作文案 / 样式钩子等).
   - **新增组件 `transfer`**: `TransferItem{Key,Label,Disabled}` / `TransferDirection`(`TransferLeft/TransferRight`, `String()` 返回 "left"/"right") / `NewTransfer(x,y,cx,cy,parent, opts...)`; 构造选项 `WithTransferItems/TargetKeys/Titles/ItemUnit/NotFound/SearchPlaceholder/Search/Filter/OneWay/Pagination/ShowSelectAll/Height/Disabled/Invalid/OnChange/OnSelectChange/OnSearch`; 运行时 `Items/SetItems/TargetKeys/SetTargetKeys/SourceSelectedKeys/TargetSelectedKeys/SetSelectedKeys/SearchValue/SetSearchValue/SetDisabled/Disabled/SetInvalid/Invalid/OnChange/OnSelectChange/OnSearch/FieldValue/SetFieldState/FieldDisabled`; 程序化 `Set*` 不触发回调, 回调参数为副本.
