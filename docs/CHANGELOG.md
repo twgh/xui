@@ -5,6 +5,14 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Transfer 台账与组件落地: 双栏穿梭 / 三态全选 / 双栏搜索 / 单向 / 分页 / 校验与 Field / 键盘 + demo 表单2 对照卡(2026-12-30)**:
+  - **台账**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 新增第十三节(13.1–13.9)与组件清单第 12 项: TR1 双栏穿梭核心 / TR2 目标键与 OnChange / TR3 选中与 OnSelectChange / TR4 全选半选 / TR5 双栏搜索 / TR6 操作按钮 / TR7 oneWay / TR8 分页 / TR9 禁用 / TR10 校验与 Field / TR11 键盘与焦点 / TR12 滚动与列表高度 / TR13–TR17 不搬项(自定义渲染 / 自定义操作文案 / 样式钩子等).
+  - **新增组件 `transfer`**: `TransferItem{Key,Label,Disabled}` / `TransferDirection`(`TransferLeft/TransferRight`, `String()` 返回 "left"/"right") / `NewTransfer(x,y,cx,cy,parent, opts...)`; 构造选项 `WithTransferItems/TargetKeys/Titles/ItemUnit/NotFound/SearchPlaceholder/Search/Filter/OneWay/Pagination/ShowSelectAll/Height/Disabled/Invalid/OnChange/OnSelectChange/OnSearch`; 运行时 `Items/SetItems/TargetKeys/SetTargetKeys/SourceSelectedKeys/TargetSelectedKeys/SetSelectedKeys/SearchValue/SetSearchValue/SetDisabled/Disabled/SetInvalid/Invalid/OnChange/OnSelectChange/OnSearch/FieldValue/SetFieldState/FieldDisabled`; 程序化 `Set*` 不触发回调, 回调参数为副本.
+  - **实现**: `transfer.go` 单元素自绘(两栏 Card + 1px Border + RadiusLg, 标题行 16px 三态复选框 + 标题 + 计数, 32 高行 hover bg-accent / 选中 bg-muted / 16px 复选框, 中间 32×32 图标操作钮, 页脚 28 高简单分页器, 4px 自绘滑块) + 两个透明原生 Edit 承载搜索框; 左栏按 items 顺序、右栏按 targetKeys 顺序(缺失键忽略); 右移前置 concat / 左移剔除, 移动清空源侧选中, 回调顺序清选中 → OnSelectChange → OnChange; 表头三态只统计过滤后可见且未禁用项, 隐藏选中保留; 单向右栏行尾移除钮(无复选框 / 无全选, 只留右移钮), 移除回调 direction=left; 双栏独立搜索默认大小写不敏感包含 Label, 自定义 filter 仅非空输入调用, Esc 清空回调 OnSearch(dir,""), 过滤不清选中并夹取页码; 分页每栏独立页码; 整体禁用 50% 透明并禁用 Edit, invalid 两栏边框换 Destructive, Field 集成; 根元素 Tab 站点 + 窗口级 KeyDown 分派(↑↓/Home·End/←→/Space/Enter/Ctrl+A/PageUp·Down), 键盘操作先 `xui.NoteKeyboard()` 使聚焦行 2px Ring 显示, Shift+点击过滤后可见列表区间选择.
+  - **踩坑**: 父级 `LButtonDown` 里的 `SetFocus()` 会抢走子 Edit 焦点(点搜索框没反应), 命中搜索框区域时不抢(见 DESIGN 第八节 245); 根元素开 `XE_MOUSEWHEEL` 会吞掉外层 ScrollArea 滚轮, 列表滚不动 / 到边界 / 非列表区时沿父链手动 `XSView_ScrollPosYV` 转发一档(见第八节 246).
+  - **demo / 分发**: demo 表单2 新增「穿梭框(Transfer)」与「穿梭框 · 扩展」两张卡(基本用法 + 回调状态 / 搜索 + OnSearch 状态 / 单向 / 分页 / 整体禁用与校验失败 / Field 必填校验 + 切换禁用按钮); `registry.json` 新增 `transfer`(`files: transfer.go + textopt.go + cursor.go`, deps 空); DESIGN 组件表 / 语义汇总 / 变体映射 / 已知差异、README 组件表、HANDOFF 组件覆盖(81 = 63 + 18)同步.
+  - **验收**: 新增 `components/transfer_test.go` 9 组单测(拆分顺序 / 移动与回调顺序参数副本 / 全选三态与过滤保留 / Shift 区间 / 单向移除 / 搜索过滤与 Esc / 分页夹取 / 选项与 Field / 布局与命中); `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目 `add transfer` 与 `add --all` 后 `go build ./ui` 均通过; demo 150% DPI 亮 / 暗主题实机点验: 行选中半选减号与计数、右移前置与状态 Label、搜索框聚焦键入过滤与 Esc 清空、单向右栏 × 移除、分页下一页 2/3、键盘 ↓ + Space + Enter 移动、禁用 / 校验 / Field 必填、聚焦行 Ring 与滚轮转发外层页面滚动.
+
 - ✅ **ColorPicker 用户报障修复: 单滑块时预览块收小 + 格式下拉按钮与列表增宽(2026-12-29)**:
   - **现象**: 未开启透明度(只有一条色相条)时, 右侧 44×44 当前颜色预览块比滑块条大很多, 显得突兀; 格式下拉列表宽 64, 当前项 "RGB ✓" 的文字与对勾挤在一起, 右侧像被裁掉; 输入行左侧格式下拉钮宽 44 也太紧凑。
   - **根因**: 预览块固定 44×44 只按两条轨道(色相 + 透明度)比例设计; 格式下拉宽 64 扣掉内边距与对勾区后文字区只剩约 28px, 放不下 "RGB"; 格式钮宽 44 扣掉左右留白与 chevron 后文字区同样只有约 28px。

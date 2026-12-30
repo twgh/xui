@@ -322,6 +322,10 @@
     "questionnaire": {
       "files": ["questionnaire.go"],
       "deps": ["button", "input", "label"]
+    },
+    "transfer": {
+      "files": ["transfer.go", "textopt.go", "cursor.go"],
+      "deps": []
     }
   }
 }

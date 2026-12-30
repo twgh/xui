@@ -122,6 +122,31 @@ func buildForm2Page(body *widget.LayoutEle) {
 		return 0
 	})
 
+	// ---- 左列 2: 穿梭框(Transfer) ----
+	_, vTR := autoCard(colL.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "穿梭框(Transfer)", vTR.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"双栏穿梭: 行点击选中 / 全选三态 / Shift 区间 / 移动回调; 键盘 ↑↓ 移行、←→ 切栏、Space 勾选、Enter 移动", vTR.Handle))
+
+	xui.ItemFill(hint(vTR.Handle, "基本用法(含禁用项 content4; 标题 / 计数 / 空态)"))
+	tr1 := ui.NewTransfer(0, 0, 0, 0, vTR.Handle,
+		ui.WithTransferItems(transferDemoItems(11)),
+		ui.WithTransferTargetKeys([]string{"k2", "k5", "k8"}),
+		ui.WithTransferTitles("源列表", "目标列表"))
+	xui.ItemFill(tr1)
+	tr1State := ui.NewLabel(0, 0, 0, 0, "目标: k2,k5,k8", vTR.Handle).SetMuted()
+	xui.ItemFill(tr1State)
+	tr1Sel := ui.NewLabel(0, 0, 0, 0, "选中: 源 0 / 目标 0", vTR.Handle).SetMuted()
+	xui.ItemFill(tr1Sel)
+	tr1.OnChange(func(keys []string, dir ui.TransferDirection, move []string) {
+		tr1State.SetText(fmt.Sprintf("目标: %s · 方向: %s · 移动: %s",
+			strings.Join(keys, ","), dir.String(), strings.Join(move, ","))).Redraw()
+	})
+	tr1.OnSelectChange(func(src, tgt []string) {
+		tr1Sel.SetText(fmt.Sprintf("选中: 源 %d (%s) / 目标 %d (%s)",
+			len(src), strings.Join(src, ","), len(tgt), strings.Join(tgt, ","))).Redraw()
+	})
+
 	// ---- 右列 1: 下拉框 ----
 	_, v4 := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "下拉框", v4.Handle))
@@ -420,4 +445,99 @@ func buildForm2Page(body *widget.LayoutEle) {
 		ui.WithAutoCompletePlaceholder("禁用"),
 		ui.WithAutoCompleteItems([]ui.SelectItem{{Value: "a", Text: "Alpha"}}))
 	xui.ItemWidth(acDis, 140)
+
+	// ---- 右列 5: 穿梭框 · 扩展(搜索 / 单向 / 分页 / 禁用 / 校验) ----
+	_, vTR2 := autoCard(colR.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "穿梭框 · 扩展", vTR2.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"双栏搜索 / 单向移除 / 分页 / 整体禁用 / 校验态与 Field 集成", vTR2.Handle))
+
+	xui.ItemFill(hint(vTR2.Handle, "带搜索框(默认不区分大小写包含 Label; Esc 清空)"))
+	trSearch := ui.NewTransfer(0, 0, 0, 0, vTR2.Handle,
+		ui.WithTransferItems(transferDemoItems(8)),
+		ui.WithTransferTargetKeys([]string{"k3", "k6"}),
+		ui.WithTransferSearch(),
+		ui.WithTransferSearchPlaceholder("搜索 content..."))
+	xui.ItemFill(trSearch)
+	trSearchState := ui.NewLabel(0, 0, 0, 0, "搜索: (空)", vTR2.Handle).SetMuted()
+	xui.ItemFill(trSearchState)
+	trSearch.OnSearch(func(dir ui.TransferDirection, value string) {
+		trSearchState.SetText(fmt.Sprintf("搜索 %s: %q", dir.String(), value)).Redraw()
+	})
+
+	xui.ItemFill(hint(vTR2.Handle, "单向模式(WithTransferOneWay: 右栏行尾移除钮, 只留右移钮)"))
+	trOne := ui.NewTransfer(0, 0, 0, 0, vTR2.Handle,
+		ui.WithTransferItems(transferDemoItems(6)),
+		ui.WithTransferTargetKeys([]string{"k2", "k5"}),
+		ui.WithTransferOneWay())
+	xui.ItemFill(trOne)
+
+	xui.ItemFill(hint(vTR2.Handle, "分页(每页 5 条) + 搜索"))
+	trPage := ui.NewTransfer(0, 0, 0, 0, vTR2.Handle,
+		ui.WithTransferItems(transferDemoItems(12)),
+		ui.WithTransferTargetKeys([]string{"k11"}),
+		ui.WithTransferSearch(),
+		ui.WithTransferPagination(5))
+	xui.ItemFill(trPage)
+
+	xui.ItemFill(hint(vTR2.Handle, "整体禁用 / 校验失败"))
+	trDis := ui.NewTransfer(0, 0, 0, 0, vTR2.Handle,
+		ui.WithTransferItems(transferDemoItems(5)),
+		ui.WithTransferTargetKeys([]string{"k2"}),
+		ui.WithTransferHeight(220),
+		ui.WithTransferDisabled())
+	xui.ItemFill(trDis)
+	trInv := ui.NewTransfer(0, 0, 0, 0, vTR2.Handle,
+		ui.WithTransferItems(transferDemoItems(5)),
+		ui.WithTransferTargetKeys([]string{"k3"}),
+		ui.WithTransferHeight(220),
+		ui.WithTransferInvalid())
+	xui.ItemFill(trInv)
+
+	xui.ItemFill(hint(vTR2.Handle, "Field 必填校验(FieldValue / SetFieldState 级联禁用)"))
+	trFieldWrap := ui.NewField(0, 0, 0, 0, vTR2.Handle,
+		ui.WithFieldRequired(), ui.WithFieldRequiredMessage("请选择至少一项到目标栏"))
+	xui.ItemFill(trFieldWrap)
+	trFieldWrap.Label("目标条目")
+	trField := ui.NewTransfer(0, 0, 0, 0, trFieldWrap.Handle,
+		ui.WithTransferItems(transferDemoItems(4)),
+		ui.WithTransferHeight(240))
+	xui.ItemFill(trField)
+	trFieldWrap.Attach(trField)
+	trFieldErr := ui.NewFieldError(0, 0, 0, 0, trFieldWrap.Handle)
+	xui.ItemFill(trFieldErr)
+	trFieldWrap.AttachError(trFieldErr)
+	trFieldState := ui.NewLabel(0, 0, 0, 0, "校验: (尚未校验)", vTR2.Handle).SetMuted()
+	xui.ItemFill(trFieldState)
+	trFieldBtnRow := xui.HStack(vTR2.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	trDisBtn := ui.NewButton(0, 0, 0, 0, "切换禁用", trFieldBtnRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	trDisBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		trDis.SetDisabled(!trDis.Disabled())
+		return 0
+	})
+	trFieldBtn := ui.NewButton(0, 0, 0, 0, "校验必填", trFieldBtnRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	trFieldBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if trFieldWrap.Validate() {
+			trFieldState.SetText("校验: 通过(" + trField.FieldValue() + ")")
+		} else {
+			trFieldState.SetText("校验: 未通过")
+		}
+		trFieldState.Redraw()
+		return 0
+	})
+}
+
+// transferDemoItems 造 n 条演示条目(k1..kn, k4 禁用).
+func transferDemoItems(n int) []ui.TransferItem {
+	items := make([]ui.TransferItem, 0, n)
+	for i := 1; i <= n; i++ {
+		items = append(items, ui.TransferItem{
+			Key:      fmt.Sprintf("k%d", i),
+			Label:    fmt.Sprintf("content%d", i),
+			Disabled: i == 4,
+		})
+	}
+	return items
 }

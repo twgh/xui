@@ -1828,3 +1828,15 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 在共用助手 `d2dfill.go` 加 `fillRoundRectSmooth` / `strokeRoundRectSmooth`: 用 `d2dTransform` 设好与 `fillPolygonsSmooth` 同一套坐标系变换(经 `XDraw_ConvRect` 换算画布偏移 + DPI 缩放), `ID2D1Factory.CreateRoundedRectangleGeometry` 建圆角矩形, 分别 `FillGeometryColor` / `DrawGeometryColor`; 线宽传逻辑像素, 由变换矩阵统一缩放。SV 四角蒙版、色相 / 透明度胶囊轨道与预览块全部改用这套几何, D2D 不可用时仍回落 `FillRound` / `StrokeRound`。
      - **实测**: 150% DPI `PrintWindow` 取物理像素: SV 四个角圆弧与 1px `Border` 同边界、无漏底色像素; 色相 / 透明度条两端圆帽弧线连续、边框完整; 与预览块圆角一致。
 
+245. **自绘元素里嵌原生 Edit 时, 根元素 `LButtonDown` 里的 `SetFocus()` 会把子 Edit 刚拿到的焦点抢回根元素**(`transfer.go` 的 `down` 回调):
+     - **现象**: 搜索框里的原生 Edit 能正常画出占位符, 但点上去没反应 —— 不出现焦点环、键入的字不落框、`Edit_Changed` 不触发; 键盘 Tab 也看不出明显变化。
+     - **根因**: 点击子 Edit 时父元素同样会收到 `LButtonDown`(事件向父级派发); 根元素回调里无条件 `ele.SetFocus()` 把焦点从 Edit 抢回根元素, 随后键入的字符发给根元素(没有处理输入)所以像"没反应"。
+     - **修法**: 根元素 `LButtonDown` 先做命中测试, 命中搜索框区域(含左侧图标区)时不调 `ele.SetFocus()` —— 子 Edit 自己拿焦点; 点在图标区/搜索框壳体(Edit 之外)由 `LButtonUp` 的 `activate(hitSearch)` 调 `edit.SetFocus()` 补上; 其余区域(行 / 全选 / 操作钮 / 分页钮)才把焦点给根元素。
+     - **实测**: demo 表单2 穿梭框: 点左搜索框出现 3px 焦点环, 键入 `5` 立即过滤为 content5 并触发 `OnSearch("left","5")`, Esc 清空并回调 `OnSearch("left","")`; 右侧搜索框同样正常聚焦输入。
+
+246. **子元素开了 `EnableEvent_XE_MOUSEWHEEL(true)` 后会吞掉外层 ScrollArea 的滚轮: 滚不动时必须手动转发给父级 LayoutFrame**(`transfer.go` 的 `onMouseWheel` / `forwardWheel`):
+     - **现象**: 指针停在穿梭框上滚轮时整个表单页滚不动, 即使该栏列表内容不足 / 已滚到边界; 指针移到别处(或卡片空白)又能滚。
+     - **根因**: ScrollArea 的页面滚动依赖"子元素 `XE_MOUSEWHEEL` 默认禁用 → 滚轮冒泡到框架"; 一旦子元素自己 `EnableEvent_XE_MOUSEWHEEL(true)` 并挂了 `AddEvent_MouseWheel`, 框架把滚轮直接派发给该元素, 回调里不置 `pbHandled` 也不会再冒泡给外层 LayoutFrame(同 ScrollArea 注释里"子元素的 XE_MOUSEWHEEL 默认禁用"的前提)。
+     - **修法**: 元素自己的滚轮回调先滚自己的列表(每格 3 行 = 60px); 滚不动(内容不足 / 到边界 / 指针在非列表区)时沿 `XWidget_GetParentEle` 向上找 `XC_LAYOUT_FRAME` / `XC_SCROLLVIEW`, 用 `XSView_GetViewPosV` 取当前位置、`XSView_ScrollPosYV(pos ± 60)` 滚一档, 位置真的变了才置 `pbHandled = true`(到顶/到底自然继续交回上层).
+     - **实测**: demo 表单2 页指针停在内容不足的穿梭框右栏上滚轮, 整个表单页正常下滚; 列表内容超出时先滚列表自身、到边界后再带动外层页面滚动。
+
