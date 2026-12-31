@@ -149,12 +149,42 @@ func TestMentionsReplace(t *testing.T) {
 	}
 }
 
+func TestMentionsReplaceMention(t *testing.T) {
+	cases := []struct {
+		name     string
+		text     string
+		caret    int
+		loc      int
+		prefix   string
+		value    string
+		split    string
+		wantText string
+		wantPos  int
+	}{
+		// 光标移到 @ 后选新名字: 整词替换旧名字, 不残留成两个名字
+		{"@ 后整词替换", "@alice ", 1, 0, "@", "bob", " ", "@bob ", 5},
+		{"@ 后整词替换(后有文本)", "@alice there", 1, 0, "@", "bob", " ", "@bob there", 5},
+		{"词中整词替换", "hi @alice", 5, 3, "@", "bob", " ", "hi @bob ", 8},
+		{"多提及只替换当前词", "@alice @bob", 1, 0, "@", "dave", " ", "@dave @bob", 6},
+		{"关闭分隔符整词替换", "@alice", 1, 0, "@", "bob", "", "@bob", 4},
+		// 光标在词尾且后面是分隔符 / 空白: 仍按 rc 口径替换, 不吞后面的文本
+		{"词尾替换", "@alice there", 6, 0, "@", "bob", " ", "@bob there", 5},
+		{"普通输入路径", "@al", 3, 0, "@", "alice", " ", "@alice ", 7},
+	}
+	for _, c := range cases {
+		gotText, gotPos := mentionsReplaceMention(c.text, c.caret, c.loc, c.prefix, c.value, c.split)
+		if gotText != c.wantText || gotPos != c.wantPos {
+			t.Errorf("%s: replaceMention = (%q,%d), want (%q,%d)", c.name, gotText, gotPos, c.wantText, c.wantPos)
+		}
+	}
+}
+
 func TestMentionsRowCol(t *testing.T) {
 	text := "abc\ndef\n中文"
 	cases := []struct {
-		pos  int
-		row  int32
-		col  int32
+		pos int
+		row int32
+		col int32
 	}{
 		{0, 0, 0}, {3, 0, 3}, {4, 1, 0}, {7, 1, 3}, {8, 2, 0}, {10, 2, 2},
 		{-1, 0, 0}, {99, 2, 2},

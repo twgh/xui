@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,15 +18,18 @@ import (
 // 提及(Mentions)几何(逻辑像素), 对齐 shadcn 弹层 / ComboboxItem 口径:
 // 条目 h-7(28)、内容四周 p-1(4)、列表高上限 250(antd dropdownHeight)、空态高 40。
 const (
-	mentionsPad      int32 = 4
-	mentionsRowH     int32 = 28
-	mentionsEmptyH   int32 = 40
-	mentionsMaxList  int32 = 250
-	mentionsMinW     int32 = 180
-	mentionsGap      int32 = 4
-	mentionsRowPadX  int32 = 8
-	mentionsEmptyMsg       = "没有找到结果。"
-	mentionsLoadMsg        = "加载中..."
+	mentionsPad     int32 = 4
+	mentionsRowH    int32 = 28
+	mentionsEmptyH  int32 = 40
+	mentionsMaxList int32 = 250
+	mentionsMinW    int32 = 180
+	mentionsGap     int32 = 4
+	mentionsRowPadX int32 = 8
+	// mentionsPadY 是多行文本框的上下内边距: 5 + 行高 22 + 5 = 32, 单行默认高刚好装下,
+	// 不会因多出 1~2px 让原生滚动条常驻(默认 6 时内容高 34 > 32, 空文本也出滚动条)。
+	mentionsPadY     = 5
+	mentionsEmptyMsg = "没有找到结果。"
+	mentionsLoadMsg  = "加载中..."
 )
 
 // MentionsItem 是一条可提及的候选项。Value 是选中后插入 prefix 后面的值(默认过滤匹配它),
@@ -76,27 +80,27 @@ type Mentions struct {
 	*Input
 
 	// 配置(选项在构造时写入, 之后通过方法修改)
-	items       []MentionsItem
-	prefixes    []string
-	split       string
-	filter      func(input string, item MentionsItem) bool
-	filterOff   bool
-	validate    func(search, split string) bool
-	placeholder string
-	emptyText   string
-	placement   MentionsPlacement
-	clear       bool
-	loading     bool
-	autoSize    bool
-	minRows     int32
-	maxRows     int32
+	items        []MentionsItem
+	prefixes     []string
+	split        string
+	filter       func(input string, item MentionsItem) bool
+	filterOff    bool
+	validate     func(search, split string) bool
+	placeholder  string
+	emptyText    string
+	placement    MentionsPlacement
+	clear        bool
+	loading      bool
+	autoSize     bool
+	minRows      int32
+	maxRows      int32
 	initialText  string
 	autoFocus    bool
 	initDisable  bool
 	initInvalid  bool
 	initReadOnly bool
 
-	changes []func(string)
+	changes  []func(string)
 	searches []func(string, string)
 	selects  []func(MentionsItem, string)
 	clears   []func()
@@ -106,15 +110,15 @@ type Mentions struct {
 	enters   []func()
 
 	// 触发测量状态
-	measuring        bool
-	measureText      string
-	measurePrefix    string
-	measureLocation  int // 前缀在文本里的 rune 下标
-	active           int32
-	escDismissed     bool
-	hasLastSearch    bool
-	lastSearchText   string
-	lastSearchPrefix string
+	measuring         bool
+	measureText       string
+	measurePrefix     string
+	measureLocation   int // 前缀在文本里的 rune 下标
+	active            int32
+	escDismissed      bool
+	hasLastSearch     bool
+	lastSearchText    string
+	lastSearchPrefix  string
 	suppress          bool
 	measurePending    bool
 	suppressEnterChar bool // 弹层打开时 Enter 已被消费: 吞掉紧随其后的 WM_CHAR 换行
@@ -389,6 +393,7 @@ func NewMentions(x, y, cx, cy int32, hParent int, opts ...MentionsOption) *Menti
 	inOpts := []InputOption{
 		WithMultiline(),
 		WithPlaceholder(m.placeholder),
+		func(in *Input) { in.padY = mentionsPadY },
 	}
 	if m.initInvalid {
 		inOpts = append(inOpts, WithInputInvalid())
@@ -467,6 +472,9 @@ func NewMentions(x, y, cx, cy int32, hParent int, opts ...MentionsOption) *Menti
 			}
 		}
 		m.hostWheelID, m.hostWindow = 0, 0
+		if m.loadingRow != nil {
+			xui.Spin(m.loadingRow.Handle, false)
+		}
 		if m.panel != nil {
 			m.panel.Destroy()
 		}
@@ -644,6 +652,9 @@ func (m *Mentions) SetLoading(v bool) *Mentions {
 		return m
 	}
 	m.loading = v
+	if !v && m.loadingRow != nil {
+		xui.Spin(m.loadingRow.Handle, false)
+	}
 	if m.built && m.panel != nil {
 		m.applyFilter()
 		m.layoutContent()
@@ -952,6 +963,9 @@ func (m *Mentions) closePopup() {
 	if m == nil || m.panel == nil || !m.panel.IsOpen() {
 		return
 	}
+	if m.loadingRow != nil {
+		xui.Spin(m.loadingRow.Handle, false)
+	}
 	m.panel.Hide()
 	m.emitOpenChange(false)
 }
@@ -1257,6 +1271,7 @@ func (m *Mentions) applyFilter() {
 	}
 	if m.loadingRow != nil {
 		m.loadingRow.Show(false)
+		xui.Spin(m.loadingRow.Handle, false)
 	}
 	visible := 0
 	for _, r := range m.rows {
@@ -1354,7 +1369,7 @@ func (m *Mentions) anchorScreen() (aL, lineTop, lineBot int32, ok bool) {
 	pt := m.GetPointEx(row, col)
 	padY := m.padY
 	if padY <= 0 {
-		padY = 6
+		padY = mentionsPadY
 	}
 	p0 := m.GetPointEx(0, 0)
 	lineH := p0.Y - padY
@@ -1457,7 +1472,7 @@ func (m *Mentions) selectItem(it MentionsItem) {
 		m.stopMeasure()
 		return
 	}
-	newText, newCaret := mentionsReplace(text, cur, m.measureLocation, prefix, it.Value, m.split)
+	newText, newCaret := mentionsReplaceMention(text, cur, m.measureLocation, prefix, it.Value, m.split)
 	prev := text
 	m.suppress = true
 	m.Input.SetValue(newText)
@@ -1586,7 +1601,9 @@ func (m *Mentions) paintLoadingRow(hEle, hDraw int) {
 	cy := (p.Rc.Top + p.Rc.Bottom) / 2
 	x := p.Rc.Left + mentionsRowPadX
 	iconRc := xc.RECT{Left: x, Top: cy - 7, Right: x + 14, Bottom: cy + 7}
-	p.Icon(icons.IconLoaderCircle, &iconRc, t.MutedForeground, 2)
+	// 加载图标按墙钟相位旋转(1s/圈, 由运行时定时器驱动重绘); 退出加载态 / 关闭弹层 /
+	// 销毁时显式 Spin(false) 停表, 否则元素会一直按帧重绘(见 DESIGN 第八节 154)。
+	p.IconRotated(icons.IconLoaderCircle, &iconRc, t.MutedForeground, 2, xui.Spin(hEle, true)*2*math.Pi)
 	x += 14 + 6
 	if f := xui.FontHandle(t.FontDefault); f != 0 {
 		p.Draw.SetFont(f)
@@ -1622,7 +1639,7 @@ func (m *Mentions) fit() {
 	}
 	padY := m.padY
 	if padY <= 0 {
-		padY = 6
+		padY = mentionsPadY
 	}
 	pt := m.GetPointEx(0, 0)
 	lineH := pt.Y - padY
@@ -1792,6 +1809,77 @@ func mentionsHasAnyPrefix(s string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// mentionsReplaceMention 在 mentionsReplace 基础上处理"光标落在已有提及词内部"的情形:
+// 光标在 prefix 之后、旧名字还没走完(后面紧跟非空白 / 非分隔符字符)时整词替换到词尾,
+// 避免选新名字后旧名字残留在光标后拼成两个名字(如 @alice 光标移到 @ 后选 bob → @bob )。
+func mentionsReplaceMention(text string, caret, measureLocation int, prefix, value, split string) (string, int) {
+	r := []rune(text)
+	if caret < 0 {
+		caret = 0
+	}
+	if caret > len(r) {
+		caret = len(r)
+	}
+	if measureLocation < 0 {
+		measureLocation = 0
+	}
+	if measureLocation > caret {
+		measureLocation = caret
+	}
+	plen := utf8.RuneCountInString(prefix)
+	if caret < len(r) && measureLocation+plen <= caret && !mentionsIsBoundaryRune(r, caret, split) {
+		if tokenEnd := mentionsTokenEnd(r, caret, split); tokenEnd > caret {
+			return mentionsReplaceRange(r, measureLocation, tokenEnd, prefix, value, split)
+		}
+	}
+	return mentionsReplace(text, caret, measureLocation, prefix, value, split)
+}
+
+func mentionsIsBoundaryRune(r []rune, i int, split string) bool {
+	if i < 0 || i >= len(r) {
+		return true
+	}
+	if unicode.IsSpace(r[i]) {
+		return true
+	}
+	return split != "" && strings.HasPrefix(string(r[i:]), split)
+}
+
+// mentionsTokenEnd 从 from 起扫到当前提及词尾(空白 / 换行 / split 前)。
+func mentionsTokenEnd(r []rune, from int, split string) int {
+	i := from
+	for i < len(r) && !mentionsIsBoundaryRune(r, i, split) {
+		i++
+	}
+	return i
+}
+
+// mentionsReplaceRange 把 [start, end) 整段替换为 prefix+value+split, 并处理前后分隔符去重。
+func mentionsReplaceRange(r []rune, start, end int, prefix, value, split string) (string, int) {
+	if start < 0 {
+		start = 0
+	}
+	if end > len(r) {
+		end = len(r)
+	}
+	if start > end {
+		start = end
+	}
+	before := string(r[:start])
+	if split != "" && strings.HasSuffix(before, split) {
+		before = before[:len(before)-len(split)]
+	}
+	if before != "" {
+		before += split
+	}
+	after := string(r[end:])
+	if split != "" && strings.HasPrefix(after, split) {
+		after = after[len(split):]
+	}
+	connected := before + prefix + value + split
+	return connected + after, utf8.RuneCountInString(connected)
 }
 
 // mentionsReplace 按 rc-mentions 的 replaceWithMeasure 口径, 把 [measureLocation, caret) 的

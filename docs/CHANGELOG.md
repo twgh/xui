@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Mentions 修复: 单行常驻滚动条 / 加载图标不转 / 光标移回 @ 选新名字残留旧名(2026-12-31)**:
+  - **现象**: ① 单行提及输入框空着或只有一行文字时, 悬停右侧也挂着竖向滚动条; ② 异步加载行的 `loader-circle` 图标是静态的, 不旋转; ③ 先选一个提及(如 `@alice `), 把光标移到 `@` 后从弹层再选一个(如 bob), 得到 `@bob alice ` 两个名字。
+  - **根因**: ① 多行 Edit 默认 14px 字体行高 22 + 上下内边距 6×2 = 34 > 默认高 32, 滚动范围 `GetRange()=1`, 原生滚动条被判定可滚而悬停常驻(见 DESIGN 第八节 250); ② 加载行只画了静态 `p.Icon`, 没接 `xui.Spin` 旋转相位; ③ 选中只按 rc `replaceWithMeasure` 替换 `[前缀, 光标)`, 光标停在 `@` 后时旧名字在光标后原样保留。
+  - **修法**: ① 提及多行上下内边距改 5(5 + 22 + 5 = 32 刚好装下一行), 溢出(换行 / 到 maxRows)时滚动条照常悬停显示; ② `paintLoadingRow` 改用 `p.IconRotated(..., xui.Spin(hEle, true)*2π)`, `SetLoading(false)` / 隐藏加载行 / 关层 / 销毁时显式 `xui.Spin(false)` 停表; ③ 新增 `mentionsReplaceMention`: 光标落在已有提及词内部(前缀后、词尾前)时整词替换到词尾, 前后分隔符去重规则不变, 词尾 / 普通输入仍走 `mentionsReplace`。
+  - **验收**: 单测新增 `TestMentionsReplaceMention` 7 例(`@alice ` 光标在 `@` 后选 bob → `@bob ` / 词中 / 多提及 / 无分隔符 / 词尾与普通输入); 探针(高 32): padY 5 空与单行 `range=0`、`vShow=false`, 两行 `range=1`、`vShow=true`; demo 实机: 单行悬停无滚动条、输入换行后悬停出滚动条; 加载行图标旋转; `@alice ` Home+→ 移到 `@` 后选 bob 得 `@bob `; `go test ./...` / `go vet ./...` / `go build ./...` 全绿。
+
 - ✅ **antd Mentions 台账与组件落地: 前缀触发 / 多前缀 / 过滤 / 选中回填与 split / OnSearch 异步 / 键盘 / 自动大小 / 前缀行锚定 / 清除 / 校验·禁用·只读与 Field / ParseMentions + demo 表单2 对照卡(2026-12-31)**:
   - **台账**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 新增第十五节(15.1–15.9)与组件清单第 14 项: MENT1 提及核心与选项 / MENT2 前缀触发与校验 / MENT3 过滤 / MENT4 选中回填与 split / MENT5 OnSearch 异步 / MENT6 键盘与悬停 / MENT7 多行与自动大小 / MENT8 定位 placement / MENT9 清除 allowClear / MENT10 校验·禁用·只读与 Field / MENT11 受控值与回调 / MENT12 ParseMentions / MENT13 加载行; 形态变体 / 样式钩子 / JSX Option / ReactNode / warning / React 专属属性不做。
   - **新增组件 `mentions`**: `mentions.go` 嵌入 `Input` 多行壳体(原生 Edit 承载正文与输入法) + `popoverPanel` 非激活弹层 + `ScrollArea` 条目列表; `MentionsItem{Value,Label,Disabled}`、`MentionsPlacement`、`MentionsEntity`、`ParseMentions(text, prefixes, split)`; 选项 `WithMentionsItems/Value/Placeholder/NotFound/Prefix/Split/Filter/FilterOff/ValidateSearch/Placement/AutoSize/Rows/MaxRows/AutoFocus/Clear/Loading/Invalid/Disabled/ReadOnly/OnChange/OnSearch/OnSelect/OnClear/OnFocus/OnBlur/OnOpenChange/OnPressEnter`; 运行时 `Value/SetValue/Items/SetItems/SetLoading/Open/Close/IsOpen/SetPlaceholder/SetInvalid/Invalid/SetDisabled/Disabled/SetReadOnly/ReadOnly/OnChange/OnSearch/OnSelect/OnClear/OnFocus/OnBlur/OnOpenChange/OnPressEnter/Focus/Blur/FieldValue/SetFieldState/FieldDisabled`。

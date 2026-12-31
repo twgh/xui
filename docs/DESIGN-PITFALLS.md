@@ -1858,3 +1858,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 前缀查找 / 替换 / 行列换算全程用 `[]rune`; 定位光标用 `SetCurPosEx(row,col)`; 整段替换用 `SetText` + `SetCurPosEx` 并由组件自己发回调; 弹层行底 = `GetPointEx(前缀行列).Y`、行顶 = 行底 - (`GetPointEx(0,0).Y - padY`); 程序化写入用 `suppress` 标记防重入与误回调。
      - **实测**: 中文 `你好@张` 选中 `张三` 回填为 `你好 @张三 ` 光标落在 rune 7; 多行 `line1 @al\nnext` 回填为 `line1 @alice \nnext`; 弹层贴前缀行下方, `placement top` 与底部放不下翻转均正确。
 
+250. **多行 Edit 的默认高度必须 ≥ 行高 + 上下内边距: 少 1~2px 时空文本也会常驻原生滚动条**(`mentions.go` 的 `mentionsPadY` / `input.go` 的 `syncPadding`):
+     - **现象**: 提及输入框单行(默认高 32)空着或只有一行文本, 鼠标悬停时右侧也挂着一条竖向滚动条, 明明没有内容溢出。
+     - **根因**: 14px 默认字体的原生 Edit 行高约 22, 多行形态上下内边距默认 6 → 内容高 34 > 32, 滚动范围 `GetRange()=1`, `EnableAutoShowScrollBar(true)` 判定可滚, 悬停显隐逻辑把滚动条 alpha 置 1 后它就一直可见。
+     - **修法**: 提及的上下内边距改成 5(5 + 22 + 5 = 32 刚好装下一行), 默认高仍为 32; 内容真溢出(输入换行 / 自动高度到 maxRows)时 `GetRange()>0` 滚动条照常悬停显示; 固定高度容器配多行 Edit 时按 `行高 + 2×padY ≤ 高` 核算。
+     - **实测**: 探针(默认字体 / 高 32): padY 6 时空文本 `range=1`、`vShow=true`; padY 5 时空文本与单行文本 `range=0`、`vShow=false`, 两行文本 `range=1`、`vShow=true`; demo 单行悬停无滚动条, 输入换行后悬停出滚动条。
+
