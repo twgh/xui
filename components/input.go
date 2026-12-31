@@ -70,6 +70,16 @@ type inputPartRect struct {
 	dim  bool
 }
 
+// inputNumberHook 由 InputNumber 实现(见 inputnumber.go): Input 通过接口调用数字附加件,
+// 不直接引用 InputNumber 类型 —— 单独安装 input 组件时不会缺符号。
+type inputNumberHook interface {
+	headExtraW() int32
+	tailExtraW() int32
+	paintHead(p *xui.Painter, t *xui.Theme, st xui.State, x, cy int32) int32
+	paintTail(p *xui.Painter, t *xui.Theme, st xui.State, rx, cy int32) int32
+	onControl(part inputPart)
+}
+
 // inputStep 是步进器的值域与步进。decimals 由 step 的小数位推出,
 // 保证 0.1 的步长不会写出 "1.2000000000000002" 这种尾巴。
 type inputStep struct {
@@ -159,6 +169,15 @@ type Input struct {
 	stepArrows bool
 	// stepAuto 步进按钮只在悬停输入框或输入框有焦点时显示(移开/失焦隐藏)
 	stepAuto bool
+	// number 非空表示本输入框是 InputNumber 的载体: 数字附加件(右侧箭头列 / 拨轮 −+
+	// / 清除回调)由它接管, Input 仍负责壳体 / 焦点环 / 文字 / 前后缀。
+	number inputNumberHook
+	// onClearClick 在点击清除钮清空并广播文本变化之后调用(InputNumber 用来发 OnClear)。
+	onClearClick func()
+	// radiusMode: 0 = 主题 RadiusLg; 1 = min(--radius-md, 10)(InputNumber 的 sm 档)。
+	radiusMode int
+	// padTop / padBot 非 0 时覆盖单行上下文字内边距(默认 7 / 5)。
+	padTop, padBot int32
 
 	// 文件输入形态(对应 `<input type="file">`): 只读显示已选文件名 + 右侧"选择文件"钮。
 	fileBtn   bool
@@ -537,7 +556,7 @@ func counterReserve(max int) string {
 // 文字类(后缀/计数)按文字内边距 10 —— 与左侧图标的内缩对称, 否则 ".com" / "15/120"
 // 会紧贴右边框(看起来"没有边距")。
 func (i *Input) trailingInset() int32 {
-	if i.step != nil || i.passToggle || i.clearBtn || i.fileBtn {
+	if i.step != nil || i.passToggle || i.clearBtn || i.fileBtn || i.number != nil {
 		return inputEdge
 	}
 	return inputPadX
@@ -571,7 +590,7 @@ func (i *Input) syncPadding() {
 		if i.multiline {
 			i.SetBorderSize(l, 12, r, 12)
 		} else {
-			i.SetBorderSize(l, 7, r, 5)
+			i.SetBorderSize(l, i.padTopY(), r, i.padBotY())
 		}
 		return
 	}
@@ -592,6 +611,12 @@ func (i *Input) syncPadding() {
 	}
 
 	left := padX
+	if i.number != nil {
+		if w := i.number.headExtraW(); w > 0 {
+			// 拨轮 − 钮贴左内缘 inputEdge 起画(与右侧 + 钮对称), 文字从钮右 + 间距开始.
+			left = inputEdge + w + inputTextGap
+		}
+	}
 	if i.leadingIcon != "" {
 		left += inputIconSz + inputTextGap
 	}
@@ -599,8 +624,13 @@ func (i *Input) syncPadding() {
 		left += inputTextWidth(t, i.prefix, t.FontDefault.Size) + inputTextGap
 	}
 
-	// 尾部各项自右向左的宽度(必须与 paintAddons 同序: 文件钮 → 步进 → 眼睛 → 清除 …)
+	// 尾部各项自右向左的宽度(必须与 paintAddons 同序: 数字附加件 → 文件钮 → 步进 → 眼睛 → 清除 …)
 	var items []int32
+	if i.number != nil {
+		if w := i.number.tailExtraW(); w > 0 {
+			items = append(items, w)
+		}
+	}
 	if i.fileBtn {
 		items = append(items, i.fileButtonWidth(t))
 	}
@@ -639,7 +669,22 @@ func (i *Input) syncPadding() {
 	// 上半部分(下半是 descender 空白), 对称留白时会看起来"文字偏上、下面空得多"
 	// (实测 32 高输入框: 上方留白 14 物理像素、下方 17)。把 text rect 整体下移 1 逻辑
 	// 像素后上下都是 15.5, 与自绘前后缀(按整高 Vcenter)也对齐了。
-	i.SetBorderSize(left, 7, right, 5)
+	i.SetBorderSize(left, i.padTopY(), right, i.padBotY())
+}
+
+// padTopY / padBotY 返回单行输入框上下文字内边距(默认 7 / 5; InputNumber sm 档覆盖为 5 / 3)。
+func (i *Input) padTopY() int32 {
+	if i.padTop > 0 {
+		return i.padTop
+	}
+	return 7
+}
+
+func (i *Input) padBotY() int32 {
+	if i.padBot > 0 {
+		return i.padBot
+	}
+	return 5
 }
 
 // setBareInsets 设置裸输入的左右文字内边距(由 Input Group 按 addon 位置调用)。
@@ -679,7 +724,7 @@ func (i *Input) setHover(part inputPart) {
 // 窗口级每次移动重算一次最稳: GetStayEle 判定鼠标是否还在本元素上,
 // 再用 GetWndClientRect 把窗口坐标换成元素内坐标。
 func (i *Input) trackHover() {
-	if i.multiline || (i.step == nil && !i.passToggle && !i.clearBtn) {
+	if i.multiline || (i.step == nil && !i.passToggle && !i.clearBtn && i.number == nil) {
 		return
 	}
 	hWindow := xc.XWidget_GetHWINDOW(i.Handle)
@@ -737,8 +782,11 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 	}
 	cy := p.Rc.Top + p.H()/2
 
-	// ---- 前置: 图标 / 前缀文字 ----
+	// ---- 前置: 数字附加件(拨轮 − 钮) / 图标 / 前缀文字 ----
 	x := p.Rc.Left + inputPadX
+	if i.number != nil {
+		x = i.number.paintHead(p, t, st, x, cy)
+	}
 	if i.leadingIcon != "" {
 		p.Icon(i.leadingIcon, &xc.RECT{
 			Left:   x,
@@ -756,9 +804,12 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 		x += w + inputTextGap
 	}
 
-	// ---- 尾部: 自右向左排(- + / 眼睛 / 清除 / 计数 / 后缀)----
+	// ---- 尾部: 自右向左排(数字附加件 / 文件钮 / 步进 / 眼睛 / 清除 / 计数 / 后缀)----
 	// 起点用 trailingInset: 按钮贴边 4, 文字类(后缀/计数)按 10, 与 syncPadding 同源。
 	rx := p.Rc.Right - i.trailingInset()
+	if i.number != nil {
+		rx = i.number.paintTail(p, t, st, rx, cy)
+	}
 	btn := func(part inputPart, icon string, dim bool) {
 		rc := xc.RECT{
 			Left:   rx - inputBtnSz,
@@ -859,7 +910,8 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 	}
 	if i.clearBtn {
 		// 与焦点环同口径: 有内容且悬停 / 聚焦才画清除钮, 其余时候留位不画(打字时文字不跳).
-		if i.IsEmpty() || st.Disabled || !(i.hoverInput || st.Focused) {
+		// 只读与禁用一样不显示(只读要能选字复制, 不能让它一键清掉)。
+		if i.IsEmpty() || st.Disabled || i.readOnly || !(i.hoverInput || st.Focused) {
 			rx -= inputBtnSz + inputGap
 		} else {
 			btn(partClear, icons.IconX, false)
@@ -1004,6 +1056,12 @@ func (i *Input) onLButtonUp(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool
 // 每个动作都把焦点交回输入框(浏览器里清除/眼睛按钮点完也还留在输入框里继续打字),
 // 随后 MoveEnd —— SetFocus 会顺手全选, 不全选会连带覆盖掉后续输入。
 func (i *Input) activate(part inputPart) {
+	if i.number != nil && (part == partStepUp || part == partStepDown) {
+		i.SetFocus()
+		i.number.onControl(part)
+		i.Redraw(false)
+		return
+	}
 	switch part {
 	case partClear:
 		// XEdit_SetText 不发原生变更事件, 且事件(如果有)可能读到旧文本:
@@ -1012,6 +1070,9 @@ func (i *Input) activate(part inputPart) {
 		i.SetText("")
 		i.suppressChange = false
 		i.emitChange()
+		if i.onClearClick != nil {
+			i.onClearClick()
+		}
 		i.SetFocus()
 	case partFile:
 		i.pickFiles()
@@ -1440,7 +1501,16 @@ func (i *Input) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 		// aria-invalid 与 focus-visible 共用"环带 + 内芯"画法, 红色优先(见 button.go 的说明)。
 		// 圆角按按钮组位置收角: 输入框也能直接作为 ButtonGroup 的子项(见 buttongroup.go)。
-		corners := groupCorners(hEle, t.RadiusLg())
+		radius := t.RadiusLg()
+		if i.radiusMode == 1 {
+			// sm 档圆角 min(--radius-md, 10px), 与 Select / DatePicker / TimePicker 同口径
+			if md := t.RadiusMd(); md < 10 {
+				radius = md
+			} else {
+				radius = 10
+			}
+		}
+		corners := groupCorners(hEle, radius)
 		const inset = int32(3)
 		invalid := i.invalid && !st.Disabled
 		switch {

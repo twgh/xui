@@ -35,6 +35,10 @@
       "files": ["input.go", "scrollbar.go", "group.go", "filedialog.go"],
       "deps": []
     },
+    "input-number": {
+      "files": ["inputnumber.go", "input.go", "scrollbar.go", "group.go", "filedialog.go", "select_model.go"],
+      "deps": []
+    },
     "textarea": {
       "files": ["textarea.go", "input.go", "scrollbar.go", "group.go", "filedialog.go"],
       "deps": []

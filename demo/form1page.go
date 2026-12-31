@@ -161,6 +161,191 @@ func buildForm1Page(body *widget.LayoutEle) {
 	g7.Addon(ui.InputGroupInlineEnd).IconButton(icons.IconCopy)
 	xui.ItemFill(g7)
 
+	// ---- 左列 3: 数字输入框(InputNumber) ----
+	_, vn := autoCard(colL.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "数字输入框", vn.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"InputNumber: 值域 / 步进 / 精度、高精度 stringMode、formatter·parser、清除、滚轮、拨轮、超范围错误态; step 只作用于步进不吸附手输值", vn.Handle))
+
+	numVal := ui.NewLabel(0, 0, 0, 0, "值: 3", vn.Handle).SetMuted()
+	xui.ItemFill(numVal)
+	xui.ItemFill(hint(vn.Handle, "基本(min 1 max 10 step 1, 默认 3; ↑↓ / Shift 10× / Enter / 失焦提交)"))
+	num := ui.NewInputNumber(0, 0, 0, 0, vn.Handle,
+		ui.WithInputNumberMin(1), ui.WithInputNumberMax(10), ui.WithInputNumberValue(3))
+	xui.ItemFill(num)
+	num.OnChange(func(v float64, has bool) {
+		if has {
+			numVal.SetText(fmt.Sprintf("值: %g", v))
+		} else {
+			numVal.SetText("值: (空)")
+		}
+		numVal.Redraw()
+	})
+
+	xui.ItemFill(hint(vn.Handle, "尺寸(default 32 / sm 28) + 禁用 / 只读 / 校验失败"))
+	rowSz := xui.HStack(vn.Handle, 32, 8)
+	nDef := ui.NewInputNumber(0, 0, 96, 0, rowSz.Handle, ui.WithInputNumberValue(32))
+	xui.ItemWidth(nDef, 96)
+	nSm := ui.NewInputNumber(0, 0, 96, 0, rowSz.Handle,
+		ui.WithInputNumberSize(ui.SelectSizeSm), ui.WithInputNumberValue(28))
+	xui.ItemWidth(nSm, 96)
+	nDis := ui.NewInputNumber(0, 0, 96, 0, rowSz.Handle,
+		ui.WithInputNumberDisabled(), ui.WithInputNumberValue(5))
+	xui.ItemWidth(nDis, 96)
+	nRo := ui.NewInputNumber(0, 0, 96, 0, rowSz.Handle,
+		ui.WithInputNumberReadOnly(), ui.WithInputNumberValue(6))
+	xui.ItemWidth(nRo, 96)
+	nInv := ui.NewInputNumber(0, 0, 96, 0, rowSz.Handle,
+		ui.WithInputNumberInvalid(), ui.WithInputNumberValue(7))
+	xui.ItemWidth(nInv, 96)
+
+	xui.ItemFill(hint(vn.Handle, "带清除(allowClear, 值为 0 也可清) + 拨轮形态(左 − 右 +)"))
+	rowClr := xui.HStack(vn.Handle, 32, 8)
+	nClr := ui.NewInputNumber(0, 0, 130, 0, rowClr.Handle,
+		ui.WithInputNumberClear(), ui.WithInputNumberValue(0), ui.WithInputNumberSuffix("kg"))
+	xui.ItemWidth(nClr, 130)
+	nSpin := ui.NewInputNumber(0, 0, 150, 0, rowClr.Handle,
+		ui.WithInputNumberMode(ui.InputNumberModeSpinner), ui.WithInputNumberClear(),
+		ui.WithInputNumberMin(1), ui.WithInputNumberMax(10), ui.WithInputNumberValue(3))
+	xui.ItemWidth(nSpin, 150)
+
+	xui.ItemFill(hint(vn.Handle, "高精度 stringMode(step 1e-14, 默认 1; OnChangeString 精确字符串)"))
+	strVal := ui.NewLabel(0, 0, 0, 0, "字符串值: 1", vn.Handle).SetMuted()
+	xui.ItemFill(strVal)
+	strNum := ui.NewInputNumber(0, 0, 0, 0, vn.Handle,
+		ui.WithInputNumberStringMode(),
+		ui.WithInputNumberMinString("0"), ui.WithInputNumberMaxString("10"),
+		ui.WithInputNumberStepString("0.00000000000001"),
+		ui.WithInputNumberPrecision(14),
+		ui.WithInputNumberValueString("1"),
+	)
+	xui.ItemFill(strNum)
+	strNum.OnChangeString(func(v string, has bool) {
+		if !has {
+			v = "(空)"
+		}
+		strVal.SetText("字符串值: " + v)
+		strVal.Redraw()
+	})
+
+	xui.ItemFill(hint(vn.Handle, "格式化展示(formatter $ 千分位 / parser 还原) + 小数分隔符 \",\" + 百分比"))
+	rowFmt := xui.HStack(vn.Handle, 32, 8)
+	formatCurrency := func(value string, _ ui.InputNumberFormatInfo) string {
+		neg := strings.HasPrefix(value, "-")
+		v := strings.TrimPrefix(value, "-")
+		intPart, frac, hasFrac := strings.Cut(v, ".")
+		var b strings.Builder
+		for i := 0; i < len(intPart); i++ {
+			if i > 0 && (len(intPart)-i)%3 == 0 {
+				b.WriteByte(',')
+			}
+			b.WriteByte(intPart[i])
+		}
+		s := "$ " + b.String()
+		if hasFrac {
+			s += "." + frac
+		}
+		if neg {
+			s = "-" + s
+		}
+		return s
+	}
+	parseCurrency := func(text string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(text), "$ ", ""), ",", "")
+	}
+	nFmt := ui.NewInputNumber(0, 0, 160, 0, rowFmt.Handle,
+		ui.WithInputNumberValue(1000),
+		ui.WithInputNumberFormatter(formatCurrency),
+		ui.WithInputNumberParser(parseCurrency),
+	)
+	xui.ItemWidth(nFmt, 160)
+	nDec := ui.NewInputNumber(0, 0, 100, 0, rowFmt.Handle,
+		ui.WithInputNumberDecimalSeparator(","), ui.WithInputNumberStep(0.5),
+		ui.WithInputNumberPrecision(2), ui.WithInputNumberValue(1.5))
+	xui.ItemWidth(nDec, 100)
+	nPct := ui.NewInputNumber(0, 0, 90, 0, rowFmt.Handle,
+		ui.WithInputNumberMin(0), ui.WithInputNumberMax(100), ui.WithInputNumberPrecision(0),
+		ui.WithInputNumberSuffix("%"), ui.WithInputNumberValue(50))
+	xui.ItemWidth(nPct, 90)
+
+	xui.ItemFill(hint(vn.Handle, "前缀 / 后缀 / 前置图标"))
+	rowPre := xui.HStack(vn.Handle, 32, 8)
+	nPre := ui.NewInputNumber(0, 0, 150, 0, rowPre.Handle,
+		ui.WithInputNumberPrefix("￥"), ui.WithInputNumberSuffix("RMB"),
+		ui.WithInputNumberStep(10), ui.WithInputNumberValue(100))
+	xui.ItemWidth(nPre, 150)
+	nIcon := ui.NewInputNumber(0, 0, 150, 0, rowPre.Handle,
+		ui.WithInputNumberLeadingIcon(icons.IconHash), ui.WithInputNumberPlaceholder("编号"),
+		ui.WithInputNumberClear())
+	xui.ItemWidth(nIcon, 150)
+
+	xui.ItemFill(hint(vn.Handle, "键盘与滚轮(keyboard 默认开, ↑↓ 步进; changeOnWheel 聚焦后滚轮改值; OnStep 信息)"))
+	stepVal := ui.NewLabel(0, 0, 0, 0, "步进: -", vn.Handle).SetMuted()
+	xui.ItemFill(stepVal)
+	nWheel := ui.NewInputNumber(0, 0, 0, 0, vn.Handle,
+		ui.WithInputNumberMin(0), ui.WithInputNumberMax(10), ui.WithInputNumberValue(3),
+		ui.WithInputNumberChangeOnWheel(), ui.WithInputNumberClear())
+	xui.ItemFill(nWheel)
+	nWheel.OnStep(func(v float64, info ui.InputNumberStepInfo) {
+		stepVal.SetText(fmt.Sprintf("步进: %g · %s · %s · offset %g", v, info.Type, info.Emitter, info.Offset))
+		stepVal.Redraw()
+	})
+
+	xui.ItemFill(hint(vn.Handle, "超出边界(SetValue(99) max 10 → 不夹取、错误样式、OutOfRange; 动态改界不回调)"))
+	oorVal := ui.NewLabel(0, 0, 0, 0, "超范围: 否", vn.Handle).SetMuted()
+	xui.ItemFill(oorVal)
+	oor := ui.NewInputNumber(0, 0, 0, 0, vn.Handle,
+		ui.WithInputNumberMin(1), ui.WithInputNumberMax(10))
+	xui.ItemFill(oor)
+	oor.OnChange(func(v float64, has bool) {
+		oorVal.SetText(fmt.Sprintf("超范围: %v · 值: %s", oor.OutOfRange(), oor.ValueString()))
+		oorVal.Redraw()
+	})
+	rowOOR := xui.HStack(vn.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	oor99 := ui.NewButton(0, 0, 0, 0, "设为 99", rowOOR.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	oor99.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		oor.SetValue(99)
+		oorVal.SetText(fmt.Sprintf("超范围: %v · 值: %s", oor.OutOfRange(), oor.ValueString()))
+		oorVal.Redraw()
+		return 0
+	})
+	oor5 := ui.NewButton(0, 0, 0, 0, "设为 5", rowOOR.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	oor5.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		oor.SetValue(5)
+		oorVal.SetText(fmt.Sprintf("超范围: %v · 值: %s", oor.OutOfRange(), oor.ValueString()))
+		oorVal.Redraw()
+		return 0
+	})
+
+	xui.ItemFill(hint(vn.Handle, "Field 必填校验(空值不通过, 输入合法值后通过)"))
+	fNum := ui.NewField(0, 0, 0, 0, vn.Handle,
+		ui.WithFieldRequired(), ui.WithFieldRequiredMessage("请输入数量"))
+	xui.ItemFill(fNum)
+	fNum.Label("数量")
+	fNumNum := ui.NewInputNumber(0, 0, 0, 0, fNum.Handle,
+		ui.WithInputNumberMin(1), ui.WithInputNumberMax(99), ui.WithInputNumberClear())
+	xui.ItemFill(fNumNum)
+	fNum.Attach(fNumNum)
+	fNumErr := ui.NewFieldError(0, 0, 0, 0, fNum.Handle)
+	xui.ItemFill(fNumErr)
+	fNum.AttachError(fNumErr)
+	fNumState := ui.NewLabel(0, 0, 0, 0, "校验: (尚未校验)", vn.Handle).SetMuted()
+	xui.ItemFill(fNumState)
+	fNumRow := xui.HStack(vn.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	fNumBtn := ui.NewButton(0, 0, 0, 0, "校验必填", fNumRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	fNumBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if fNum.Validate() {
+			fNumState.SetText("校验: 通过(" + fNumNum.FieldValue() + ")")
+		} else {
+			fNumState.SetText("校验: 未通过")
+		}
+		fNumState.Redraw()
+		return 0
+	})
+
 	// ---- 右列 1: 验证码输入 ----
 	_, v6 := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "验证码输入", v6.Handle))
