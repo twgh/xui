@@ -1846,3 +1846,15 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: ① 滚轮回调先换算坐标: `wapi.ClientToScreen(XWidget_GetHWND(hEle))` 取窗口客户区屏幕原点 + `xc.XEle_GetWndClientRectDPI(hEle)` 取元素物理矩形 + `XWnd_GetDPI` 求缩放, `(pPt - origin - rc) / scale` 得到元素内逻辑坐标后再做栏命中; ② 改完 `t.scroll` 后用改动前的旧值比较决定是否重绘 / 置 `pbHandled`(夹取用单独的 clamp 调用, 不看它的返回值); ③ 滚动条做成可拖拽: 命中区贴列表右缘 10px、`SetCapture` 拖出元素继续、点轨道把滑块中心跳到点击处。
      - **实测**: 探针(30 项 / 高 240): 鼠标移到列表后滚轮每格 3 行(content1..8 → content6..11), 拖动滑块滚到 content19..24; 内容不足时滚轮转发外层页面滚动; demo 表单2 搜索框左右在复选框 / 计数对齐基础上再各外扩 2px。
 
+248. **多行 Edit 的 Enter 在 KeyDown 置 `pbHandled` 后仍会翻译出 WM_CHAR('\r') 写入换行: 弹层消费 Enter 时还要在 `AddEvent_Char` 里吞掉随后的换行字符**(`mentions.go` 的 `onKeyDown` / `AddEvent_Char` / `suppressEnterChar`):
+     - **现象**: 提及弹层打开时按 Enter 选中候选, 回填文本末尾多出一个换行(状态显示 `值: "hi @alice \n"`), 弹层关闭后按 Enter 才能正常换行。
+     - **根因**: 多行原生 Edit 的 Enter 在 `XE_KEYDOWN` 之后还会被 `TranslateMessage` 翻译出 `WM_CHAR('\r')`; KeyDown 回调里把 `pbHandled` 置 true 只消费了按键事件, 后续字符消息仍把换行写进 Edit。
+     - **修法**: 弹层消费 Enter 时置 `suppressEnterChar = true`, 并在 `AddEvent_Char` 回调里遇到 `'\r'` / `'\n'` 且标记为真时把 `pbHandled` 置 true 吞掉该字符; 非 Enter 键的 KeyDown 与文本变化清掉标记; 弹层未打开时 Enter 不置标记, 原生换行照常。
+     - **实测**: demo 表单2 基本卡输入 `hi @al` 回车选中 Alice 后值为 `"hi @alice "`(无换行), 解析 `@alice`; 弹层关闭时 Enter 正常换行。
+
+249. **多行 Edit 的位置 / 坐标 / 程序化写入有一组口径: 位置都是 rune 下标、`GetPointEx` 的 y 是行底边、`SetSelect` 空选区不定位光标、程序化写入不派发 `Edit_Changed`**(`mentions.go` 的 `mentionsReplace` / `mentionsRowCol` / `anchorScreen` / `syncMeasure`):
+     - **现象**: 用字节下标算光标 / 替换范围时中文提及错位; 把 `GetPointEx` 的 y 当行顶时弹层压住当前行; `SetSelect(row,col,row,col)` 定位光标无效; 程序化 `SetText` 后期待 `Edit_Changed` 不触发。
+     - **根因**: 多行 Edit 的 `GetCurPos` / `GetLength` / `RowColToPos` / `PosToRowCol` 都是 rune 下标(中文按 1 计, 换行符占 1), `GetText()` 换行是 `\n`; `GetPointEx(row,col)` 的 y 是该行**底边**(`padTop + (row+1)*lineH`), x 是字符起点; `SetSelect` 传空选区返回 false 且不移动光标; `SetText` / `AddText` 程序化写入不派发 `Edit_Changed`; `Edit_Pos_Changed` 在选区 / 删除等变化时派发。
+     - **修法**: 前缀查找 / 替换 / 行列换算全程用 `[]rune`; 定位光标用 `SetCurPosEx(row,col)`; 整段替换用 `SetText` + `SetCurPosEx` 并由组件自己发回调; 弹层行底 = `GetPointEx(前缀行列).Y`、行顶 = 行底 - (`GetPointEx(0,0).Y - padY`); 程序化写入用 `suppress` 标记防重入与误回调。
+     - **实测**: 中文 `你好@张` 选中 `张三` 回填为 `你好 @张三 ` 光标落在 rune 7; 多行 `line1 @al\nnext` 回填为 `line1 @alice \nnext`; 弹层贴前缀行下方, `placement top` 与底部放不下翻转均正确。
+

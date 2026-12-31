@@ -403,8 +403,9 @@ func NewInput(x, y, cx, cy int32, hParent int, opts ...InputOption) *Input {
 	}
 
 	if in.multiline {
-		// 文本域形态: 上下都是正文, 没有可以放按钮的边, 附加件一律忽略
-		in.clearBtn, in.passToggle, in.step = false, false, nil
+		// 文本域形态: 上下都是正文, 只有清除钮可用(多行 allowClear, 画在右上角首行位置),
+		// 其余附加件忽略。
+		in.passToggle, in.step = false, nil
 		in.leadingIcon, in.prefix, in.suffix, in.counterMax = "", "", "", 0
 		in.EnableMultiLine(true).EnableAutoWrap(true).EnableAutoShowScrollBar(true)
 		// 多行内容溢出时出滚动条: 收敛成 shadcn 规格的细圆头条(见 scrollbar.go)
@@ -596,12 +597,16 @@ func (i *Input) syncPadding() {
 	}
 	if i.multiline {
 		// 文本域必须自己给四周内边距: 原生 Edit 默认内边距为 0, 正文会压住圆角描边、
-		// 纵向滚动条也会贴着右边框(多行没有附加件, 所以这里不用算宽度)。
+		// 纵向滚动条也会贴着右边框。多行只可能有清除钮(右上角), 右侧让出按钮宽度。
 		padY := i.padY
 		if padY <= 0 {
 			padY = 6
 		}
-		i.SetBorderSize(inputPadX, padY, inputPadX, padY)
+		right := inputPadX
+		if i.clearBtn {
+			right = inputEdge + inputBtnSz + inputTextGap
+		}
+		i.SetBorderSize(inputPadX, padY, right, padY)
 		return
 	}
 	t := xui.Current()
@@ -724,7 +729,7 @@ func (i *Input) setHover(part inputPart) {
 // 窗口级每次移动重算一次最稳: GetStayEle 判定鼠标是否还在本元素上,
 // 再用 GetWndClientRect 把窗口坐标换成元素内坐标。
 func (i *Input) trackHover() {
-	if i.multiline || (i.step == nil && !i.passToggle && !i.clearBtn && i.number == nil) {
+	if (i.multiline && !i.clearBtn) || (i.step == nil && !i.passToggle && !i.clearBtn && i.number == nil) {
 		return
 	}
 	hWindow := xc.XWidget_GetHWINDOW(i.Handle)
@@ -774,6 +779,20 @@ func (i *Input) trackHover() {
 func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 	i.parts = i.parts[:0]
 	if i.multiline {
+		if !i.clearBtn {
+			return
+		}
+		base := t.MutedForeground
+		if st.Disabled {
+			base = base.ScaleAlpha(0.5)
+		}
+		// 多行清除钮固定在右上角首行位置(与 antd TextArea allowClear 同位置), 不随正文高度
+		// 居中; 有内容且悬停 / 聚焦才画, 隐藏时不登记命中区(点击落到正文)。
+		if i.IsEmpty() || st.Disabled || i.readOnly || !(i.hoverInput || st.Focused) {
+			return
+		}
+		i.paintInputBtn(p, t, st, partClear, icons.IconX, false,
+			p.Rc.Right-inputEdge, p.Rc.Top+4+inputBtnSz/2, base)
 		return
 	}
 	base := t.MutedForeground
@@ -811,48 +830,7 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 		rx = i.number.paintTail(p, t, st, rx, cy)
 	}
 	btn := func(part inputPart, icon string, dim bool) {
-		rc := xc.RECT{
-			Left:   rx - inputBtnSz,
-			Top:    cy - inputBtnSz/2,
-			Right:  rx,
-			Bottom: cy + inputBtnSz/2,
-		}
-		enabled := !st.Disabled
-		hot := enabled && !dim && i.hover == part
-		if enabled {
-			// 命中区**永远**登记(含到边界的 +/−): 否则这一下会落到底下的原生 Edit,
-			// 连点时第二下变成"双击选中单词"(实测: 值到 100 再连点 + 会把 100 选成蓝底)。
-			// 到边界时只是变灰、不响应动作(activate 里的 stepBy 会夹住), 但点击仍被吞掉。
-			i.parts = append(i.parts, inputPartRect{part: part, rc: rc, dim: dim})
-		}
-		hv := xui.HoverItem(i.Handle, int32(part), hot)
-		pressedNow := i.pressed == part && enabled && !dim
-		if hv > 0 {
-			// 幽灵按钮的悬停底: bg-accent, 圆角比壳体小一档。**按下期间保持不变** ——
-			// shadcn/tailwind 的按钮没有 active 变换, 按下 = 悬停态延续;
-			// 若按下时撤掉底色, 松开又回来, 视觉上就是一次闪烁(实测)。
-			p.FillRound(&rc, t.Accent.ScaleAlpha(hv), inputBtnR)
-		}
-		glyph := xc.RECT{
-			Left:   rc.Left + (inputBtnSz-inputGlyphSz)/2,
-			Top:    rc.Top + (inputBtnSz-inputGlyphSz)/2,
-			Right:  0,
-			Bottom: 0,
-		}
-		glyph.Right = glyph.Left + inputGlyphSz
-		glyph.Bottom = glyph.Top + inputGlyphSz
-		c := xui.Fade(base, t.AccentForeground, hv)
-		if dim {
-			c = base.ScaleAlpha(0.4) // 到值域边界: 按钮不可用(视觉上变淡, 同 shadcn 的禁用钮)
-		}
-		// 按压反馈 = 图标下沉 1px(原生桌面按钮的习惯); 底色与颜色都保持悬停态。
-		// 直接读元素状态(st.Pressed), 不用自己簿记按下的是哪一枚。
-		if pressedNow {
-			glyph.Top += inputSink
-			glyph.Bottom += inputSink
-		}
-		p.Icon(icon, &glyph, c, 2)
-		rx = rc.Left - inputGap
+		rx = i.paintInputBtn(p, t, st, part, icon, dim, rx, cy, base)
 	}
 
 	// 文件输入: 右侧文字按钮"选择文件"(幽灵底 + 主色文字, 悬停加深)。
@@ -937,6 +915,53 @@ func (i *Input) paintAddons(p *xui.Painter, t *xui.Theme, st xui.State) {
 			base, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
 		rx -= w + inputGap
 	}
+}
+
+// paintInputBtn 画一个 24×24 幽灵图标钮(步进 / 眼睛 / 清除 / 多行清除共用), 把命中区
+// 登记进 i.parts, 返回下一个尾部件该从哪结束(rx)。单行与多行共用同一套悬停 / 按压反馈。
+func (i *Input) paintInputBtn(p *xui.Painter, t *xui.Theme, st xui.State, part inputPart, icon string, dim bool, rx, cy int32, base xui.Color) int32 {
+	rc := xc.RECT{
+		Left:   rx - inputBtnSz,
+		Top:    cy - inputBtnSz/2,
+		Right:  rx,
+		Bottom: cy + inputBtnSz/2,
+	}
+	enabled := !st.Disabled
+	hot := enabled && !dim && i.hover == part
+	if enabled {
+		// 命中区**永远**登记(含到边界的 +/−): 否则这一下会落到底下的原生 Edit,
+		// 连点时第二下变成"双击选中单词"(实测: 值到 100 再连点 + 会把 100 选成蓝底)。
+		// 到边界时只是变灰、不响应动作(activate 里的 stepBy 会夹住), 但点击仍被吞掉。
+		i.parts = append(i.parts, inputPartRect{part: part, rc: rc, dim: dim})
+	}
+	hv := xui.HoverItem(i.Handle, int32(part), hot)
+	pressedNow := i.pressed == part && enabled && !dim
+	if hv > 0 {
+		// 幽灵按钮的悬停底: bg-accent, 圆角比壳体小一档。**按下期间保持不变** ——
+		// shadcn/tailwind 的按钮没有 active 变换, 按下 = 悬停态延续;
+		// 若按下时撤掉底色, 松开又回来, 视觉上就是一次闪烁(实测)。
+		p.FillRound(&rc, t.Accent.ScaleAlpha(hv), inputBtnR)
+	}
+	glyph := xc.RECT{
+		Left:   rc.Left + (inputBtnSz-inputGlyphSz)/2,
+		Top:    rc.Top + (inputBtnSz-inputGlyphSz)/2,
+		Right:  0,
+		Bottom: 0,
+	}
+	glyph.Right = glyph.Left + inputGlyphSz
+	glyph.Bottom = glyph.Top + inputGlyphSz
+	c := xui.Fade(base, t.AccentForeground, hv)
+	if dim {
+		c = base.ScaleAlpha(0.4) // 到值域边界: 按钮不可用(视觉上变淡, 同 shadcn 的禁用钮)
+	}
+	// 按压反馈 = 图标下沉 1px(原生桌面按钮的习惯); 底色与颜色都保持悬停态。
+	// 直接读元素状态(st.Pressed), 不用自己簿记按下的是哪一枚。
+	if pressedNow {
+		glyph.Top += inputSink
+		glyph.Bottom += inputSink
+	}
+	p.Icon(icon, &glyph, c, 2)
+	return rc.Left - inputGap
 }
 
 // stepVisible 返回步进按钮当前是否显示(见 WithStepperAutoHide)。

@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/twgh/xcgui/app"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xui"
 	ui "github.com/twgh/xui/components"
@@ -527,6 +529,129 @@ func buildForm2Page(body *widget.LayoutEle) {
 		trFieldState.Redraw()
 		return 0
 	})
+
+	// ---- 右列 6: 提及(Mentions) ----
+	_, vM := autoCard(colR.Handle, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "提及(Mentions)", vM.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"输入 @ 触发成员建议: 过滤 / 选中回填与 split / OnSearch 异步 / ↑↓ Enter Esc; 弹层锚定前缀行, 不抢输入焦点", vM.Handle))
+
+	xui.ItemFill(hint(vM.Handle, "基本: 输入 @ 触发, 候选过滤, 选中回填; OnChange / OnSearch / OnSelect 状态 + ParseMentions"))
+	mentionVal, mentionSearch, mentionSelect := "", 0, 0
+	m1 := ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsPlaceholder("输入 @ 提及成员..."),
+		ui.WithMentionsClear(),
+		ui.WithMentionsItems(mentionsDemoItems()))
+	xui.ItemFill(m1)
+	m1State := ui.NewLabel(0, 0, 0, 0, "值: \"\" · 搜索: 0 次 · 选中: 0 次 · 解析: (无)", vM.Handle).SetMuted()
+	xui.ItemFill(m1State)
+	refreshMState := func() {
+		var parsed []string
+		for _, e := range ui.ParseMentions(mentionVal, nil, "") {
+			parsed = append(parsed, e.Prefix+e.Value)
+		}
+		p := "(无)"
+		if len(parsed) > 0 {
+			p = strings.Join(parsed, " ")
+		}
+		m1State.SetText(fmt.Sprintf("值: %q · 搜索: %d 次 · 选中: %d 次 · 解析: %s",
+			mentionVal, mentionSearch, mentionSelect, p)).Redraw()
+	}
+	m1.OnChange(func(v string) { mentionVal = v; refreshMState() })
+	m1.OnSearch(func(text, prefix string) { mentionSearch++; refreshMState() })
+	m1.OnSelect(func(it ui.MentionsItem, prefix string) { mentionSelect++; refreshMState() })
+
+	xui.ItemFill(hint(vM.Handle, "多前缀(@ 与 #) + 自动大小(2~5 行) + 清除钮"))
+	m2 := ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsPlaceholder("输入 @ 或 # ..."),
+		ui.WithMentionsPrefix("@", "#"),
+		ui.WithMentionsAutoSize(),
+		ui.WithMentionsRows(2),
+		ui.WithMentionsMaxRows(5),
+		ui.WithMentionsClear(),
+		ui.WithMentionsItems(mentionsDemoItems()))
+	xui.ItemFill(m2)
+
+	xui.ItemFill(hint(vM.Handle, "异步加载(OnSearch 里 SetLoading + 延迟 SetItems) + 自定义过滤(按 Label)"))
+	mAsync := ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsPlaceholder("输入 @ 搜索成员(异步)..."),
+		ui.WithMentionsFilter(func(input string, it ui.MentionsItem) bool {
+			return strings.Contains(strings.ToLower(it.Label), strings.ToLower(input))
+		}))
+	xui.ItemFill(mAsync)
+	mAsync.OnSearch(func(text, prefix string) {
+		mAsync.SetLoading(true)
+		app.AfterFunc(500*time.Millisecond, func() {
+			mAsync.SetLoading(false)
+			var out []ui.MentionsItem
+			for _, it := range mentionsDemoItems() {
+				if strings.Contains(strings.ToLower(it.Label), strings.ToLower(text)) {
+					out = append(out, it)
+				}
+			}
+			mAsync.SetItems(out)
+		})
+	})
+
+	xui.ItemFill(hint(vM.Handle, "placement top(向上展开) + 自定义分隔符 split \", \" + 禁用 / 只读 / 校验"))
+	mTop := ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsPlacement(ui.MentionsPlacementTop),
+		ui.WithMentionsSplit(", "),
+		ui.WithMentionsPlaceholder("向上展开, 选中后以 \", \" 分隔"),
+		ui.WithMentionsItems(mentionsDemoItems()))
+	xui.ItemFill(mTop)
+	xui.ItemFill(ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsValue("禁用: @alice "),
+		ui.WithMentionsDisabled(),
+		ui.WithMentionsItems(mentionsDemoItems())))
+	xui.ItemFill(ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsValue("只读: @bob "),
+		ui.WithMentionsReadOnly(),
+		ui.WithMentionsItems(mentionsDemoItems())))
+	xui.ItemFill(ui.NewMentions(0, 0, 0, 0, vM.Handle,
+		ui.WithMentionsValue("校验失败"),
+		ui.WithMentionsInvalid(),
+		ui.WithMentionsItems(mentionsDemoItems())))
+
+	xui.ItemFill(hint(vM.Handle, "Field 必填校验(FieldValue / SetFieldState 级联禁用)"))
+	mFieldWrap := ui.NewField(0, 0, 0, 0, vM.Handle,
+		ui.WithFieldRequired(), ui.WithFieldRequiredMessage("请填写提及内容"))
+	xui.ItemFill(mFieldWrap)
+	mFieldWrap.Label("提及内容")
+	mField := ui.NewMentions(0, 0, 0, 0, mFieldWrap.Handle,
+		ui.WithMentionsPlaceholder("输入 @ 提及后校验必填"),
+		ui.WithMentionsItems(mentionsDemoItems()))
+	xui.ItemFill(mField)
+	mFieldWrap.Attach(mField)
+	mFieldErr := ui.NewFieldError(0, 0, 0, 0, mFieldWrap.Handle)
+	xui.ItemFill(mFieldErr)
+	mFieldWrap.AttachError(mFieldErr)
+	mFieldState := ui.NewLabel(0, 0, 0, 0, "校验: (尚未校验)", vM.Handle).SetMuted()
+	xui.ItemFill(mFieldState)
+	mFieldBtnRow := xui.HStack(vM.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	mFieldBtn := ui.NewButton(0, 0, 0, 0, "校验必填", mFieldBtnRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	mFieldBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if mFieldWrap.Validate() {
+			mFieldState.SetText("校验: 通过(" + mField.FieldValue() + ")")
+		} else {
+			mFieldState.SetText("校验: 未通过")
+		}
+		mFieldState.Redraw()
+		return 0
+	})
+}
+
+// mentionsDemoItems 造一组提及候选项(含一条禁用).
+func mentionsDemoItems() []ui.MentionsItem {
+	return []ui.MentionsItem{
+		{Value: "alice", Label: "Alice(产品)"},
+		{Value: "bob", Label: "Bob(前端)"},
+		{Value: "charlie", Label: "Charlie(禁用)", Disabled: true},
+		{Value: "dave", Label: "Dave(后端)"},
+		{Value: "erin", Label: "Erin(设计)"},
+		{Value: "frank", Label: "Frank(测试)"},
+	}
 }
 
 // transferDemoItems 造 n 条演示条目(k1..kn, k4 禁用).
