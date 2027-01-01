@@ -948,6 +948,8 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **250** 多行 Edit 的默认高度必须 ≥ 行高 + 上下内边距: 少 1~2px(如行高 22 + padY 6×2 = 34 > 32)时空文本 `GetRange()=1` 也会常驻原生滚动条; 提及把上下内边距收到 5 让单行 32 刚好装下, 溢出时才出滚动条
 - **251** 动态改 `ScrollArea`(LayoutFrame) 高度时只调 `SetRectEx` 不生效: 还要用 `xui.ItemSize` 同步布局项尺寸, 否则弹层卡片变高而滚动视口仍停在首建高度, 多出来的行被裁在视口外只剩一片空白
 - **252** 原生 Button / Edit 开了 `EnableSwitchFocus` 也会在元素 KeyDown 前被框架拿方向键切焦点: 组件键盘要挂窗口级 `AddEvent_KeyDown`(多实例用 allowAddingMultiple)并判 `XWnd_GetFocusEle`; 弹层打开时设高亮/清旧行焦点必须放在 `ShowAt` 之前, 否则先显示旧高亮一帧再消失会闪烁
+- **253** 弹层窗口刚 resize 后, 元素级 `Redraw(true)` 只把该元素的矩形画进新缓冲就提交, 其余区域透出背后页面(展开 / 收起必现的一帧闪烁): 行元素只用延迟重绘 `Redraw(false)` 交给框架合并, 需要立刻落地时对**整个弹层窗口** `win.Redraw(true)` 画完整帧; 可见中不要"挪到屏幕外改尺寸再挪回"(位置变化同样被合成, 多露一帧)
+- **254** 按句柄登记的 hover 过渡对"新元素第一次以高亮出现"会从 0 淡入(重建行先灭再淡回, 搜索每键一闪, 快速关开有悬停残留): 重建出来的行用 `HoverItem` 按下标登记, 重建 / 显示前 `SnapHoverItem` 钉到当前状态; 悬停行与 active 一样按**节点身份**跨重建保留, 不要按光标位置重算(弹层长高 / 上翻 / 滚动会把别的行点亮); 普通悬停切换照常过渡
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

@@ -2024,14 +2024,11 @@ func (s *TreeSelect) Open() *TreeSelect {
 	s.hoverChip = -1
 	s.resetTypeahead()
 	// 打开时把高亮在弹层显示**之前**摆好(窗口还隐藏, 重绘不可见): 否则上一次残留的
-	// 高亮会先亮一帧再被清掉, 看起来像"闪烁"。
-	s.active = nil
-	s.redrawRows()
+	// 高亮会先亮一帧再被清掉, 看起来像"闪烁"。高亮是绘制时读的组件状态, ShowAt 显示前
+	// 会对整个弹层窗口做一次立即重绘, 所以这里只需要改状态。
 	target := s.initialActive()
-	if target != nil {
-		s.active = target
-	}
-	s.redrawRows()
+	s.active = target
+	s.snapHighlight() // 清掉关闭时来不及淡出的悬停残留, 高亮按当前状态直接到位
 	cw, ch := s.popupSize()
 	x, y := popupPositionOffset(s.Handle, cw, ch, s.side, s.align, s.sideOffset, s.alignOffset)
 	s.panel.ShowAt(s.Handle, x, y)
@@ -2342,6 +2339,13 @@ func (s *TreeSelect) rebuildRowsOnly() {
 		return
 	}
 	wasOpen := s.panel.IsOpen()
+	// 悬停行与 active 一样按节点身份跨重建保留: 重建前光标压的是哪个节点, 重建后还是它
+	// (节点被收起 / 过滤隐藏了就清空)。**不要按光标位置重新算** —— 弹层长高 / 上翻 / 滚动
+	// 都会挪动内容, 鼠标没动却把此时正好落在光标下的另一行点亮, 看起来像"多了一行高亮"。
+	var hoverNode *TreeNode
+	if s.hoverIdx >= 0 && int(s.hoverIdx) < len(s.flat) {
+		hoverNode = s.flat[s.hoverIdx].node
+	}
 	s.detachRows()
 	s.hoverIdx = -1
 	s.prepareRows()
@@ -2351,6 +2355,34 @@ func (s *TreeSelect) rebuildRowsOnly() {
 	}
 	s.layoutPopup(wasOpen)
 	s.reconcileActive()
+	if r := s.rowOf(hoverNode); r != nil {
+		s.hoverIdx = r.idx
+	}
+	// 重建清掉了 hoverIdx, 鼠标不动就不会再有 MouseMove, 压着的那行高亮会一直灭到鼠标再动 ——
+	// 所以上面先按节点恢复, 再把各行高亮钉到位。必须钉在下面的整窗重绘之前,
+	// 否则那一帧画的是"从 0 起跑"的过渡首帧。
+	s.snapHighlight()
+	// 弹层开着时窗口刚改过尺寸: 新尺寸的完整帧(卡片底色 + 全部行)一次性画出来提交。
+	// 这里必须是**窗口级**立即重绘 —— 行元素各自的立即重绘只会提交局部帧(见 redrawRow)。
+	if wasOpen && s.panel.IsOpen() {
+		s.panel.win.Redraw(true)
+	}
+}
+
+// snapHighlight 把各行的高亮过渡值直接钉到当前状态(不播放过渡)。行元素是重建出来的新句柄,
+// "新句柄第一次以高亮出现"若按过渡处理会从 0 淡入 —— 高亮先灭一下再 150ms 淡回来, 看起来就是闪;
+// 弹层重新显示前也钉一遍, 把关闭时来不及淡出的悬停残留清掉(窗口隐藏期间过渡定时器不走)。
+func (s *TreeSelect) snapHighlight() {
+	if s == nil {
+		return
+	}
+	for _, r := range s.flat {
+		if r.node == nil || r.ele == nil || !xc.XC_IsHXCGUI(r.ele.Handle, xcc.XC_ELE) {
+			continue
+		}
+		lit := (r.node == s.active || r.idx == s.hoverIdx) && !s.rowBlocked(r.node)
+		xui.SnapHoverItem(r.ele.Handle, r.idx, lit)
+	}
 }
 
 // refreshRows 展开集变化后重建弹层行: 弹层开着时保持打开、保持锚定, 高亮节点滚进视口。
@@ -2454,9 +2486,13 @@ func (s *TreeSelect) setActive(n *TreeNode, reveal bool) {
 	}
 }
 
+// redrawRow 重绘一行。**只用延迟重绘**: 弹层窗口刚 resize 过的那几毫秒里, 元素级
+// `Redraw(true)` 只会把这一行的矩形画进新建的窗口缓冲就提交, 卡片底色和其余行还没画 ——
+// 屏幕上就是一帧"只剩几行、其余透出背后页面"的闪烁(展开 / 收起必现, 逐帧抓图可见)。
+// 延迟重绘由 xcgui 合并成一次完整绘制; 需要立刻落地时对整个弹层窗口 Redraw(true)。
 func (s *TreeSelect) redrawRow(r *treeSelectRow) {
 	if r != nil && r.ele != nil && xc.XC_IsHXCGUI(r.ele.Handle, xcc.XC_ELE) {
-		r.ele.Redraw(true)
+		r.ele.Redraw(false)
 	}
 }
 
@@ -2659,8 +2695,11 @@ func (s *TreeSelect) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 
 	bg, border := t.Card, t.Input
 	if st.Disabled {
-		bg = t.Input.WithAlpha(128) // disabled:bg-input/50
-		border = xui.None
+		// 同 Select / NativeComboBox: disabled:opacity-50 是"整组半透明", 铺在卡片上的底色乘 50%
+		// 仍等于卡片色, 所以底色保持 Card, 边框 / 文字 / 图标各乘 50%。
+		// **不要用 WithAlpha 覆盖透明度** —— 暗色 input 令牌本身是"白 15% 半透明",
+		// 覆盖成 50% 会画出一块发亮的灰饼(见 DESIGN 第八节 61)。
+		border = t.Input.ScaleAlpha(0.5)
 	}
 	radius := t.RadiusLg()
 	if s.size == SelectSizeSm {
@@ -3012,7 +3051,9 @@ func (s *TreeSelect) paintRow(r *treeSelectRow, hEle int, hDraw int, pbHandled *
 	if blocked {
 		lit = false
 	}
-	if hv := xui.Hover(hEle, lit); hv > 0 {
+	// 按行下标登记过渡(不是元素级 Hover): 行元素每次重建都是新句柄, 重建后要用
+	// SnapHoverItem 把该亮的行直接钉到位(见 snapHighlight), 元素级没有对应的钉法。
+	if hv := xui.HoverItem(hEle, r.idx, lit); hv > 0 {
 		p.FillRound(&p.Rc, t.Accent.ScaleAlpha(hv), t.RadiusSm())
 	}
 	fore := t.PopoverForeground
