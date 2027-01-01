@@ -941,6 +941,7 @@ func (b *Button) onPaint(hEle, hDraw int, pbHandled *bool) int {
 - **248** 多行 Edit 的 Enter 在 KeyDown 置 `pbHandled` 后仍会翻译出 WM_CHAR('\r') 写入换行: 弹层消费 Enter 时还要在 `AddEvent_Char` 里吞掉随后的 '\r'/'\n'(非 Enter 键 / 文本变化清标记, 弹层关闭时 Enter 照常换行)
 - **249** 多行 Edit 的 `GetCurPos` / `GetLength` / `RowColToPos` / `PosToRowCol` 都是 rune 下标、`GetText` 换行是 `\n`; `GetPointEx` 的 y 是行底边; `SetSelect` 空选区返回 false 不移动光标; `SetText` / `AddText` 程序化写入不派发 `Edit_Changed` —— 提及的触发 / 替换 / 行列换算全程用 []rune, 定位用 `SetCurPosEx`, 弹层行底取 `GetPointEx`, 程序化写入加 suppress
 - **250** 多行 Edit 的默认高度必须 ≥ 行高 + 上下内边距: 少 1~2px(如行高 22 + padY 6×2 = 34 > 32)时空文本 `GetRange()=1` 也会常驻原生滚动条; 提及把上下内边距收到 5 让单行 32 刚好装下, 溢出时才出滚动条
+- **251** 动态改 `ScrollArea`(LayoutFrame) 高度时只调 `SetRectEx` 不生效: 还要用 `xui.ItemSize` 同步布局项尺寸, 否则弹层卡片变高而滚动视口仍停在首建高度, 多出来的行被裁在视口外只剩一片空白
 
 ## 九、本设计依赖的已验证 API 清单(xcgui 1.4.3)
 

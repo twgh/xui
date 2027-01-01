@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Select 用户报障修复: 多标签弹层空白/标签行不可见 / 单选框光标压在图标上 / 选后输入搜索词仍显示旧结果 / 清除后重开默认高亮上次项(2027-01-01)**:
+  - **现象**: ① 标签模式录入多个标签后, 弹层底部大片空白, 自定义标签行不在列表里; ② 可搜索单选框选中条目后光标竖线压在条目图标/文字上; ③ 选中 React 后继续输入 `s`, 下拉仍显示 React / 旧候选, 必须失焦再输入才正常过滤; ④ `WithSelectDefaultActiveFirst(false)` 的常规下先选 条目 C, 清除后再次打开默认仍高亮 C。
+  - **根因**: ① `ScrollArea` 是 `LayoutFrame`, 动态变高只调 `scroll.SetRectEx` 没同步 `xui.ItemSize` 布局项高度, 滚动视口仍停在首建时的 2 行高, 后面的自定义标签行被裁在视口外; ② 单选框空搜索词时透明 Edit 仍从内容起点铺满, 光标落在触发区自绘的条目图标左侧; ③ `chooseItem` 先清 `searchQuery` 再关层, `Close` 的 hadQuery 为假没标 `rowsDirty`, 下次输入打开时 `Open` 复用上次的过滤行却没按新查询重建; ④ `setActive(-1)` 直接 return, 旧的行焦点/active 没清掉, 弹层重新激活时焦点回落到上次的 条目 C 行按钮; ⑤ 单选框选中后 `focusSearchEdit` 用 `xui.StateOf(Edit).Focused` 做守卫, 弹层关闭/Edit 挪位后状态标志未及时翻转时跳过聚焦, 随后键入落不到 Edit。
+  - **修法**: ① `layoutPopup` 同时 `xui.ItemSize(scroll, w, h)` + `SetRectEx`; ② 单选框空查询且已选中时有选中项时, Edit 左缘移到条目图标 + 文字之后(光标跟在 label 后), 有查询词时再回到内容起点显示搜索词; ③ `prepareRows` 记录 `builtQuery`, `Open` 发现 `rowsDirty || builtQuery != searchQuery` 就重建行; ④ 新增 `clearActive` 清 active 并清掉非搜索弹层窗口的行焦点, `setActive(idx<0)` 与 `Open` 无初始高亮时调用它; ⑤ `focusSearchEdit` 去掉状态守卫, 直接 `edit.SetFocus()`(控件禁用时早退)。
+  - **验收**: 新增 `TestSelectBuiltQueryAndCustomRows`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 表单2 实机复验: 标签连续创建 `dsa`/`cv`/`vvv` 后下拉高度贴合内容且自定义行可见; 单选框选中 React 后光标在文字后、紧接着输入 `s` 立即过滤出 Svelte/Solid(弹层关闭后仍保有 Edit 焦点); 清除 条目 C 后再次打开无预高亮; DESIGN 第八节 251 与 DESIGN-PITFALLS 251 同步。
+
 - ✅ **antd Select 台账与组件扩展: 多选 chips / 标签与分词 / 搜索过滤排序与空态 / 清除 / 加载 / 前后缀 / 焦点与滚动方法 + demo 表单2 对照示例(2027-01-01)**:
   - **台账**: 新增 [docs/antd/select.md](antd/select.md) 第十七节(17.1–17.9)与 [ANTD-AUDIT.md](ANTD-AUDIT.md) 组件清单第 16 项: SEL1 单选核心 / SEL2 受控值与回调 / SEL3 多选(maxCount / maxTagCount / 退格) / SEL4 可搜索(过滤字段·自定义·关闭·排序·空态·OnSearch) / SEL5 标签自由创建 / SEL6 自动分词 / SEL7 清除 / SEL8 加载 / SEL9 前后缀 / SEL10 定位与宽度 / SEL11 尺寸(只保留 default·sm) / SEL12 校验·禁用·只读与 Field / SEL13 键盘与焦点方法 / SEL14 ScrollTo / SEL15–SEL19 不搬项(视觉钩子 / 自定义渲染 / 虚拟滚动 / React DOM 属性 / 旧写法).
   - **Select 扩展**(`components/select.go`): 选项 `WithSelectMultiple/Tags/Values/MaxCount/MaxTagCount/Search/Filter/FilterOff/OptionFilterProp/FilterSort/TokenSeparators/Tokenize/DefaultActiveFirst/NotFound/PopupWidth/Clear/Loading/PrefixIcon/PrefixText/SuffixIcon/SuffixText/OnChange/OnChangeItems/OnSelect/OnDeselect/OnClear/OnSearch/OnOpenChange/OnFocus/OnBlur/OnActive`; 运行时 `Values/SelectedItems/SetValues/SetPlaceholder/SetLoading/Loading/SetMaxCount/Focus/Blur/ScrollTo/OnChangeItems/OnSelect/OnDeselect/OnClear/OnSearch/OnFocus/OnBlur/OnActive`.

@@ -71,6 +71,7 @@ type Select struct {
 	edit         *widget.Edit
 	suppressEdit bool
 	rowsDirty    bool
+	builtQuery   string // 当前 flat / 行控件对应的搜索词(查询变化后需重建)
 	// 清除 / 加载 / 前后缀
 	clearOn    bool
 	hoverClear bool
@@ -1264,12 +1265,12 @@ func (s *Select) focusTrigger() {
 }
 
 func (s *Select) focusSearchEdit() {
-	if s == nil || s.edit == nil || !xc.XC_IsHXCGUI(s.edit.Handle, xcc.XC_ELE) {
+	if s == nil || s.edit == nil || !xc.XC_IsHXCGUI(s.edit.Handle, xcc.XC_ELE) || !s.IsEnable() {
 		return
 	}
-	if !xui.StateOf(s.edit.Handle).Focused {
-		xui.FocusElement(s.edit.Handle)
-	}
+	// 不能用 xui.StateOf(Edit).Focused 守卫: 选中条目关闭弹层 / 挪动 Edit 矩形后焦点会丢,
+	// 而状态标志可能还没来得及翻, 不强制要一次焦点时后续键入就落到宿主窗口上。
+	s.edit.SetFocus()
 }
 
 func (s *Select) notifyFocus(on bool) {
@@ -1470,6 +1471,27 @@ func (s *Select) searchEditRect(t *xui.Theme, rc xc.RECT) xc.RECT {
 		}
 		if left < rc.Left+10 {
 			left = rc.Left + 10
+		}
+	}
+	if !s.multiple && s.searchQuery == "" {
+		// 空搜索词时触发区画选中项文字/图标, 光标放到它们后面, 不压在图标上。
+		if it, ok := s.Selected(); ok {
+			text := s.displayText(it)
+			tx := left
+			if it.Icon != "" {
+				tx += 16
+				if text != "" {
+					tx += 6
+				}
+			}
+			tx += xui.TextWidth(text, xui.FontHandle(t.FontDefault))
+			left = tx + 2
+			if left > right-12 {
+				left = right - 12
+			}
+			if left < rc.Left+10 {
+				left = rc.Left + 10
+			}
 		}
 	}
 	return xc.RECT{Left: left, Top: rc.Top, Right: right, Bottom: rc.Bottom}
@@ -2054,9 +2076,9 @@ func (s *Select) Open() *Select {
 		return s
 	}
 	if !s.built || s.panel == nil {
-		s.built = false
+		s.built = true
 		s.build()
-	} else if s.rowsDirty {
+	} else if s.rowsDirty || s.builtQuery != s.searchQuery {
 		s.rebuildRowsOnly()
 		s.rowsDirty = false
 	}
@@ -2081,8 +2103,13 @@ func (s *Select) Open() *Select {
 	if s.pendingScroll > 0 && s.scroll != nil {
 		s.scroll.ScrollPosYV(s.pendingScroll)
 	}
-	// 打开时把焦点/高亮放到选中条目(radix 内容获得焦点, 选中项 bg-accent)。
-	s.setActive(s.initialActiveAfterFilter(), false)
+	// 打开时把焦点/高亮放到选中条目(radix 内容获得焦点, 选中项 bg-accent);
+	// 没有初始高亮(DefaultActiveFirst=false 且无选中值)时清掉上一次留下的行焦点。
+	if idx := s.initialActiveAfterFilter(); idx >= 0 {
+		s.setActive(idx, false)
+	} else {
+		s.clearActive()
+	}
 	if s.edit != nil {
 		s.focusSearchEdit()
 	}
@@ -2257,6 +2284,7 @@ func (s *Select) panelKeyDown(wParam uintptr) bool {
 func (s *Select) prepareRows() {
 	s.flat = s.visibleRows()
 	s.layoutRows()
+	s.builtQuery = s.searchQuery
 }
 
 // visibleRows 过滤 / 排序当前条目(分组标签随可见组显隐, tags 模式追加新建行, 空结果空态行)。
@@ -2591,6 +2619,9 @@ func (s *Select) layoutPopup(relocate bool) {
 	}
 	cw, ch := s.popupSize()
 	s.panel.resize(cw, ch)
+	// ScrollArea 是 LayoutFrame: 除了元素矩形还要同步布局项尺寸, 否则弹层变高后
+	// 滚动视口仍停留在首建时的高度(多出来的行被裁在视口外, 卡片下方一片空白)。
+	xui.ItemSize(s.scroll, cw-selectPad*2, ch-selectPad*2)
 	s.scroll.SetRectEx(selectPad, selectPad, cw-selectPad*2, ch-selectPad*2, false, xcc.AdjustLayout_No)
 	if s.rows != nil {
 		s.rows.AdjustLayout()
@@ -2833,7 +2864,11 @@ func unicodeLower(r rune) rune {
 // setActive 设置键盘高亮条目: 非搜索形态焦点落到它的按钮上(bg-accent 随焦点走);
 // 搜索形态焦点留在 Edit, 只重绘高亮行。
 func (s *Select) setActive(idx int32, reveal bool) {
-	if s == nil || idx < 0 || idx >= int32(len(s.flat)) {
+	if s == nil {
+		return
+	}
+	if idx < 0 || idx >= int32(len(s.flat)) {
+		s.clearActive()
 		return
 	}
 	prev := s.active
@@ -2858,6 +2893,23 @@ func (s *Select) setActive(idx int32, reveal bool) {
 			fn(it)
 		}
 	}
+}
+
+// clearActive 清除当前高亮与非搜索形态弹层的行焦点(默认不高亮时打开不能残留上次的行焦点)。
+func (s *Select) clearActive() {
+	if s == nil {
+		return
+	}
+	prev := s.active
+	s.active = -1
+	if s.edit == nil && s.panel != nil && s.panel.win != nil &&
+		xc.XC_IsHXCGUI(s.panel.win.Handle, xcc.XC_WINDOW) {
+		xc.XWnd_SetFocusEle(s.panel.win.Handle, 0)
+	}
+	if prev >= 0 && int(prev) < len(s.flat) {
+		s.redrawRow(s.flat[prev])
+	}
+	s.redrawRows()
 }
 
 func (s *Select) redrawRow(r *selectRow) {

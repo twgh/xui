@@ -375,3 +375,29 @@ func TestSelectSplitTokensAndTokenize(t *testing.T) {
 		t.Fatalf("多选未知 token 不创建且已选 token 不重复: %v", got)
 	}
 }
+
+func TestSelectBuiltQueryAndCustomRows(t *testing.T) {
+	s := selectModel(WithSelectTags(),
+		WithSelectItems([]SelectItem{{Value: "vue", Text: "Vue"}, {Value: "react", Text: "React"}}),
+		WithSelectValues("dsa"))
+	s.prepareRows()
+	if s.builtQuery != "" {
+		t.Fatalf("builtQuery 应记录当前查询: %q", s.builtQuery)
+	}
+	if got := visibleItems(s.flat); len(got) != 3 || got[0] != "vue" || got[1] != "react" || got[2] != "dsa" {
+		t.Fatalf("自定义标签应进入可见行: %v", got)
+	}
+	s.searchQuery = "dsa"
+	s.prepareRows()
+	if s.builtQuery != "dsa" {
+		t.Fatalf("builtQuery 查询更新: %q", s.builtQuery)
+	}
+	if got := visibleItems(s.flat); len(got) != 1 || got[0] != "dsa" {
+		t.Fatalf("查询过滤应只剩自定义标签: %v", got)
+	}
+	s.searchQuery = ""
+	s.prepareRows()
+	if len(s.flat) != 4 || s.flat[2].kind != selectRowSep {
+		t.Fatalf("清空查询应恢复全量行(含分隔线): %+v", s.flat)
+	}
+}
