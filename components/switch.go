@@ -8,6 +8,7 @@ import (
 	"github.com/twgh/xcgui/xc"
 	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
+	"github.com/twgh/xui/icons"
 )
 
 // SwitchSize 开关尺寸预设, 对应 shadcn switch.tsx 的 size 属性。
@@ -18,10 +19,21 @@ const (
 	SwitchSm                        // 轨道 24x14, 滑块 12
 )
 
-var switchSpecs = map[SwitchSize]struct{ w, h, thumb int32 }{
-	SwitchDefault: {w: 32, h: 18, thumb: 16}, // data-[size=default]:h-[18.4px] w-[32px], thumb size-4
-	SwitchSm:      {w: 24, h: 14, thumb: 12}, // data-[size=sm]:h-[14px] w-[24px], thumb size-3
+// switchSpec 是单档开关的视觉几何; loader 是 loading 时滑块内旋转图标的边长。
+type switchSpec struct{ w, h, thumb, loader int32 }
+
+var switchSpecs = map[SwitchSize]switchSpec{
+	SwitchDefault: {w: 32, h: 18, thumb: 16, loader: 10}, // data-[size=default]:h-[18.4px] w-[32px], thumb size-4
+	SwitchSm:      {w: 24, h: 14, thumb: 12, loader: 8},  // data-[size=sm]:h-[14px] w-[24px], thumb size-3
 }
+
+// 文案与滑块 / 轨道边缘的间距(逻辑像素)。文案区宽度 = 轨道宽 - 这些间距,
+// 轨道宽按两侧较宽文案展开。
+const (
+	switchThumbInset  int32 = 1 // 滑块距轨道边缘(与像素填充一致)
+	switchLabelGap    int32 = 4 // 文案区与滑块之间
+	switchLabelFarPad int32 = 5 // 文案区与远端轨道边缘之间
+)
 
 // switchRingPad 是元素比轨道大出来的量(每边):
 //   - 元素绘制被裁剪在自身客户区内, focus-visible / aria-invalid 的 ring-3 需要 3px 绘制空间;
@@ -43,17 +55,31 @@ const switchSlide = 150 * time.Millisecond
 //   - aria-invalid: 边框变 destructive + ring-3 destructive/20(暗色 border /50、ring /40),
 //     常驻不要求焦点; 与 focus-visible 同时成立时红色优先;
 //   - 空格键切换(Radix 的 role=switch 语义, 原生 Check 按钮不响应空格, 见 DESIGN 第八节 108)。
+//
+// 另外吸收 antd Switch 的状态语义(几何与配色仍按上面的 shadcn 口径):
+//   - checkedText / uncheckedText 状态文案(轨道按较宽文案加宽, 选中文案在左、未选在右,
+//     随滑块滑入滑出);
+//   - loading 加载态(滑块内旋转 loader, 暂时禁用交互, 透明度 65%);
+//   - OnClick 点击回调与 Focus / Blur / OnFocus / OnBlur 焦点方法和回调。
 type Switch struct {
 	*widget.Button
 	size     SwitchSize
 	invalid  bool
 	disabled bool
+	loading  bool // 加载中: 滑块内转圈并暂时禁用交互(同 antd loading 合并进禁用)
 	readOnly bool // 用户不可切换, 程序化 SetChecked 仍生效(对应 Base UI 的 readOnly)
+	// checkedText / uncheckedText 是轨道内的状态文案(对应 antd checkedChildren /
+	// unCheckedChildren): 选中时在左、未选时在右, 随滑块滑入滑出。
+	checkedText   string
+	uncheckedText string
 	// focusRingProxy: 由外层标签/选择卡片代理键盘焦点环(同 Checkbox)。
 	focusRingProxy bool
 	backdrop       func(t *xui.Theme) xui.Color
 	changes        []func(checked bool)
 	vetoes         []func(checked bool) bool
+	clicks         []func(checked bool)
+	focusCb        func()
+	blurCb         func()
 	// thumbPos 是滑块位置的过渡插值(0 = 左端, 1 = 右端), 由 slideTo 逐帧更新;
 	// 直接读它绘制, 不要按 checked 画终点(否则切换是瞬移, 见开关的 transition-transform)。
 	thumbPos float64
@@ -80,7 +106,23 @@ func WithSwitchInvalid() SwitchOption { return func(sw *Switch) { sw.invalid = t
 // (对应 Base UI Switch Root 的 readOnly; 程序化 SetChecked 仍然生效)。
 func WithSwitchReadOnly() SwitchOption { return func(sw *Switch) { sw.readOnly = true } }
 
-// NewSwitch 创建开关。元素尺寸 = 轨道 + 每边 switchRingPad。
+// WithSwitchCheckedChildren 选中时轨道内显示的文案(对应 antd checkedChildren)。
+// 纯文本自绘; 传空串 = 选中时无文案。
+func WithSwitchCheckedChildren(text string) SwitchOption {
+	return func(sw *Switch) { sw.checkedText = text }
+}
+
+// WithSwitchUnCheckedChildren 未选时轨道内显示的文案(对应 antd unCheckedChildren)。
+// 纯文本自绘; 传空串 = 未选时无文案。
+func WithSwitchUnCheckedChildren(text string) SwitchOption {
+	return func(sw *Switch) { sw.uncheckedText = text }
+}
+
+// WithSwitchLoading 初始即为加载态: 滑块内显示旋转图标并暂时禁用交互
+// (对应 antd loading 合并进禁用, 胶囊按 65% 透明绘制)。
+func WithSwitchLoading() SwitchOption { return func(sw *Switch) { sw.loading = true } }
+
+// NewSwitch 创建开关。元素尺寸 = 轨道(按文案加宽) + 每边 switchRingPad。
 func NewSwitch(x, y int32, hParent int, opts ...SwitchOption) *Switch {
 	sw := &Switch{Button: widget.NewButton(x, y, 0, 0, "", hParent)}
 	if sw.Button == nil {
@@ -90,10 +132,11 @@ func NewSwitch(x, y int32, hParent int, opts ...SwitchOption) *Switch {
 		o(sw)
 	}
 	spec := switchSpecs[sw.size]
+	trackW := sw.trackWidth(xui.Current(), spec)
 	sw.SetRect(&xc.RECT{
 		Left:   x,
 		Top:    y,
-		Right:  x + spec.w + switchRingPad*2,
+		Right:  x + trackW + switchRingPad*2,
 		Bottom: y + spec.h + switchRingPad*2,
 	}, false, xcc.AdjustLayout_No)
 
@@ -104,7 +147,6 @@ func NewSwitch(x, y int32, hParent int, opts ...SwitchOption) *Switch {
 	}
 	sw.SetTypeEx(xcc.Button_Type_Check)
 	sw.EnableBkTransparent(true) // 灭掉原生外观, 交给 onPaint
-	sw.SetCursor(controlCursor(sw.disabled))
 	sw.AddEvent_Paint(sw.onPaint)
 	xui.AttachWindow(sw.Handle)
 	sw.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
@@ -119,11 +161,13 @@ func NewSwitch(x, y int32, hParent int, opts ...SwitchOption) *Switch {
 			sw.SetCheck(!bCheck)
 			sw.slideTo(!bCheck) // 回滚也要跟着回(否则滑块停在一次没被接受的位移上)
 			sw.Redraw(false)
+			sw.notifyClick(bCheck) // 点击回调仍按尝试的目标态触发(对应 antd onClick)
 			return 0
 		}
 		sw.slideTo(bCheck)
 		sw.Redraw(false)
 		sw.notifyChange(bCheck)
+		sw.notifyClick(bCheck)
 		return 0
 	})
 	// 原生 Check 按钮不处理空格(实测 KeyDown 能收到、状态不变), Radix 的 role=switch
@@ -131,16 +175,39 @@ func NewSwitch(x, y int32, hParent int, opts ...SwitchOption) *Switch {
 	sw.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
 		const vkSpace = 0x20
 		if wParam == vkSpace && sw.IsEnable() {
-			if !sw.readOnly {
-				sw.toggleNotify()
+			if sw.readOnly {
+				sw.notifyClick(!sw.IsCheck())
+			} else {
+				sw.toggleNotify(true)
 			}
 			*pbHandled = true
 		}
 		return 0
 	})
-	if sw.disabled {
-		sw.disabled = false // 交给 SetDisabled 走统一路径
+	// 焦点进出重绘(焦点环由 onPaint 按 StateOf 读)并转发 OnFocus / OnBlur。
+	sw.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		sw.Redraw(false)
+		if sw.focusCb != nil {
+			sw.focusCb()
+		}
+		return 0
+	})
+	sw.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		sw.Redraw(false)
+		if sw.blurCb != nil {
+			sw.blurCb()
+		}
+		return 0
+	})
+	// 构造期的禁用 / 加载落到统一入口(Set* 靠字段比较短路, 先清零再应用)。
+	initDisabled, initLoading := sw.disabled, sw.loading
+	sw.disabled, sw.loading = false, false
+	sw.syncInteraction()
+	if initDisabled {
 		sw.SetDisabled(true)
+	}
+	if initLoading {
+		sw.SetLoading(true)
 	}
 	return sw
 }
@@ -214,26 +281,51 @@ func (s *Switch) slideTo(on bool) {
 	})
 }
 
-// Toggle 切换选中状态并触发 OnChange(与点击/空格同一路径)。
-// 禁用或只读时为空操作。
+// Toggle 切换选中状态并触发 OnChange(与点击/空格同一路径, 但不触发 OnClick)。
+// 禁用、加载中或只读时为空操作。
 func (s *Switch) Toggle() *Switch {
-	if s == nil || s.disabled || s.readOnly {
+	if s == nil || s.disabled || s.loading || s.readOnly {
 		return s
 	}
-	s.toggleNotify()
+	s.toggleNotify(false)
 	return s
 }
 
 // toggleNotify 键盘/Toggle 的统一路径: 先问否决回调, 放行后写状态并通知监听者。
-func (s *Switch) toggleNotify() {
+// userClick=true 时(空格)在未通过否决的情况下也补一次 OnClick(对应 antd onClick
+// 总是响应点击), 回传本次尝试的目标态。
+func (s *Switch) toggleNotify(userClick bool) {
 	next := !s.IsCheck()
 	if !s.allowChange(next) {
+		if userClick {
+			s.notifyClick(next)
+		}
 		return
 	}
 	s.SetCheck(next)
 	s.slideTo(next)
 	s.Redraw(false)
 	s.notifyChange(next)
+	if userClick {
+		s.notifyClick(next)
+	}
+}
+
+// OnClick 注册点击回调(对应 antd onClick): 鼠标点击或空格激活时触发, 参数为本次
+// 尝试的目标选中态; 在 OnChange 之后触发(被否决 / 只读回滚时 OnChange 不触发,
+// 但点击回调仍按尝试值触发); 禁用 / 加载中以及程序化 SetChecked / Toggle 不触发。
+func (s *Switch) OnClick(fn func(checked bool)) *Switch {
+	if s == nil || fn == nil {
+		return s
+	}
+	s.clicks = append(s.clicks, fn)
+	return s
+}
+
+func (s *Switch) notifyClick(checked bool) {
+	for _, fn := range s.clicks {
+		fn(checked)
+	}
 }
 
 // SetReadOnly 设置只读: 用户点击/空格不再切换, 焦点与 Tab 可达性保留;
@@ -251,20 +343,226 @@ func (s *Switch) SetReadOnly(v bool) *Switch {
 func (s *Switch) ReadOnly() bool { return s != nil && s.readOnly }
 
 // SetDisabled 设置禁用态(对应 radix 的 disabled): 不可点击、不可聚焦, 轨道与滑块一起乘 50%。
+// 加载中时保持禁用(解禁要等 SetLoading(false))。
 func (s *Switch) SetDisabled(v bool) *Switch {
-	if s.disabled == v {
+	if s == nil || s.disabled == v {
 		return s
 	}
 	s.disabled = v
-	s.Enable(!v)
-	s.EnableFocus(!v)
-	s.SetCursor(controlCursor(v))
-	s.Redraw(false)
+	s.syncInteraction()
 	return s
 }
 
 // Disabled 返回是否禁用。
 func (s *Switch) Disabled() bool { return s.disabled }
+
+// SetLoading 设置加载态(对应 antd loading): 滑块中心显示旋转 loader 并暂时禁用
+// 交互(点击 / 空格 / Toggle / 焦点), 关闭后按当前禁用状态恢复。关闭时显式停掉
+// 旋转定时器(不等下一次绘制)。
+func (s *Switch) SetLoading(v bool) *Switch {
+	if s == nil || s.loading == v {
+		return s
+	}
+	s.loading = v
+	if !v && s.Button != nil {
+		xui.Spin(s.Handle, false)
+	}
+	s.syncInteraction()
+	return s
+}
+
+// Loading 返回是否处于加载态。
+func (s *Switch) Loading() bool { return s != nil && s.loading }
+
+// syncInteraction 按禁用 / 加载合并状态刷新元素可交互性、焦点、光标与重绘。
+func (s *Switch) syncInteraction() {
+	if s == nil || s.Button == nil {
+		return
+	}
+	blocked := s.disabled || s.loading
+	s.Enable(!blocked)
+	s.EnableFocus(!blocked)
+	s.EnableSwitchFocus(!blocked)
+	s.SetCursor(controlCursor(blocked))
+	s.Redraw(false)
+}
+
+// SetCheckedChildren 设置选中时的轨道文案(见 WithSwitchCheckedChildren)。
+// 立即按新文案重量元素宽度并沿父链重排(同行兄弟不会原地留残影)。
+func (s *Switch) SetCheckedChildren(text string) *Switch {
+	if s == nil || s.checkedText == text {
+		return s
+	}
+	s.checkedText = text
+	return s.FitWidth()
+}
+
+// SetUnCheckedChildren 设置未选时的轨道文案(见 WithSwitchUnCheckedChildren)。
+func (s *Switch) SetUnCheckedChildren(text string) *Switch {
+	if s == nil || s.uncheckedText == text {
+		return s
+	}
+	s.uncheckedText = text
+	return s.FitWidth()
+}
+
+// CheckedChildren 返回选中时的轨道文案。
+func (s *Switch) CheckedChildren() string {
+	if s == nil {
+		return ""
+	}
+	return s.checkedText
+}
+
+// UnCheckedChildren 返回未选时的轨道文案。
+func (s *Switch) UnCheckedChildren() string {
+	if s == nil {
+		return ""
+	}
+	return s.uncheckedText
+}
+
+// FitWidth 按当前文案重新量测元素宽度并沿父链重排(主题字体变化后也可手动调用)。
+func (s *Switch) FitWidth() *Switch {
+	if s == nil || s.Button == nil {
+		return s
+	}
+	w := s.trackWidth(xui.Current(), switchSpecs[s.size]) + switchRingPad*2
+	var oldRc xc.RECT
+	xc.XEle_GetWndClientRect(s.Handle, &oldRc)
+	if oldRc.Right-oldRc.Left == w {
+		s.Redraw(false)
+		return s
+	}
+	s.SetWidth(w)
+	reflowAfterResize(s.Handle, oldRc)
+	return s
+}
+
+// Focus 把键盘焦点移到开关(禁用或加载中时不动作)。
+func (s *Switch) Focus() *Switch {
+	if s == nil || s.Button == nil || s.disabled || s.loading {
+		return s
+	}
+	xui.FocusElement(s.Handle)
+	return s
+}
+
+// Blur 移除焦点(对应 antd blur())。只在焦点确实在本控件上时动手, 避免误清别的控件。
+func (s *Switch) Blur() *Switch {
+	if s == nil || s.Button == nil {
+		return s
+	}
+	if hWindow := xui.HostWindowOf(s.Handle); hWindow != 0 &&
+		xc.XWnd_GetFocusEle(hWindow) == s.Handle {
+		xc.XWnd_SetFocusEle(hWindow, 0)
+	}
+	return s
+}
+
+// OnFocus 注册获得焦点时的回调(对应 antd onFocus)。
+func (s *Switch) OnFocus(fn func()) *Switch {
+	if s != nil {
+		s.focusCb = fn
+	}
+	return s
+}
+
+// OnBlur 注册失去焦点时的回调(对应 antd onBlur)。
+func (s *Switch) OnBlur(fn func()) *Switch {
+	if s != nil {
+		s.blurCb = fn
+	}
+	return s
+}
+
+// 文案几何与配色助手 -----------------------------------------------------------------
+
+// labelFontSize 返回轨道文案的字号(default 11px / sm 10px, 与滑块比例协调)。
+func (s *Switch) labelFontSize() int32 {
+	if s.size == SwitchSm {
+		return 10
+	}
+	return 11
+}
+
+// labelFont 返回轨道文案字体句柄(每次绘制实时取主题, 不缓存)。
+func (s *Switch) labelFont(t *xui.Theme) int {
+	return xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: s.labelFontSize()})
+}
+
+// trackWidth 返回轨道宽度: 无文案时取基础宽, 有文案时按两侧较宽者加宽。
+func (s *Switch) trackWidth(t *xui.Theme, spec switchSpec) int32 {
+	if s.checkedText == "" && s.uncheckedText == "" {
+		return spec.w
+	}
+	f := s.labelFont(t)
+	textW := xui.TextWidth(s.checkedText, f)
+	if u := xui.TextWidth(s.uncheckedText, f); u > textW {
+		textW = u
+	}
+	return switchTrackWidth(spec, textW)
+}
+
+// switchTrackWidth 是纯几何计算: 文案宽 textW 时轨道需要多宽才能放下滑块与文案区。
+func switchTrackWidth(spec switchSpec, textW int32) int32 {
+	if textW <= 0 {
+		return spec.w
+	}
+	need := switchThumbInset + spec.thumb + switchLabelGap + textW + switchLabelFarPad
+	if need < spec.w {
+		return spec.w
+	}
+	return need
+}
+
+// switchLabelRegions 返回选中 / 未选文案各自的裁剪与绘制区域:
+// 选中在左(滑块到右端时的对侧), 未选在右(滑块到左端时的对侧), 宽度都为较宽文案宽。
+func switchLabelRegions(track xc.RECT, spec switchSpec) (checkedRc, uncheckedRc xc.RECT) {
+	checkedRc = xc.RECT{
+		Left:   track.Left + switchLabelFarPad,
+		Top:    track.Top,
+		Right:  track.Right - switchThumbInset - spec.thumb - switchLabelGap,
+		Bottom: track.Bottom,
+	}
+	uncheckedRc = xc.RECT{
+		Left:   track.Left + switchThumbInset + spec.thumb + switchLabelGap,
+		Top:    track.Top,
+		Right:  track.Right - switchLabelFarPad,
+		Bottom: track.Bottom,
+	}
+	return checkedRc, uncheckedRc
+}
+
+// switchBlend 把 fg 以 alpha(再乘 fg 自身透明度)叠在不透明 bg 上的等效实色。
+// 用于禁用 / 加载时给文案与加载图标做"按底色预混", 避免文字直接叠 alpha 二次透底。
+func switchBlend(fg, bg xui.Color, alpha float64) xui.Color {
+	fr, fgG, fb, fa := fg.RGBA()
+	br, bgG, bb, _ := bg.RGBA()
+	a := float64(fa) / 255 * alpha
+	if a < 0 {
+		a = 0
+	}
+	if a > 1 {
+		a = 1
+	}
+	mixCh := func(f, b byte) byte {
+		return byte(float64(f)*a + float64(b)*(1-a) + 0.5)
+	}
+	return xui.RGBA(mixCh(fr, br), mixCh(fgG, bgG), mixCh(fb, bb), 255)
+}
+
+// loaderColor 返回加载图标的基础色: 选中取主色(轨道色), 未选在亮色主题用弱化前景、
+// 暗色主题用背景色 —— 都与其所在滑块(亮色主题白 / 暗色主题前景或反色)形成明显对比。
+func (s *Switch) loaderColor(t *xui.Theme, checked bool) xui.Color {
+	if checked {
+		return t.Primary
+	}
+	if t.IsDark() {
+		return t.Background
+	}
+	return t.MutedForeground
+}
 
 // SetFieldState 实现 FieldControl: 由 Field 级联校验失败/禁用态。
 func (s *Switch) SetFieldState(invalid, disabled bool) {
@@ -358,7 +656,16 @@ func (s *Switch) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	t := xui.Current()
 	st := xui.StateOf(hEle)
 	checked := s.IsCheck()
-	disabled := s.disabled || st.Disabled
+	// 禁用 / 加载的透明口径: 显式禁用(含外部 Enable(false))→50%(shadcn disabled);
+	// 仅加载→65%(antd loading 的 opacityLoading), 两者都同时禁用交互。
+	userDisabled := s.disabled || (!s.loading && st.Disabled)
+	blocked := userDisabled || s.loading
+	alpha := 1.0
+	if userDisabled {
+		alpha = 0.5
+	} else if s.loading {
+		alpha = 0.65
+	}
 
 	// 先铺宿主底色(整元素): 透明元素重绘**不擦底**(见 DESIGN 第八节 28) —— 暗色下
 	// 未选轨道是半透明令牌(dark:data-unchecked:bg-input/80), 不铺底会透出上一帧的实心
@@ -370,22 +677,16 @@ func (s *Switch) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	p.FillRound(&p.Rc, host, 0)
 
-	// 轨道在元素内居中(四周留出 switchRingPad 给焦点环/校验环)
+	// 轨道在元素内居中(四周留出 switchRingPad 给焦点环/校验环); 有文案时按较宽文案加宽
 	spec := switchSpecs[s.size]
-	track := xc.RECT{
-		Left:   p.Rc.Left + (p.W()-spec.w)/2,
-		Top:    p.Rc.Top + (p.H()-spec.h)/2,
-		Right:  p.Rc.Left + (p.W()-spec.w)/2 + spec.w,
-		Bottom: p.Rc.Top + (p.H()-spec.h)/2 + spec.h,
-	}
+	trackW := s.trackWidth(t, spec)
+	left := p.Rc.Left + (p.W()-trackW)/2
+	top := p.Rc.Top + (p.H()-spec.h)/2
+	track := xc.RECT{Left: left, Top: top, Right: left + trackW, Bottom: top + spec.h}
 	radius := spec.h / 2
 
-	alpha := 1.0
-	if disabled {
-		alpha = 0.5 // disabled:opacity-50
-	}
-	invalid := s.invalid && !disabled
-	focusRing := st.Focused && !disabled && !s.focusRingProxy && xui.FocusedByKeyboard()
+	invalid := s.invalid && !blocked
+	focusRing := st.Focused && !blocked && !s.focusRingProxy && xui.FocusedByKeyboard()
 
 	// aria-invalid:ring-3 ring-destructive/20(dark /40) / focus-visible:ring-3 ring-ring/50
 	if invalid || focusRing {
@@ -427,12 +728,33 @@ func (s *Switch) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		p.StrokeRound(&track, t.Ring, radius, 1)
 	}
 
+	// 禁用 / 加载时轨道叠在宿主上的有效实色, 给文案与加载图标做预混底色
+	effTrack := switchBlend(trackColor, host, alpha)
+
+	// 状态文案(对应 antd checkedChildren / unCheckedChildren): 选中在左(滑块在右时的
+	// 对侧)、未选在右; 随滑块位置从各自区域的左 / 右外侧滑入滑出, 裁剪在自身区域内,
+	// 切换中两段文案不会重叠。文案颜色按轨道有效底色预混, 不在文字上叠 alpha(同禁用口径)。
+	if s.checkedText != "" || s.uncheckedText != "" {
+		checkedRc, uncheckedRc := switchLabelRegions(track, spec)
+		if s.checkedText != "" {
+			regionW := checkedRc.Right - checkedRc.Left
+			dx := -int32(math.Round(float64(regionW) * (1 - s.thumbPos)))
+			s.drawLabel(p, t, s.checkedText, checkedRc, dx,
+				switchBlend(t.PrimaryForeground, effTrack, alpha))
+		}
+		if s.uncheckedText != "" {
+			regionW := uncheckedRc.Right - uncheckedRc.Left
+			dx := int32(math.Round(float64(regionW) * s.thumbPos))
+			s.drawLabel(p, t, s.uncheckedText, uncheckedRc, dx,
+				switchBlend(t.MutedForeground, effTrack, alpha))
+		}
+	}
+
 	// 滑块: 从"左端(两侧各留 1px)"按 thumbPos 插值到右端(过渡见 slideTo)。
 	// 不要直接按 checked 画终点 —— 那样切换是瞬移, 与上游的 transition-transform 不符。
-	const inset = int32(1)
 	thumb := spec.thumb
-	offX := track.Left + inset
-	onX := track.Right - thumb - inset
+	offX := track.Left + switchThumbInset
+	onX := track.Right - thumb - switchThumbInset
 	x := offX
 	if d := onX - offX; d != 0 {
 		x = offX + int32(math.Round(float64(d)*s.thumbPos))
@@ -442,12 +764,43 @@ func (s *Switch) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	// 滑块跟随组级透明: disabled:opacity-50 是作用在整个开关上的, 滑块同样要变淡
 	// (只淡轨道的话, 暗色下禁用开关会剩一颗扎眼的全亮白圆)
 	thumbColor := s.thumbColor(t, checked)
-	if disabled {
-		thumbColor = thumbColor.ScaleAlpha(alpha)
+	thumbDraw := thumbColor
+	if alpha < 1 {
+		thumbDraw = thumbColor.ScaleAlpha(alpha)
 	}
-	p.Draw.SetBrushColor(uint32(thumbColor))
+	p.Draw.SetBrushColor(uint32(thumbDraw))
 	p.Draw.FillEllipse(&trc)
+
+	// 加载态: 滑块中心按墙钟 1s/圈旋转的 loader(对应 antd loading 的 LoadingOutlined);
+	// 只在加载中调用 Spin(运行时动画), 关闭加载时由 SetLoading 显式停表。
+	if s.loading {
+		thumbEff := switchBlend(thumbColor, effTrack, alpha)
+		loaderCol := switchBlend(s.loaderColor(t, checked), thumbEff, alpha)
+		sz := spec.loader
+		cx, cy := (trc.Left+trc.Right)/2, (trc.Top+trc.Bottom)/2
+		iconRc := xc.RECT{Left: cx - sz/2, Top: cy - sz/2, Right: cx - sz/2 + sz, Bottom: cy - sz/2 + sz}
+		phase := xui.Spin(hEle, true)
+		p.IconRotated(icons.IconLoaderCircle, &iconRc, loaderCol, 2, phase*2*math.Pi)
+	}
 	return 0
+}
+
+// drawLabel 在 region 内绘制一行轨道文案: rc 按 dx 水平偏移后居中绘制并裁剪在 region。
+// dx 到边界(整段滑出区域)时直接跳过, 避免无意义的文字排版。
+func (s *Switch) drawLabel(p *xui.Painter, t *xui.Theme, text string, region xc.RECT, dx int32, color xui.Color) {
+	rc := region
+	rc.Left += dx
+	rc.Right += dx
+	if rc.Right <= region.Left || rc.Left >= region.Right {
+		return
+	}
+	clip := region
+	p.Draw.SetClipRect(&clip)
+	if f := s.labelFont(t); f != 0 {
+		p.Draw.SetFont(f)
+	}
+	p.Text(text, &rc, color, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter|xcc.TextFormatFlag_NoWrap)
+	p.Draw.ClearClip()
 }
 
 // thumbColor 按 shadcn 的滑块配色规则取色(switch.tsx 的 thumb 类):

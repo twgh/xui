@@ -59,6 +59,31 @@ func buildForm2Page(body *widget.LayoutEle) {
 	ui.NewSwitch(0, 0, rsInv.Handle, ui.WithSwitchInvalid(), ui.WithSwitchChecked(true))
 	ui.NewSwitch(0, 0, rsInv.Handle, ui.WithSwitchChecked(true))
 
+	xui.ItemFill(hint(v2.Handle, "状态文案(checkedChildren / unCheckedChildren): 选中在左 / 未选在右, 轨道按较宽文案加宽"))
+	rsText := xui.HStack(v2.Handle, 24, 16)
+	ui.NewSwitch(0, 0, rsText.Handle, ui.WithSwitchChecked(true), ui.WithSwitchCheckedChildren("开启"), ui.WithSwitchUnCheckedChildren("关闭"))
+	ui.NewSwitch(0, 0, rsText.Handle, ui.WithSwitchCheckedChildren("ON"), ui.WithSwitchUnCheckedChildren("OFF"))
+	ui.NewSwitch(0, 0, rsText.Handle, ui.WithSwitchSize(ui.SwitchSm), ui.WithSwitchChecked(true), ui.WithSwitchCheckedChildren("开"), ui.WithSwitchUnCheckedChildren("关"))
+	ui.NewSwitch(0, 0, rsText.Handle, ui.WithSwitchCheckedChildren("自动"), ui.WithSwitchUnCheckedChildren("手动"))
+
+	xui.ItemFill(hint(v2.Handle, "加载态(滑块内旋转 loader, 暂时禁用交互) / OnClick 点击回调 + 焦点回调"))
+	rsLoad := xui.HStack(v2.Handle, ui.ButtonSizeSm.Height()+1, 12)
+	swLoad := ui.NewSwitch(0, 0, rsLoad.Handle, ui.WithSwitchChecked(true), ui.WithSwitchLoading())
+	ui.NewSwitch(0, 0, rsLoad.Handle, ui.WithSwitchSize(ui.SwitchSm), ui.WithSwitchLoading())
+	ui.NewSwitch(0, 0, rsLoad.Handle, ui.WithSwitchChecked(true), ui.WithSwitchDisabled(), ui.WithSwitchLoading())
+	loadBtn := ui.NewButton(0, 0, 0, 0, "切换 loading", rsLoad.Handle, ui.WithSize(ui.ButtonSizeSm), ui.WithVariant(ui.ButtonOutline))
+	loadBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		swLoad.SetLoading(!swLoad.Loading())
+		return 0
+	})
+	swClick := ui.NewSwitch(0, 0, rsLoad.Handle, ui.WithSwitchUnCheckedChildren("关"), ui.WithSwitchCheckedChildren("开"))
+	swState := ui.NewLabel(0, 0, 0, 0, "OnClick: - · 焦点: -", v2.Handle).SetMuted()
+	xui.ItemFill(swState)
+	setClick := func(ev string) { swState.SetText(ev).Redraw() }
+	swClick.OnClick(func(checked bool) { setClick(fmt.Sprintf("OnClick: checked=%v · 焦点: -", checked)) })
+	swClick.OnFocus(func() { setClick("OnClick: - · 焦点: 进入") })
+	swClick.OnBlur(func() { setClick("OnClick: - · 焦点: 离开") })
+
 	xui.ItemFill(ui.NewSeparator(0, 0, 0, v2.Handle))
 
 	const (

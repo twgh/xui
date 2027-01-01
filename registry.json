@@ -76,7 +76,7 @@
       "deps": ["label"]
     },
     "switch": {
-      "files": ["switch.go", "cursor.go"],
+      "files": ["switch.go", "cursor.go", "group.go"],
       "deps": []
     },
     "progress": {
