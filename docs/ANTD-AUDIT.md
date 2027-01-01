@@ -31,6 +31,7 @@
 | 13 | [InputNumber 数字输入框](antd/input-number.md) | [input-number-cn](https://ant.design/components/input-number-cn) | `input-number`(新建，基于 `input` 的壳体 / 原生 Edit / 附加件钩子) | 已落地 | 见第十四节; 值域·步进·精度 / 高精度 stringMode / formatter·parser·decimalSeparator / 清除 / 滚轮 / 失焦提交 / 拨轮 / 前缀后缀 / 尺寸 / 校验与 Field / 键盘与焦点全部落地; 形态变体 / 样式钩子 / addon / warning 不搬 |
 | 14 | [Mentions 提及](antd/mentions.md) | [mentions-cn](https://ant.design/components/mentions-cn) | `mentions`(新建，复用 `input` 多行壳体 + `popoverPanel` 弹层 + `ScrollArea`) | 已落地 | 见第十五节; 前缀触发 / 多前缀 / 过滤 / 选中回填与 split / OnSearch 异步 / 键盘 / 自动大小 / 定位 / 清除 / 校验·禁用·只读与 Field / ParseMentions 全部落地; 形态变体 / 样式钩子 / JSX Option / warning 不搬 |
 | 15 | [Radio 单选框](antd/radio.md) | [radio-cn](https://ant.design/components/radio-cn) | `radio` / `radio-group`(已有 Radio / RadioGroup) | 已落地 | 见第十六节; 组值 / 禁用 / 只读 / 校验 / Field / 键盘已有; 补齐批量 options / block / 按钮样式(描边·实心·尺寸) / 焦点回调; 样式钩子与 DOM 属性不搬 |
+| 16 | [Select 选择器](antd/select.md) | [select-cn](https://ant.design/components/select-cn) | `select`(已有 Select，另 `combobox` / `autocomplete` 分担可搜索 / 自由输入) | 已落地 | 见第十七节; 单选核心已有; 补齐多选(点击切换 / chips / maxCount / maxTagCount / 退格) / 标签与分词 / 搜索过滤排序与空态 / 清除 / 加载 / 前后缀 / focus·blur·scrollTo / 焦点与高亮回调; 形态变体 / 自定义渲染 / 虚拟滚动 / React DOM 属性不搬 |
 
 > 新组件: 在上表末尾追加一行, 在 `docs/antd/` 新建同名文件(文件名与组件 kebab-case 对应, 格式见文末模板), 并在文件开头加一行返回本索引的链接。
 

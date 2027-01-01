@@ -245,6 +245,187 @@ func buildForm2Page(body *widget.LayoutEle) {
 			{Value: "solid", Text: "Solid"},
 		})))
 
+	xui.ItemFill(hint(v5.Handle, "多选(mode=multiple): chips + maxTagCount(2) + maxCount(3) + 清除; 点击切换 / × 移除 / 退格; 选中后清空搜索词"))
+	selMulti := ui.NewSelect(0, 0, 0, 0, v5.Handle,
+		ui.WithSelectMultiple(),
+		ui.WithSelectMaxCount(3),
+		ui.WithSelectMaxTagCount(2),
+		ui.WithSelectClear(),
+		ui.WithSelectPlaceholder("选择前端栈(最多 3 项)"),
+		ui.WithSelectValues("ts", "go", "rs"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "ts", Text: "TypeScript", Icon: icons.IconGlobe},
+			{Value: "go", Text: "Golang", Icon: icons.IconServer},
+			{Value: "rs", Text: "Rust", Icon: icons.IconServer},
+			{Value: "py", Text: "Python", Icon: icons.IconServer, Disabled: true},
+			{Value: "c", Text: "C++", Icon: icons.IconGlobe},
+			{Value: "java", Text: "Java", Icon: icons.IconGlobe},
+		}))
+	xui.ItemFill(selMulti)
+	selMultiState := ui.NewLabel(0, 0, 0, 0, "多选值: ts,go,rs", v5.Handle).SetMuted()
+	xui.ItemFill(selMultiState)
+	selMulti.OnChangeItems(func(items []ui.SelectItem) {
+		selMultiState.SetText("多选值: " + strings.Join(selMulti.Values(), ",")).Redraw()
+	})
+
+	xui.ItemFill(hint(v5.Handle, "标签(mode=tags): 输入未匹配文本回车 / 点击新建行创建标签, 支持逗号分词与清除"))
+	selTags := ui.NewSelect(0, 0, 0, 0, v5.Handle,
+		ui.WithSelectTags(),
+		ui.WithSelectTokenSeparators(","),
+		ui.WithSelectClear(),
+		ui.WithSelectPlaceholder("输入标签后回车, 或粘贴 露西,杰克"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "vue", Text: "Vue"},
+			{Value: "react", Text: "React"},
+		}))
+	xui.ItemFill(selTags)
+	selTagsState := ui.NewLabel(0, 0, 0, 0, "标签值: (空)", v5.Handle).SetMuted()
+	xui.ItemFill(selTagsState)
+	selTags.OnChangeItems(func(items []ui.SelectItem) {
+		selTagsState.SetText("标签值: " + strings.Join(selTags.Values(), ",")).Redraw()
+	})
+
+	xui.ItemFill(hint(v5.Handle, "搜索(showSearch): 输入即过滤(默认匹配 Text 与 Value), 空态 / 清除 / 前缀图标 + OnSearch/OnActive 状态"))
+	selSearch := ui.NewSelect(0, 0, 0, 0, v5.Handle,
+		ui.WithSelectSearch(),
+		ui.WithSelectClear(),
+		ui.WithSelectPrefixIcon(icons.IconSearch),
+		ui.WithSelectPlaceholder("输入搜索框架..."),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "react", Text: "React", Icon: icons.IconGlobe},
+			{Value: "vue", Text: "Vue", Icon: icons.IconGlobe},
+			{Value: "svelte", Text: "Svelte", Icon: icons.IconGlobe},
+			{Value: "solid", Text: "Solid", Icon: icons.IconGlobe},
+			{Value: "angular", Text: "Angular(不可选)", Icon: icons.IconGlobe, Disabled: true},
+		}))
+	xui.ItemFill(selSearch)
+	selSearchState := ui.NewLabel(0, 0, 0, 0, "搜索词: \"\" · 高亮: (无)", v5.Handle).SetMuted()
+	xui.ItemFill(selSearchState)
+	selSearchQuery, selSearchActive := "", ""
+	refreshSelSearch := func() {
+		selSearchState.SetText(fmt.Sprintf("搜索词: %q · 高亮: %s", selSearchQuery, selSearchActive)).Redraw()
+	}
+	selSearch.OnSearch(func(q string) { selSearchQuery = q; refreshSelSearch() })
+	selSearch.OnActive(func(it ui.SelectItem) { selSearchActive = it.Text; refreshSelSearch() })
+
+	xui.ItemFill(hint(v5.Handle, "搜索增强: 多选 + filterSort 字母序 + optionFilterProp=label + maxTagCount(3)"))
+	xui.ItemFill(ui.NewSelect(0, 0, 0, 0, v5.Handle,
+		ui.WithSelectMultiple(),
+		ui.WithSelectClear(),
+		ui.WithSelectMaxTagCount(3),
+		ui.WithSelectOptionFilterProp("label"),
+		ui.WithSelectFilterSort(func(a, b ui.SelectItem, _ string) int {
+			return strings.Compare(a.Text, b.Text)
+		}),
+		ui.WithSelectPlaceholder("输入 e 看过滤 + 排序..."),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "apple", Text: "Apple"}, {Value: "elder", Text: "Elder"},
+			{Value: "date", Text: "Date"}, {Value: "geek", Text: "Geek"},
+			{Value: "zen", Text: "Zen"},
+		})))
+
+	xui.ItemFill(hint(v5.Handle, "清除 / 加载 / 前后缀: prefix 图标与文字 / suffix 文字 / loading 旋转 / 清除钮(悬停或聚焦显示)"))
+	rowSelMisc := xui.HStack(v5.Handle, 32, 8)
+	selClear := ui.NewSelect(0, 0, 0, 0, rowSelMisc.Handle,
+		ui.WithSelectClear(),
+		ui.WithSelectValue("dark"),
+		ui.WithSelectPrefixText("主题"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "light", Text: "浅色"}, {Value: "dark", Text: "深色"}, {Value: "system", Text: "跟随系统"},
+		}))
+	xui.ItemWidth(selClear, 170)
+	selLoad := ui.NewSelect(0, 0, 0, 0, rowSelMisc.Handle,
+		ui.WithSelectLoading(),
+		ui.WithSelectSuffixText("项"),
+		ui.WithSelectPlaceholder("加载中..."),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "a", Text: "条目 A"}, {Value: "b", Text: "条目 B"},
+		}))
+	xui.ItemWidth(selLoad, 160)
+	selPrefix := ui.NewSelect(0, 0, 0, 0, rowSelMisc.Handle,
+		ui.WithSelectPrefixIcon(icons.IconGlobe),
+		ui.WithSelectSuffixIcon(icons.IconPalette),
+		ui.WithSelectClear(),
+		ui.WithSelectPlaceholder("图标前后缀"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "a", Text: "条目 A"}, {Value: "b", Text: "条目 B"},
+		}))
+	xui.ItemWidth(selPrefix, 150)
+
+	xui.ItemFill(hint(v5.Handle, "焦点与默认高亮: Focus/Blur + OnFocus/OnBlur + WithSelectDefaultActiveFirst(false)(打开不预亮首项)"))
+	selFocus := ui.NewSelect(0, 0, 0, 0, v5.Handle,
+		ui.WithSelectDefaultActiveFirst(false),
+		ui.WithSelectClear(),
+		ui.WithSelectPlaceholder("打开不预亮首项(↓ / 悬停点亮)"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "a", Text: "条目 A"}, {Value: "b", Text: "条目 B"}, {Value: "c", Text: "条目 C"},
+		}))
+	xui.ItemFill(selFocus)
+	selFocusState := ui.NewLabel(0, 0, 0, 0, "焦点: 未聚焦 · 高亮: (无)", v5.Handle).SetMuted()
+	xui.ItemFill(selFocusState)
+	selFocusOn, selFocusActive := false, ""
+	refreshSelFocus := func() {
+		state := "未聚焦"
+		if selFocusOn {
+			state = "已聚焦"
+		}
+		selFocusState.SetText(fmt.Sprintf("焦点: %s · 高亮: %s", state, selFocusActive)).Redraw()
+	}
+	selFocus.OnFocus(func() { selFocusOn = true; refreshSelFocus() })
+	selFocus.OnBlur(func() { selFocusOn = false; refreshSelFocus() })
+	selFocus.OnActive(func(it ui.SelectItem) { selFocusActive = it.Text; refreshSelFocus() })
+	rowSelFocus := xui.HStack(v5.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	btnSelFocus := ui.NewButton(0, 0, 0, 0, "聚焦", rowSelFocus.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	btnSelFocus.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		selFocus.Focus()
+		return 0
+	})
+	btnSelBlur := ui.NewButton(0, 0, 0, 0, "失焦", rowSelFocus.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	btnSelBlur.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		selFocus.Blur()
+		return 0
+	})
+	btnSelLoad := ui.NewButton(0, 0, 0, 0, "切换 loading", rowSelFocus.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	btnSelLoad.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		selLoad.SetLoading(!selLoad.Loading())
+		return 0
+	})
+
+	xui.ItemFill(hint(v5.Handle, "Field 必填校验(多选空值不通过, 选后通过)"))
+	selFieldWrap := ui.NewField(0, 0, 0, 0, v5.Handle,
+		ui.WithFieldRequired(), ui.WithFieldRequiredMessage("请至少选择一项"))
+	xui.ItemFill(selFieldWrap)
+	selFieldWrap.Label("技术栈")
+	selField := ui.NewSelect(0, 0, 0, 0, selFieldWrap.Handle,
+		ui.WithSelectMultiple(),
+		ui.WithSelectClear(),
+		ui.WithSelectPlaceholder("必选(可多选)"),
+		ui.WithSelectItems([]ui.SelectItem{
+			{Value: "go", Text: "Golang"}, {Value: "rust", Text: "Rust"}, {Value: "py", Text: "Python"},
+		}))
+	xui.ItemFill(selField)
+	selFieldWrap.Attach(selField)
+	selFieldErr := ui.NewFieldError(0, 0, 0, 0, selFieldWrap.Handle)
+	xui.ItemFill(selFieldErr)
+	selFieldWrap.AttachError(selFieldErr)
+	selFieldState := ui.NewLabel(0, 0, 0, 0, "校验: (尚未校验)", v5.Handle).SetMuted()
+	xui.ItemFill(selFieldState)
+	rowSelField := xui.HStack(v5.Handle, ui.ButtonSizeSm.Height()+1, 8)
+	btnSelValidate := ui.NewButton(0, 0, 0, 0, "校验必填", rowSelField.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	btnSelValidate.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if selFieldWrap.Validate() {
+			selFieldState.SetText("校验: 通过(" + selField.FieldValue() + ")")
+		} else {
+			selFieldState.SetText("校验: 未通过(空值)")
+		}
+		selFieldState.Redraw()
+		return 0
+	})
+
 	// ---- 右列 3: 自动补全(Combobox) ----
 	_, vc := autoCard(colR.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "自动补全", vc.Handle))
