@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Radio 台账与组件落地: 批量 options / block 等分 / 按钮样式(描边·实心·尺寸档) / 焦点回调与方法 + demo 表单5 对照示例(2027-01-01)**:
+  - **台账**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 新增第十六节(16.1–16.9)与组件清单第 15 项: RD1 受控单选 / RD2 条目禁用 / RD3 批量 options / RD4 组值与回调 / RD5 方向 / RD6 组级禁用 / RD7 block / RD8 按钮样式 / RD9 描边·实心 / RD10 尺寸档 / RD11 focus·blur 与焦点回调 / RD12 Field; 样式钩子 / name·DOM 属性 / ReactNode 标签 / 非字符串值 / Grid 栅格 / 独立 Radio.Button 类型不做。
+  - **Radio 扩展**(`components/radio.go`): `WithRadioDisabled` / `WithRadioButton` / `WithRadioButtonStyle` / `WithRadioButtonSize`; `Focus` / `Blur` / `OnFocus` / `OnBlur`(SetFocus/KillFocus 重绘并转发); 按钮样式按 shadcn toggle 令牌自绘(描边未选 bg-card、悬停/选中 bg-muted; 实心选中 bg-primary + primary-foreground; 禁用逐层 ×50% 且文字与宿主预混; invalid 红边与 focus-visible 环带内缩 3px), 尺寸档 `RadioButtonSizeSmall/Medium/Large` = 28/32/36 高, 按组位置收首尾外圆角、内容居中; 圆形样式 block 时内容居中。
+  - **RadioGroup 扩展**(`components/radiogroup.go`): `RadioItem{Value,Text,Disabled}` + `WithRadioGroupItems` / `AddItems`; `WithRadioGroupBlock` / `SetBlock` / `Block` 横向等分(Weight 1)+居中; `WithRadioGroupOptionType` / `SetOptionType` / `OptionType` 按钮样式(间距归零成无缝组); `WithRadioGroupButtonStyle` / `SetButtonStyle` / `ButtonStyle`; `WithRadioGroupSize` / `SetSize` / `Size`(组直下条目高度随档位更新); 组级禁用改用 `SetDisabled` 逐条记录/恢复自身禁用态; 运行时切换重排重绘与主题切换重量宽保持。
+  - **demo / 文档**: demo 表单5 新增批量 options(含禁用项)/ 按钮样式描边·实心 / 小·大尺寸档 / block 等分(圆形与按钮)/ 焦点回调单选示例; DESIGN 组件表 / 语义汇总 / 新增映射行、README 组件表同步。
+  - **验收**: 新增 `TestRadioButtonSpecAndGroupOptions` / `TestRadioItemOptionsAndEffectiveModes`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 150% DPI PrintWindow 探针亮 / 暗主题核对横向·竖向无缝按钮组的首尾圆角与单线相邻边、描边/实心选中色、禁用 / invalid、三档尺寸、block 等分居中与自动 Focus 焦点环; 临时探针已删除。
 - ✅ **Mentions 修复: 单行常驻滚动条 / 加载图标不转 / 光标移回 @ 选新名字残留旧名(2026-12-31)**:
   - **现象**: ① 单行提及输入框空着或只有一行文字时, 悬停右侧也挂着竖向滚动条; ② 异步加载行的 `loader-circle` 图标是静态的, 不旋转; ③ 先选一个提及(如 `@alice `), 把光标移到 `@` 后从弹层再选一个(如 bob), 得到 `@bob alice ` 两个名字。
   - **根因**: ① 多行 Edit 默认 14px 字体行高 22 + 上下内边距 6×2 = 34 > 默认高 32, 滚动范围 `GetRange()=1`, 原生滚动条被判定可滚而悬停常驻(见 DESIGN 第八节 250); ② 加载行只画了静态 `p.Icon`, 没接 `xui.Spin` 旋转相位; ③ 选中只按 rc `replaceWithMeasure` 替换 `[前缀, 光标)`, 光标停在 `@` 后时旧名字在光标后原样保留。

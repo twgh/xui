@@ -79,6 +79,63 @@ func buildForm5Page(body *widget.LayoutEle) {
 		return 0
 	})
 
+	xui.ItemFill(hint(vGrp.Handle, "批量 options(WithRadioGroupItems, 含禁用项)"))
+	grpItems := ui.NewRadioGroup(vGrp.Handle,
+		ui.WithRadioGroupItems(
+			ui.RadioItem{Value: "apple", Text: "苹果"},
+			ui.RadioItem{Value: "pear"}, // Text 空回落 Value
+			ui.RadioItem{Value: "orange", Text: "橙子(禁用)", Disabled: true},
+		),
+		ui.WithRadioGroupValue("apple"),
+	)
+	xui.ItemFill(grpItems)
+
+	xui.ItemFill(hint(vGrp.Handle, "按钮样式(optionType=button): 描边 / 实心 / 尺寸档 / block 等分"))
+	grpBtn := ui.NewRadioGroup(vGrp.Handle,
+		ui.WithRadioGroupOptionType(ui.RadioOptionTypeButton),
+		ui.WithRadioGroupHorizontal(), ui.WithRadioGroupValue("b"))
+	xui.ItemFill(grpBtn)
+	grpBtn.AddItems(
+		ui.RadioItem{Value: "a", Text: "杭州"},
+		ui.RadioItem{Value: "b", Text: "上海"},
+		ui.RadioItem{Value: "c", Text: "北京"},
+	)
+	grpBtnSolid := ui.NewRadioGroup(vGrp.Handle,
+		ui.WithRadioGroupOptionType(ui.RadioOptionTypeButton),
+		ui.WithRadioGroupButtonStyle(ui.RadioButtonStyleSolid),
+		ui.WithRadioGroupHorizontal(), ui.WithRadioGroupValue("m"))
+	xui.ItemFill(grpBtnSolid)
+	grpBtnSolid.AddItems(
+		ui.RadioItem{Value: "s", Text: "小"},
+		ui.RadioItem{Value: "m", Text: "中"},
+		ui.RadioItem{Value: "l", Text: "大"},
+	)
+	grpBtnSmall := ui.NewRadioGroup(vGrp.Handle,
+		ui.WithRadioGroupOptionType(ui.RadioOptionTypeButton),
+		ui.WithRadioGroupSize(ui.RadioButtonSizeSmall),
+		ui.WithRadioGroupHorizontal(), ui.WithRadioGroupValue("2"))
+	xui.ItemFill(grpBtnSmall)
+	grpBtnSmall.AddItems(
+		ui.RadioItem{Value: "1", Text: "大"},
+		ui.RadioItem{Value: "2", Text: "中"},
+		ui.RadioItem{Value: "3", Text: "小"},
+	)
+	grpBlock := ui.NewRadioGroup(vGrp.Handle,
+		ui.WithRadioGroupBlock(), ui.WithRadioGroupHorizontal(), ui.WithRadioGroupValue("y"))
+	xui.ItemFill(grpBlock)
+	grpBlock.AddItems(
+		ui.RadioItem{Value: "x", Text: "Block 等分 1"},
+		ui.RadioItem{Value: "y", Text: "Block 等分 2"},
+	)
+
+	xui.ItemFill(hint(vGrp.Handle, "焦点回调(OnFocus / OnBlur) + Focus() / Blur()"))
+	grpFocusRadio := ui.NewRadio(0, 0, 0, 0, "焦点回调(点我聚焦)", vGrp.Handle)
+	xui.ItemFill(grpFocusRadio)
+	grpFocusState := ui.NewLabel(0, 0, 0, 0, "焦点: 未聚焦", vGrp.Handle).SetMuted()
+	xui.ItemFill(grpFocusState)
+	grpFocusRadio.OnFocus(func() { grpFocusState.SetText("焦点: 已聚焦").Redraw() })
+	grpFocusRadio.OnBlur(func() { grpFocusState.SetText("焦点: 已失焦").Redraw() })
+
 	// ---- 左列: 选择卡片(整卡可点的单选) ----
 	_, vChoice := autoCard(colL.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "选择卡片(RadioGroup)", vChoice.Handle))

@@ -12,6 +12,8 @@ import (
 // + 中心 size-2 的白色(bg-primary-foreground)圆点; focus-visible:border-ring +
 // ring-3 ring-ring/50, aria-invalid 红边框 + 常驻红环; 键盘空格选中。
 // 同组互斥: 独立使用时由 xcgui 按父容器管理, 组容器 RadioGroup 另做跨层互斥。
+// 加 WithRadioButton()(或 RadioGroup 的 optionType=button) 后绘成按钮样式,
+// 对应 antd 的 Radio.Button: 壳体按 shadcn toggle 令牌(描边 / 实心)绘制。
 type Radio struct {
 	*widget.Button
 	BoxSize  int32 // 圆形指示器直径(逻辑像素)
@@ -22,6 +24,69 @@ type Radio struct {
 	changes  []func(selected bool)
 	// focusRingProxy: 由外层标签/选择卡片代理键盘焦点环(同 Checkbox)。
 	focusRingProxy bool
+	focusCb        func()
+	blurCb         func()
+	// 按钮样式字段: 条目自身选项作为独立/默认值, 加入 RadioGroup(optionType=button)
+	// 后由组的 buttonStyle / size 接管。
+	button      bool
+	buttonStyle RadioButtonStyle
+	size        RadioButtonSize
+	disabled    bool // 构造期初始禁用, 控件建好后再落到 Enable/焦点/指针
+	baseHeight  int32
+	// 所属组的投影状态: 由 RadioGroup 在条目加入/组选项变化时同步写入, 不直接
+	// 引用 RadioGroup 类型 —— radio 组件单独安装(不带 radiogroup.go)也能编译。
+	inGroup          bool
+	groupHandle      int
+	groupOptionType  RadioOptionType
+	groupBlock       bool
+	groupHorizontal  bool
+	groupButtonStyle RadioButtonStyle
+	groupSize        RadioButtonSize
+	groupIndex       int
+	groupCount       int
+}
+
+// RadioOptionType 单选组条目形态(对应 antd Radio.Group 的 optionType)。
+type RadioOptionType int
+
+const (
+	RadioOptionTypeDefault RadioOptionType = iota // 圆形指示器(默认)
+	RadioOptionTypeButton                         // 按钮样式(antd Radio.Button)
+)
+
+// RadioButtonStyle 按钮样式单选组的选中风格(对应 antd buttonStyle)。
+type RadioButtonStyle int
+
+const (
+	RadioButtonStyleOutline RadioButtonStyle = iota // 描边: 选中 bg-muted(对齐 toggle 选中态)
+	RadioButtonStyleSolid                           // 实心: 选中 bg-primary + primary-foreground
+)
+
+// RadioButtonSize 按钮样式尺寸档(对应 antd size; 高度对齐 shadcn 的 28/32/36, 只作用于按钮样式)。
+type RadioButtonSize int
+
+const (
+	RadioButtonSizeMedium RadioButtonSize = iota // 32(默认, 对应 antd middle)
+	RadioButtonSizeSmall                         // 28
+	RadioButtonSizeLarge                         // 36
+)
+
+// radioButtonSpec 按钮样式尺寸规格(逻辑像素): 高度、左右内边距、字号。
+type radioButtonSpec struct {
+	height int32
+	padX   int32
+	font   int32
+}
+
+func radioButtonSpecOf(s RadioButtonSize) radioButtonSpec {
+	switch s {
+	case RadioButtonSizeSmall:
+		return radioButtonSpec{height: 28, padX: 8, font: 13}
+	case RadioButtonSizeLarge:
+		return radioButtonSpec{height: 36, padX: 12, font: 14}
+	default:
+		return radioButtonSpec{height: 32, padX: 10, font: 14}
+	}
 }
 
 // RadioOption 单选按钮配置项。
@@ -40,19 +105,47 @@ func WithRadioReadOnly() RadioOption {
 	return func(r *Radio) { r.readOnly = true }
 }
 
-// NewRadio 创建单选按钮。cy 传 0 时使用默认行高 24。同组互斥由 xcgui 按父容器自动管理。
+// WithRadioDisabled 初始禁用该项(对应 antd Radio 的 disabled 与 options[].disabled)。
+func WithRadioDisabled() RadioOption {
+	return func(r *Radio) { r.disabled = true }
+}
+
+// WithRadioButton 把单个条目绘成按钮样式(对应 antd Radio.Button)。
+// 在 RadioGroup 里用组选项 WithRadioGroupOptionType(RadioOptionTypeButton) 统一开启。
+func WithRadioButton() RadioOption {
+	return func(r *Radio) { r.button = true }
+}
+
+// WithRadioButtonStyle 按钮样式的选中风格(独立使用时生效; 组内由组选项统一接管)。
+func WithRadioButtonStyle(s RadioButtonStyle) RadioOption {
+	return func(r *Radio) { r.buttonStyle = s }
+}
+
+// WithRadioButtonSize 按钮样式尺寸档(独立使用时生效; 组内由组选项统一接管)。
+func WithRadioButtonSize(s RadioButtonSize) RadioOption {
+	return func(r *Radio) { r.size = s }
+}
+
+// NewRadio 创建单选按钮。cy 传 0 时使用默认行高 24(按钮样式用尺寸档高度)。
+// 同组互斥由 xcgui 按父容器自动管理。
 func NewRadio(x, y, cx, cy int32, text string, hParent int, opts ...RadioOption) *Radio {
-	if cy <= 0 {
-		cy = 24
+	r := &Radio{BoxSize: 16, size: RadioButtonSizeMedium}
+	for _, o := range opts {
+		o(r)
 	}
+	if cy <= 0 {
+		if r.button {
+			cy = radioButtonSpecOf(r.size).height
+		} else {
+			cy = 24
+		}
+	}
+	r.baseHeight = cy
 	btn := widget.NewButton(x, y, cx, cy, text, hParent)
 	if btn == nil {
 		return nil
 	}
-	r := &Radio{Button: btn, BoxSize: 16}
-	for _, o := range opts {
-		o(r)
-	}
+	r.Button = btn
 	btn.SetTypeEx(xcc.Button_Type_Radio)
 	btn.SetTextAlign(xcc.TextAlignFlag_Left | xcc.TextAlignFlag_Vcenter)
 	btn.EnableBkTransparent(true)
@@ -87,6 +180,62 @@ func NewRadio(x, y, cx, cy int32, text string, hParent int, opts ...RadioOption)
 		}
 		return 0
 	})
+	// 焦点进出重绘(焦点环由 onPaint 按 StateOf 读)并转发 OnFocus / OnBlur。
+	// 原生按钮的焦点事件不会自动让自绘区域失效, 不主动 Redraw 环会晚一帧出现 / 消失。
+	r.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+		r.Redraw(false)
+		if r.focusCb != nil {
+			r.focusCb()
+		}
+		return 0
+	})
+	r.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+		r.Redraw(false)
+		if r.blurCb != nil {
+			r.blurCb()
+		}
+		return 0
+	})
+	if r.disabled {
+		r.SetDisabled(true)
+	}
+	return r
+}
+
+// Focus 把键盘焦点移到本条目(禁用时不动作)。
+func (r *Radio) Focus() *Radio {
+	if r == nil || r.Button == nil || r.Disabled() {
+		return r
+	}
+	xui.FocusElement(r.Handle)
+	return r
+}
+
+// Blur 移除焦点(对应 antd blur())。只在焦点确实在本控件上时动手, 避免误清别的控件。
+func (r *Radio) Blur() *Radio {
+	if r == nil || r.Button == nil {
+		return r
+	}
+	if hWindow := xui.HostWindowOf(r.Handle); hWindow != 0 &&
+		xc.XWnd_GetFocusEle(hWindow) == r.Handle {
+		xc.XWnd_SetFocusEle(hWindow, 0)
+	}
+	return r
+}
+
+// OnFocus 注册获得焦点时的回调(对应 antd onFocus)。
+func (r *Radio) OnFocus(fn func()) *Radio {
+	if r != nil {
+		r.focusCb = fn
+	}
+	return r
+}
+
+// OnBlur 注册失去焦点时的回调(对应 antd onBlur)。
+func (r *Radio) OnBlur(fn func()) *Radio {
+	if r != nil {
+		r.blurCb = fn
+	}
 	return r
 }
 
@@ -102,6 +251,15 @@ func (r *Radio) naturalWidth() int32 {
 	if r == nil {
 		return 0
 	}
+	t := xui.Current()
+	if r.inButtonMode() {
+		sp := radioButtonSpecOf(r.effectiveButtonSize())
+		w := sp.padX*2 + xui.TextWidth(r.GetText(), r.buttonFont(t))
+		if w < sp.height {
+			w = sp.height // 空文字也保持正方形热区
+		}
+		return w
+	}
 	const (
 		left  int32 = 4
 		gap   int32 = 8
@@ -115,8 +273,96 @@ func (r *Radio) naturalWidth() int32 {
 	if text == "" {
 		return left + box + right
 	}
-	t := xui.Current()
 	return left + box + gap + xui.TextWidth(text, xui.FontHandle(t.FontDefault)) + right
+}
+
+// inButtonMode 报告条目是否按按钮样式绘制: 组 optionType=button 统一接管,
+// 否则看条目自己的 WithRadioButton。
+func (r *Radio) inButtonMode() bool {
+	if r == nil {
+		return false
+	}
+	if r.inGroup && r.groupOptionType == RadioOptionTypeButton {
+		return true
+	}
+	return r.button
+}
+
+// effectiveButtonStyle 返回生效的按钮风格(组级优先于条目选项)。
+func (r *Radio) effectiveButtonStyle() RadioButtonStyle {
+	if r != nil && r.inGroup && r.groupOptionType == RadioOptionTypeButton {
+		return r.groupButtonStyle
+	}
+	if r != nil {
+		return r.buttonStyle
+	}
+	return RadioButtonStyleOutline
+}
+
+// effectiveButtonSize 返回生效的按钮尺寸档(组级优先于条目选项)。
+func (r *Radio) effectiveButtonSize() RadioButtonSize {
+	if r != nil && r.inGroup && r.groupOptionType == RadioOptionTypeButton {
+		return r.groupSize
+	}
+	if r != nil {
+		return r.size
+	}
+	return RadioButtonSizeMedium
+}
+
+// buttonFont 返回按钮样式当前尺寸档对应的字体句柄。
+func (r *Radio) buttonFont(t *xui.Theme) int {
+	sp := radioButtonSpecOf(r.effectiveButtonSize())
+	return xui.FontHandle(xui.FontSpec{Family: t.FontDefault.Family, Size: sp.font})
+}
+
+// buttonConnected 报告按钮样式条目是否与组内邻居无缝相接(只认组容器直下条目)。
+func (r *Radio) buttonConnected() bool {
+	return r != nil && r.inGroup && r.groupOptionType == RadioOptionTypeButton &&
+		r.Button != nil && r.GetParentEle() == r.groupHandle
+}
+
+// centerContent 报告内容是否水平居中: 按钮样式始终居中; 圆形样式只在组 block
+// 且为组容器直下条目时居中(对应 antd block 的 justify-content:center)。
+func (r *Radio) centerContent() bool {
+	if r == nil {
+		return false
+	}
+	if r.inButtonMode() {
+		return true
+	}
+	return r.inGroup && r.groupBlock && r.Button != nil && r.GetParentEle() == r.groupHandle
+}
+
+// buttonCorners 返回按钮样式四角半径: 无缝组内只保留首项外侧角与末项外侧角,
+// 其余条目/独立按钮四角同半径(对齐 ToggleGroup 的 connected 做法)。
+func (r *Radio) buttonCorners(t *xui.Theme) xui.Corners {
+	size := r.effectiveButtonSize()
+	radius := t.RadiusLg()
+	if size == RadioButtonSizeSmall {
+		radius = t.RadiusMd()
+	}
+	if !r.buttonConnected() {
+		return xui.UniformCorners(radius)
+	}
+	first, last := r.groupIndex == 0, r.groupIndex == r.groupCount-1
+	var c xui.Corners
+	if r.groupHorizontal {
+		if first {
+			c.TopLeft, c.BottomLeft = radius, radius
+		}
+		if last {
+			c.TopRight, c.BottomRight = radius, radius
+		}
+	} else {
+		if first {
+			c.TopLeft, c.TopRight = radius, radius
+		}
+		if last {
+			c.BottomLeft, c.BottomRight = radius, radius
+		}
+	}
+	return c
 }
 
 // FieldValue 实现 FieldValueProvider: 选中为 "1", 未选中为空串。
@@ -266,6 +512,10 @@ func (r *Radio) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	*pbHandled = true
 	t := xui.Current()
 	st := xui.StateOf(hEle)
+	if r.inButtonMode() {
+		r.paintButton(p, t, st)
+		return 0
+	}
 	checked := r.IsCheck()
 
 	// 先铺宿主底色(整元素): 透明元素重绘**不擦底**(见 DESIGN 第八节 28) —— 未选态在暗色
@@ -277,10 +527,22 @@ func (r *Radio) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	// 圆形指示器(逻辑像素, 框架按 DPI 变换渲染)
 	size := r.BoxSize
 	gap := int32(8)
+	font := xui.FontHandle(t.FontDefault)
+	text := r.GetText()
+	contentW := size
+	if text != "" {
+		contentW += gap + xui.TextWidth(text, font)
+	}
+	startX := int32(4)
+	if r.centerContent() {
+		if startX = (p.W() - contentW) / 2; startX < 0 {
+			startX = 0
+		}
+	}
 	circle := xc.RECT{
-		Left:   4,
+		Left:   startX,
 		Top:    (p.H() - size) / 2,
-		Right:  4 + size,
+		Right:  startX + size,
 		Bottom: (p.H()-size)/2 + size,
 	}
 
@@ -374,16 +636,95 @@ func (r *Radio) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		Right:  p.Rc.Right,
 		Bottom: p.Rc.Bottom,
 	}
-	if f := xui.FontHandle(t.FontDefault); f != 0 {
-		p.Draw.SetFont(f)
+	if font != 0 {
+		p.Draw.SetFont(font)
 	}
 	// 禁用时文字同样变淡: 参考页暗色下禁用项文字 ≈ #8a8a8a(实测), 亮色下是黑字 50%
 	textColor := t.Foreground
 	if disabled {
 		textColor = t.Foreground.ScaleAlpha(0.5)
 	}
-	p.Text(r.GetText(), &textRC, textColor, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
+	p.Text(text, &textRC, textColor, xcc.TextAlignFlag_Left|xcc.TextAlignFlag_Vcenter)
 	return 0
+}
+
+// paintButton 绘制按钮样式的单选条目(antd Radio.Button 语义 + shadcn toggle 令牌):
+// 描边风格未选/悬停/选中 = bg-card → bg-muted, border-input; 实心风格选中 = bg-primary
+// + primary-foreground; 禁用逐层乘 50% 且文字与宿主底色预混; invalid / focus-visible
+// 复用内缩 3px 的环带画法(同 Toggle), 文字始终居中。
+func (r *Radio) paintButton(p *xui.Painter, t *xui.Theme, st xui.State) {
+	checked := r.IsCheck()
+	disabled := st.Disabled || !r.IsEnable()
+	invalid := r.invalid && !disabled
+	focusRing := st.Focused && !disabled && !r.focusRingProxy && xui.FocusedByKeyboard()
+	corners := r.buttonCorners(t)
+	host := r.backdropColor(t)
+
+	// 先铺宿主底色: 透明元素重绘不擦底(见 DESIGN 第八节 28)。
+	p.FillRound(&p.Rc, host, 0)
+
+	hv := xui.Hover(r.Handle, (st.Hover || st.Pressed) && !disabled)
+	bg, bgHover := t.Card, t.Muted
+	border, fore := t.Input, t.Foreground
+	if checked {
+		if r.effectiveButtonStyle() == RadioButtonStyleSolid {
+			bg, bgHover = t.Primary, t.Primary
+			border, fore = t.Primary, t.PrimaryForeground
+		} else {
+			bg, bgHover = t.Muted, t.Muted
+		}
+	} else {
+		bg = xui.Fade(bg, bgHover, hv)
+	}
+	if disabled {
+		// 禁用 = 整元素 50%: 壳体逐层乘 alpha, 文字按宿主底色预混(同 Toggle)。
+		bg = bg.ScaleAlpha(0.5)
+		border = border.ScaleAlpha(0.5)
+		fore = fore.Mix(t.Card, 0.5)
+	}
+
+	drawBorder := border
+	if invalid {
+		drawBorder = t.Destructive
+		if t.IsDark() {
+			drawBorder = t.Destructive.WithAlpha(128)
+		}
+	}
+
+	if invalid || focusRing {
+		halo, ringBorder := t.Ring.WithAlpha(128), t.Ring
+		if invalid {
+			halo = t.Destructive.WithAlpha(51)
+			if t.IsDark() {
+				halo = t.Destructive.WithAlpha(102)
+			}
+			ringBorder = drawBorder
+		}
+		p.FillRoundCorners(&p.Rc, halo, corners)
+		const inset = int32(3)
+		inner := xc.RECT{
+			Left:   p.Rc.Left + inset,
+			Top:    p.Rc.Top + inset,
+			Right:  p.Rc.Right - inset,
+			Bottom: p.Rc.Bottom - inset,
+		}
+		if inner.Right-inner.Left > 4 && inner.Bottom-inner.Top > 4 {
+			ic := corners.Inset(inset)
+			p.FillRoundCorners(&inner, host, ic)
+			p.FillRoundCorners(&inner, bg, ic)
+			p.StrokeRoundCorners(&inner, ringBorder, ic, 1)
+		}
+	} else {
+		p.FillRoundCorners(&p.Rc, bg, corners)
+		p.StrokeRoundCorners(&p.Rc, drawBorder, corners, 1)
+	}
+
+	if font := r.buttonFont(t); font != 0 {
+		p.Draw.SetFont(font)
+	}
+	if text := r.GetText(); text != "" {
+		p.Text(text, &p.Rc, fore, xcc.TextAlignFlag_Center|xcc.TextAlignFlag_Vcenter)
+	}
 }
 
 // ===== FieldChoiceCard 适配(接口方法不导出, 只有内置控件能当选择卡片指示器) =====

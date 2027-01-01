@@ -18,7 +18,10 @@ const radioGroupGap int32 = 8
 //   - 跨层互斥: 条目可以放在 Field 等子容器里(Attach), 不只依赖 xcgui 的"同父容器互斥";
 //   - 键盘导航: ↑/↓/←/→ 在可用项之间移动并选中(循环), Home/End 到首/末项,
 //     空格选中当前项 —— 对应 Radix 的 RovingFocusGroup(loop=true);
-//   - 组级禁用/校验态: SetDisabled / SetInvalid 作用于所有条目(对应 disabled / aria-invalid)。
+//   - 组级禁用/校验态: SetDisabled / SetInvalid 作用于所有条目(对应 disabled / aria-invalid);
+//   - 批量条目: WithRadioGroupItems / AddItems 用数据描述 options(对应 antd options);
+//   - 按钮样式: WithRadioGroupOptionType(RadioOptionTypeButton) + 风格(outline/solid)/
+//     尺寸档(只对按钮样式生效) + block 撑满等分(对应 antd Radio.Button / optionType / block)。
 //
 // 用法:
 //
@@ -31,7 +34,11 @@ type RadioGroup struct {
 	*widget.LayoutEle
 	items          []*Radio
 	spacing        int32
-	horizontal     bool   // 横向排列(本库扩展; 上游只有竖向)
+	horizontal     bool // 横向排列(本库扩展; 上游只有竖向)
+	block          bool // 撑满父容器: 横向条目按等分并居中(对应 antd block)
+	optionType     RadioOptionType
+	buttonStyle    RadioButtonStyle
+	size           RadioButtonSize
 	disabled       bool
 	invalid        bool
 	readOnly       bool   // 用户不可换选(程序化 SetValue 仍生效)
@@ -42,6 +49,14 @@ type RadioGroup struct {
 	vetoes         []func(value string) bool
 	applying       bool
 	focusRingProxy bool
+	pendingItems   []RadioItem // 构造期 WithRadioGroupItems 暂存, 组容器建好后再落位
+}
+
+// RadioItem 是 RadioGroup 批量条目的数据模型(对应 antd options 的 { label, value, disabled })。
+type RadioItem struct {
+	Value    string
+	Text     string // 空回落 Value
+	Disabled bool
 }
 
 // RadioGroupOption 单选组配置项。
@@ -50,6 +65,35 @@ type RadioGroupOption func(*RadioGroup)
 // WithRadioGroupValue 设置初始值(对应 Radix 的 defaultValue)。
 func WithRadioGroupValue(v string) RadioGroupOption {
 	return func(g *RadioGroup) { g.initial = v }
+}
+
+// WithRadioGroupItems 用一组条目初始化单选组(对应 antd Radio.Group 的 options)。
+// 与逐个 AddItem 等价; 构造时先暂存, 组容器建好后再落位。
+func WithRadioGroupItems(items ...RadioItem) RadioGroupOption {
+	return func(g *RadioGroup) {
+		g.pendingItems = append(g.pendingItems, items...)
+	}
+}
+
+// WithRadioGroupBlock 让组撑满父容器: 横向条目按等分排列且内容居中
+// (对应 antd Radio.Group 的 block)。运行时切换用 SetBlock。
+func WithRadioGroupBlock() RadioGroupOption {
+	return func(g *RadioGroup) { g.block = true }
+}
+
+// WithRadioGroupOptionType 设置条目形态: 默认圆形指示器 / 按钮样式(对应 antd optionType)。
+func WithRadioGroupOptionType(t RadioOptionType) RadioGroupOption {
+	return func(g *RadioGroup) { g.optionType = t }
+}
+
+// WithRadioGroupButtonStyle 设置按钮样式选中风格: 描边(默认) / 实心(对应 antd buttonStyle)。
+func WithRadioGroupButtonStyle(s RadioButtonStyle) RadioGroupOption {
+	return func(g *RadioGroup) { g.buttonStyle = s }
+}
+
+// WithRadioGroupSize 设置按钮样式尺寸档(对应 antd size; 只对按钮样式生效)。
+func WithRadioGroupSize(s RadioButtonSize) RadioGroupOption {
+	return func(g *RadioGroup) { g.size = s }
 }
 
 // WithRadioGroupDisabled 让整组初始为禁用态。
@@ -87,7 +131,7 @@ func WithRadioGroupHorizontal() RadioGroupOption {
 
 // NewRadioGroup 创建单选组。组宽铺满、高自撑, 放进卡片内容区即可。
 func NewRadioGroup(hParent int, opts ...RadioGroupOption) *RadioGroup {
-	g := &RadioGroup{spacing: radioGroupGap}
+	g := &RadioGroup{spacing: radioGroupGap, size: RadioButtonSizeMedium}
 	for _, o := range opts {
 		o(g)
 	}
@@ -100,14 +144,67 @@ func NewRadioGroup(hParent int, opts ...RadioGroupOption) *RadioGroup {
 	ele.EnableLayout(true)
 	ele.EnableBkTransparent(true)
 	ele.EnableAutoWrap(false)
-	ele.SetSpace(g.spacing)
+	ele.SetSpace(g.effectiveSpacing())
 	ele.SetAlignH(xcc.Layout_Align_Left)
 	ele.LayoutItem_SetWidth(xcc.Layout_Size_Fill, 0)
 	ele.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
-	// 横向时条目宽是"按文字量出来的固定值", 换主题(字体/字号变了)要重新量。
-	xui.OnThemeChangeFor(ele.Handle, func(*xui.Theme) { g.applyItemWidths() })
+	// 横向/按钮样式的条目宽是按文字量出来的固定值, 换主题(字体/字号变了)要重新量。
+	xui.OnThemeChangeFor(ele.Handle, func(*xui.Theme) {
+		g.applyItemWidths()
+		g.redrawItems()
+	})
 	xui.AttachWindow(ele.Handle)
+	if len(g.pendingItems) > 0 {
+		items := g.pendingItems
+		g.pendingItems = nil
+		g.AddItems(items...)
+	}
 	return g
+}
+
+// syncGroupState 把组级外观与位置写到各条目上(条目只存普通字段, 不引用组类型,
+// 这样 radio 组件单独安装仍可编译)。条目加入 / 取向 / 形态 / 风格 / 尺寸变化后调用。
+func (g *RadioGroup) syncGroupState() {
+	if g == nil {
+		return
+	}
+	handle := 0
+	if g.LayoutEle != nil {
+		handle = g.Handle
+	}
+	for i, it := range g.items {
+		it.inGroup = true
+		it.groupHandle = handle
+		it.groupOptionType = g.optionType
+		it.groupBlock = g.block
+		it.groupHorizontal = g.horizontal
+		it.groupButtonStyle = g.buttonStyle
+		it.groupSize = g.size
+		it.groupIndex = i
+		it.groupCount = len(g.items)
+	}
+}
+
+// effectiveSpacing 返回实际条目间距: 按钮样式相邻无缝(连成分段组, 对应 antd 的
+// 按钮组边框折叠), 其余取调用方设定值(默认 8)。
+func (g *RadioGroup) effectiveSpacing() int32 {
+	if g == nil {
+		return 0
+	}
+	if g.optionType == RadioOptionTypeButton {
+		return 0
+	}
+	return g.spacing
+}
+
+// redrawItems 重绘所有条目(组外观/尺寸/方向变化后调用)。
+func (g *RadioGroup) redrawItems() {
+	if g == nil {
+		return
+	}
+	for _, it := range g.items {
+		it.Redraw(false)
+	}
 }
 
 // SetHorizontal 运行时切换横向/竖向排列(条目宽度与组高一起跟着变)。
@@ -117,7 +214,9 @@ func (g *RadioGroup) SetHorizontal(v bool) *RadioGroup {
 	}
 	g.horizontal = v
 	g.EnableHorizon(v)
+	g.syncGroupState()
 	g.applyItemWidths()
+	g.redrawItems()
 	g.relayout()
 	return g
 }
@@ -125,14 +224,99 @@ func (g *RadioGroup) SetHorizontal(v bool) *RadioGroup {
 // Horizontal 报告是否横向排列。
 func (g *RadioGroup) Horizontal() bool { return g != nil && g.horizontal }
 
-// applyItemWidths 按当前取向重排条目宽度: 竖向铺满(上游 block 条目), 横向按文字自然宽。
+// SetBlock 运行时切换撑满父容器(横向条目等分并居中)。
+func (g *RadioGroup) SetBlock(v bool) *RadioGroup {
+	if g == nil || g.block == v {
+		return g
+	}
+	g.block = v
+	g.syncGroupState()
+	g.applyItemWidths()
+	g.redrawItems()
+	g.relayout()
+	return g
+}
+
+// Block 报告是否撑满父容器。
+func (g *RadioGroup) Block() bool { return g != nil && g.block }
+
+// SetOptionType 运行时切换条目形态(默认圆形 / 按钮样式)。
+func (g *RadioGroup) SetOptionType(t RadioOptionType) *RadioGroup {
+	if g == nil || g.optionType == t {
+		return g
+	}
+	g.optionType = t
+	if g.LayoutEle != nil {
+		g.SetSpace(g.effectiveSpacing())
+	}
+	g.syncGroupState()
+	g.applyItemWidths()
+	g.redrawItems()
+	g.relayout()
+	return g
+}
+
+// OptionType 返回当前条目形态。
+func (g *RadioGroup) OptionType() RadioOptionType {
+	if g == nil {
+		return RadioOptionTypeDefault
+	}
+	return g.optionType
+}
+
+// SetButtonStyle 运行时切换按钮样式选中风格(描边 / 实心)。
+func (g *RadioGroup) SetButtonStyle(s RadioButtonStyle) *RadioGroup {
+	if g == nil || g.buttonStyle == s {
+		return g
+	}
+	g.buttonStyle = s
+	g.syncGroupState()
+	g.redrawItems()
+	return g
+}
+
+// ButtonStyle 返回按钮样式选中风格。
+func (g *RadioGroup) ButtonStyle() RadioButtonStyle {
+	if g == nil {
+		return RadioButtonStyleOutline
+	}
+	return g.buttonStyle
+}
+
+// SetSize 运行时切换按钮样式尺寸档(只对按钮样式生效)。
+func (g *RadioGroup) SetSize(s RadioButtonSize) *RadioGroup {
+	if g == nil || g.size == s {
+		return g
+	}
+	g.size = s
+	g.syncGroupState()
+	g.applyItemWidths()
+	g.redrawItems()
+	g.relayout()
+	return g
+}
+
+// Size 返回按钮样式尺寸档。
+func (g *RadioGroup) Size() RadioButtonSize {
+	if g == nil {
+		return RadioButtonSizeMedium
+	}
+	return g.size
+}
+
+// applyItemWidths 按当前取向/形态重排条目宽度与高度:
+//   - 竖向: 条目铺满整行(上游 block 条目);
+//   - 横向: 普通按文字自然宽, block 或按钮样式 block 按等分(Weight 1)并居中;
+//   - 按钮样式: 相邻间距归零, 条目高度跟随尺寸档。
 //
 // 横向不能沿用 Fill —— 横向布局的主轴是宽度, Fill 会让每个条目独占一整行;
-// 也不能不声明宽度(元素自身宽是 0)。所以横向用"标题文字量出来的固定宽"。
+// 也不能不声明宽度(元素自身宽是 0)。
 func (g *RadioGroup) applyItemWidths() {
 	if g == nil {
 		return
 	}
+	button := g.optionType == RadioOptionTypeButton
+	height := radioButtonSpecOf(g.size).height
 	for _, it := range g.items {
 		// 只调整**组容器直下**的条目: 放进 Field / 选择卡片里的条目宽度由宿主决定
 		// (选择卡片的指示器一旦 Fill, 会把卡片里的标题/说明列挤成 0 宽)。
@@ -140,14 +324,23 @@ func (g *RadioGroup) applyItemWidths() {
 			continue
 		}
 		if g.horizontal {
-			xui.ItemWidth(it, it.naturalWidth())
+			if g.block {
+				xui.ItemWeight(it, 1)
+			} else {
+				xui.ItemWidth(it, it.naturalWidth())
+			}
 		} else {
 			xui.ItemFill(it)
 		}
+		targetH := it.baseHeight
+		if button {
+			targetH = height
+		}
+		if targetH > 0 && it.GetHeight() != targetH {
+			it.SetHeight(targetH)
+		}
 	}
-	if g.horizontal {
-		g.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
-	}
+	g.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
 }
 
 // AddItem 在组内追加一个条目(直接子项)并返回它。value 是组值, text 为标签文字。
@@ -162,6 +355,26 @@ func (g *RadioGroup) AddItem(value, text string, opts ...RadioOption) *Radio {
 	return g.Attach(r, value) // 宽度由 Attach 按取向统一声明
 }
 
+// AddItems 批量追加条目(对应 antd options 数组)。Text 为空时显示 Value;
+// Disabled 等价 WithRadioDisabled(); 组级禁用/校验/初始值照常级联。
+func (g *RadioGroup) AddItems(items ...RadioItem) *RadioGroup {
+	if g == nil {
+		return g
+	}
+	for _, it := range items {
+		var opts []RadioOption
+		if it.Disabled {
+			opts = append(opts, WithRadioDisabled())
+		}
+		text := it.Text
+		if text == "" {
+			text = it.Value
+		}
+		g.AddItem(it.Value, text, opts...)
+	}
+	return g
+}
+
 // Attach 把一个已创建的 Radio 纳入组语义。用于条目需要放在 Field 等子容器里的场景
 // (Radio 的父级是子容器, 不再与组内其它条目同父, xcgui 的原生互斥不会生效)。
 func (g *RadioGroup) Attach(r *Radio, value string) *Radio {
@@ -173,7 +386,10 @@ func (g *RadioGroup) Attach(r *Radio, value string) *Radio {
 		r.SetInvalid(true)
 	}
 	if g.disabled {
-		r.Enable(false)
+		if g.disabledOwn != nil {
+			g.disabledOwn[r] = r.Disabled()
+		}
+		r.SetDisabled(true)
 	}
 	if g.focusRingProxy {
 		r.SetFocusRingProxy(true)
@@ -183,6 +399,7 @@ func (g *RadioGroup) Attach(r *Radio, value string) *Radio {
 		return g.onItemKeyDown(r, wParam, pbHandled)
 	})
 	g.items = append(g.items, r)
+	g.syncGroupState()
 	// 条目可能是在外部预先选中后接进来的; 保持组内唯一(同父项交给原生互斥)。
 	if r.Selected() {
 		g.applying = true
@@ -316,15 +533,13 @@ func (g *RadioGroup) SetDisabled(v bool) *RadioGroup {
 	if v {
 		g.disabledOwn = make(map[*Radio]bool, len(g.items))
 		for _, it := range g.items {
-			g.disabledOwn[it] = !it.IsEnable()
-			it.Enable(false)
-			it.Redraw(false)
+			g.disabledOwn[it] = it.Disabled()
+			it.SetDisabled(true)
 		}
 		return g
 	}
 	for _, it := range g.items {
-		it.Enable(!g.disabledOwn[it])
-		it.Redraw(false)
+		it.SetDisabled(g.disabledOwn[it])
 	}
 	g.disabledOwn = nil
 	return g
@@ -381,7 +596,7 @@ func (g *RadioGroup) SetSpacing(px int32) *RadioGroup {
 		return g
 	}
 	g.spacing = px
-	g.SetSpace(px)
+	g.SetSpace(g.effectiveSpacing())
 	g.relayout()
 	return g
 }
