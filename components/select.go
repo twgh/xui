@@ -101,10 +101,12 @@ type Select struct {
 	hitsH     int32
 	hitsValid bool
 	// 弹层
-	panel  *popoverPanel
-	scroll *ScrollArea
-	rows   *widget.LayoutEle
-	built  bool
+	panel   *popoverPanel
+	scroll  *ScrollArea
+	rows    *widget.LayoutEle
+	built   bool
+	hWindow int // 挂窗口级 KeyDown 的宿主窗口(方向键不能被框架拿去切焦点)
+	keyID   int
 	// 回调
 	changes     []func(item SelectItem)
 	changeItems []func(items []SelectItem)
@@ -509,7 +511,8 @@ func NewSelect(x, y, cx, cy int32, hParent int, opts ...SelectOption) *Select {
 		btn.SetWidth(s.naturalWidth())
 	}
 	btn.EnableBkTransparent(true)
-	btn.SetTextColor(0) // 文字自绘
+	btn.EnableDrawFocus(false) // 自绘 focus-visible 环, 关掉原生蓝框
+	btn.SetTextColor(0)        // 文字自绘
 	btn.AddEvent_Paint(s.onPaint)
 	btn.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
 		if !s.IsEnable() {
@@ -597,6 +600,14 @@ func NewSelect(x, y, cx, cy int32, hParent int, opts ...SelectOption) *Select {
 	})
 	btn.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
 		xui.Spin(hEle, false)
+		if s.keyID > 0 {
+			if xc.XC_IsHXCGUI(s.hWindow, xcc.XC_WINDOW) {
+				if w := window.NewByHandle(s.hWindow); w != nil {
+					w.RemoveEvent(xcc.WM_KEYDOWN, s.keyID)
+				}
+			}
+			s.keyID = 0
+		}
 		if s.panel != nil {
 			s.panel.Destroy()
 		}
@@ -612,7 +623,73 @@ func NewSelect(x, y, cx, cy int32, hParent int, opts ...SelectOption) *Select {
 		s.SetDisabled(true)
 	}
 	xui.AttachWindow(btn.Handle)
+	s.installKeys()
 	return s
+}
+
+// installKeys 挂窗口级 KeyDown: 可聚焦的 Button / Edit 开了 EnableSwitchFocus(Tab 才能进入)
+// 之后, xcgui 会把方向键先当成"切换焦点"并在元素回调之前执行 —— 触发区焦点时按 ↑/↓
+// 会把焦点甩到同窗口其他控件上(表现为别的控件冒出焦点框)。窗口级先于元素派发且此时
+// 焦点还正确, 按"焦点是不是本组件"分发并置 pbHandled 即可(同 DESIGN 第八节 152)。
+func (s *Select) installKeys() {
+	if s == nil || s.Button == nil {
+		return
+	}
+	s.hWindow = xui.HostWindowOf(s.Handle)
+	if s.hWindow == 0 {
+		return
+	}
+	w := window.NewByHandle(s.hWindow)
+	if w == nil {
+		return
+	}
+	// allowAddingMultiple: 同一窗口里可能有很多个 Select。
+	s.keyID = w.AddEvent_KeyDown(func(hWin int, wParam, lParam uintptr, pbHandled *bool) int {
+		if s == nil || !s.IsEnable() {
+			return 0
+		}
+		fe := xc.XWnd_GetFocusEle(hWin)
+		if s.edit != nil {
+			if fe != s.edit.Handle {
+				return 0
+			}
+			return s.onSearchKeyDown(wParam, pbHandled)
+		}
+		if fe != s.Handle {
+			return 0
+		}
+		return s.onTriggerKeyDown(wParam, pbHandled)
+	}, true)
+}
+
+// onTriggerKeyDown 非搜索形态触发区聚焦时的窗口级键盘: 方向键 / Enter / Space / Esc / Backspace。
+func (s *Select) onTriggerKeyDown(wParam uintptr, pbHandled *bool) int {
+	if s == nil || s.disabled {
+		return 0
+	}
+	switch wParam {
+	case xcc.VK_Up, xcc.VK_Down:
+		if !s.IsOpen() && (s.panel == nil || !s.panel.RecentlyClosed()) {
+			s.Open()
+		}
+		*pbHandled = true // 即使弹层已开着也不让框架把方向键当切焦点
+	case xcc.VK_Enter, xcc.VK_Space:
+		if !s.IsOpen() && (s.panel == nil || !s.panel.RecentlyClosed()) {
+			s.Open()
+			*pbHandled = true
+		}
+	case xcc.VK_Esc:
+		if s.IsOpen() {
+			s.Close()
+			*pbHandled = true
+		}
+	case xcc.VK_Backspace:
+		if s.multiple && !s.readOnly && s.searchQuery == "" && len(s.values) > 0 {
+			s.removeValue(s.values[len(s.values)-1], true)
+			*pbHandled = true
+		}
+	}
+	return 0
 }
 
 // setupSearchEdit 在触发区上叠一枚透明原生 Edit 承载搜索词(输入法 / 选区 / 粘贴原生)。
@@ -1566,8 +1643,10 @@ func (s *Select) onSearchKeyDown(wParam uintptr, pbHandled *bool) int {
 	case xcc.VK_Up:
 		if s.IsOpen() {
 			s.moveActive(-1)
-			*pbHandled = true
+		} else if s.panel == nil || !s.panel.RecentlyClosed() {
+			s.Open()
 		}
+		*pbHandled = true
 	case xcc.VK_Enter:
 		if !s.IsOpen() {
 			s.Open()
@@ -2098,17 +2177,33 @@ func (s *Select) Open() *Select {
 		cw, ch := s.popupSize()
 		x, y = popupPositionOffset(s.Handle, cw, ch, s.side, s.align, s.sideOffset, s.alignOffset)
 	}
+	// 打开时把高亮/行焦点在弹层显示**之前**摆好(窗口还隐藏, 重绘不可见):
+	// 否则上一次残留的焦点行会先亮一帧再被清掉, 看起来像"闪烁"。
+	target := s.initialActiveAfterFilter()
+	if s.edit == nil && s.panel.win != nil && xc.XC_IsHXCGUI(s.panel.win.Handle, xcc.XC_WINDOW) {
+		xc.XWnd_SetFocusEle(s.panel.win.Handle, 0)
+	}
+	s.active = -1
+	s.redrawRows()
+	if target >= 0 && target < int32(len(s.flat)) {
+		s.active = target
+		if s.edit == nil {
+			if r := s.flat[target]; r.btn != nil {
+				r.btn.SetFocus()
+			}
+		}
+	}
+	s.redrawRows()
 	s.panel.ShowAt(s.Handle, x, y)
 	// item-aligned: 内容超高时把选中项滚到触发区中心(radix 的滚动对位)
 	if s.pendingScroll > 0 && s.scroll != nil {
 		s.scroll.ScrollPosYV(s.pendingScroll)
 	}
-	// 打开时把焦点/高亮放到选中条目(radix 内容获得焦点, 选中项 bg-accent);
-	// 没有初始高亮(DefaultActiveFirst=false 且无选中值)时清掉上一次留下的行焦点。
-	if idx := s.initialActiveAfterFilter(); idx >= 0 {
-		s.setActive(idx, false)
-	} else {
-		s.clearActive()
+	if target >= 0 && target < int32(len(s.flat)) && s.edit == nil {
+		if r := s.flat[target]; r.btn != nil && !xui.StateOf(r.btn.Handle).Focused {
+			r.btn.SetFocus()
+			r.btn.Redraw(false)
+		}
 	}
 	if s.edit != nil {
 		s.focusSearchEdit()
@@ -2450,6 +2545,7 @@ func (s *Select) attachRowWidgets() {
 			}
 			r.btn = btn
 			btn.EnableBkTransparent(true)
+			btn.EnableDrawFocus(false)
 			btn.SetTextColor(0)
 			btn.Enable(s.rowSelectable(r))
 			xui.ItemFill(btn)
@@ -3479,7 +3575,7 @@ func (s *Select) paintItem(r *selectRow, hEle int, hDraw int, pbHandled *bool) {
 			lit = true
 		}
 	} else {
-		lit = st.Focused || (!s.noHoverHl && s.hoverIdx == r.idx) || (s.active == r.idx && !s.noHoverHl)
+		lit = st.Focused || s.active == r.idx || (!s.noHoverHl && s.hoverIdx == r.idx)
 	}
 	if disabled {
 		lit = false

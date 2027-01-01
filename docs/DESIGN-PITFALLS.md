@@ -1870,3 +1870,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 弹层尺寸变化时两处一起更新 —— `xui.ItemSize(scroll, w, h)` 同步布局项宽高, 再 `SetRectEx` 落元素矩形, 然后 `AdjustLayout` 内容与框架; 实测同步后视口高随之变成 101, 4 行全部显示。
      - **实测**: demo 表单2 标签模式连续录入 `dsa` `cv` `vvv` 三个标签: 修复前弹层高度 ~109 但滚动视口仍 56, 只显示 Vue/React 且下方空白; 修复后视口高 101、Vue/React/分隔线/dsa 均显示, 下拉高度贴合内容。
 
+252. **原生 Button / Edit 开了 `EnableSwitchFocus` 也会在元素 KeyDown 前被框架拿方向键去切焦点; 弹层打开时补高亮/清焦点必须在 `ShowAt` 之前**(`select.go` 的 `installKeys` / `Open` / `clearActive`):
+     - **现象**: Select 触发区有键盘焦点(或搜索 Edit 聚焦)时按 ↑, 焦点跳到同窗口其它控件上, 上面一排 Select 全冒出蓝色焦点框; `WithSelectDefaultActiveFirst(false)` 清除后重开, 能看到上次残留的高亮先亮一帧再消失(闪烁)。
+     - **根因**: ① xcgui 的焦点切换在元素 KeyDown 之前执行, 原生 Button(及可聚焦 Edit)的 `EnableSwitchFocus(true)` 同样把 ↑↓ 当焦点切换, 挂在元素上的 KeyDown 根本收不到或已晚; 原生焦点框也默认开启(`EnableDrawFocus`), 被切到的控件各自画蓝框。② `Open` 在 `panel.ShowAt` 之后才 `setActive/clearActive` 并重绘, 弹层先显示旧的行焦点/高亮一帧再被清掉。
+     - **修法**: ① 键盘改挂窗口级 `AddEvent_KeyDown(..., allowAddingMultiple=true)`, 先判 `XWnd_GetFocusEle == 触发区 / Edit` 再分发, 处理过的键置 `pbHandled=true`(元素级 KeyDown 保留作无窗口回退), 元素销毁时按回调 ID `RemoveEvent`; 触发区/条目 Button 关掉原生焦点框 `EnableDrawFocus(false)`, 焦点环仍由 paint 自绘。② `Open` 先在弹层隐藏态清掉上一次行焦点、按 `initialActiveAfterFilter` 设好 `active` 并重绘行, 再 `ShowAt`; 显示后只补一次行焦点不重复改 active。
+     - **实测**: demo 表单2 焦点卡: 「聚焦」后按 ↑ 打开下拉、上方一排 Select 不再出现蓝框; 清除 条目 C 重开首帧无高亮(不再闪一下); 搜索框选中 React 后继续键入 `s` 仍在同一 Edit 内过滤。
+

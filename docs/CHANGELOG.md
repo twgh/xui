@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Select 用户报障修复: 触发区按 ↑ 焦点跳到上方控件并出蓝框 / 清除重开高亮闪烁(2027-01-01)**:
+  - **现象**: ① 默认不高亮首项的 Select 获得键盘焦点时按 ↑, 焦点跑到上方其它 Select 上, 一排控件全出现蓝色焦点框; ② `WithSelectDefaultActiveFirst(false)` 下清除后重新打开, 能看到上次的高亮先亮一帧再消失(闪烁)。
+  - **根因**: ① 可聚焦原生 Button / Edit 的 `EnableSwitchFocus(true)` 会让框架在元素 KeyDown 之前把 ↑↓ 当焦点切换消费, 元素级 KeyDown 拦不住, 原生 `EnableDrawFocus` 还会给被切到的控件画蓝框; ② `Open` 在 `panel.ShowAt` 之后才 `setActive / clearActive`, 弹层先显示上一次残留的行焦点/高亮一帧再被清掉。
+  - **修法**: ① 新增 `installKeys` 把触发区 / 搜索 Edit 的键盘挂宿主窗口级 `AddEvent_KeyDown(..., allowAddingMultiple=true)`, 先判 `XWnd_GetFocusEle` 是自身再分发并置 `pbHandled`(元素级 KeyDown 保留作回退), 销毁时按 ID `RemoveEvent`; 触发区与条目 Button `EnableDrawFocus(false)` 关原生焦点框; ↑/↓ 在弹层关闭时也打开弹层。② `Open` 先在弹层隐藏态清掉旧行焦点、写入 `active` 并重绘行, 再 `ShowAt`, 显示后只补行焦点; 非搜索行的高亮判定纳入 `active`(不受 `noHoverHl` 影响)。
+  - **验收**: `go test ./...` / `go vet ./...` / `go build ./...` 全绿; demo 表单2 焦点卡实机: 聚焦后按 ↑ 打开下拉且上方一排 Select 不再出现蓝框; 清除后重开首帧无高亮残留; 搜索框选中后继续输入仍在同一 Edit 内过滤; DESIGN 第八节 252 与 DESIGN-PITFALLS 252 同步。
+
 - ✅ **Select 用户报障修复: 多标签弹层空白/标签行不可见 / 单选框光标压在图标上 / 选后输入搜索词仍显示旧结果 / 清除后重开默认高亮上次项(2027-01-01)**:
   - **现象**: ① 标签模式录入多个标签后, 弹层底部大片空白, 自定义标签行不在列表里; ② 可搜索单选框选中条目后光标竖线压在条目图标/文字上; ③ 选中 React 后继续输入 `s`, 下拉仍显示 React / 旧候选, 必须失焦再输入才正常过滤; ④ `WithSelectDefaultActiveFirst(false)` 的常规下先选 条目 C, 清除后再次打开默认仍高亮 C。
   - **根因**: ① `ScrollArea` 是 `LayoutFrame`, 动态变高只调 `scroll.SetRectEx` 没同步 `xui.ItemSize` 布局项高度, 滚动视口仍停在首建时的 2 行高, 后面的自定义标签行被裁在视口外; ② 单选框空搜索词时透明 Edit 仍从内容起点铺满, 光标落在触发区自绘的条目图标左侧; ③ `chooseItem` 先清 `searchQuery` 再关层, `Close` 的 hadQuery 为假没标 `rowsDirty`, 下次输入打开时 `Open` 复用上次的过滤行却没按新查询重建; ④ `setActive(-1)` 直接 return, 旧的行焦点/active 没清掉, 弹层重新激活时焦点回落到上次的 条目 C 行按钮; ⑤ 单选框选中后 `focusSearchEdit` 用 `xui.StateOf(Edit).Focused` 做守卫, 弹层关闭/Edit 挪位后状态标志未及时翻转时跳过聚焦, 随后键入落不到 Edit。
