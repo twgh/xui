@@ -5,6 +5,9 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **ANTD-AUDIT 拆分: 索引 + 按组件分文件(2027-01-01)**:
+  - **改动**: `docs/ANTD-AUDIT.md`(425KB / 2508 行)拆为索引(用途 / 组件清单 / 新组件模板, 约 8KB)+ `docs/antd/` 下 15 个组件正文文件(`cascader.md` / `auto-complete.md` / `checkbox.md` / `date-picker.md` / `slider.md` / `time-picker.md` / `pagination.md` / `dropdown.md` / `menu.md` / `tabs.md` / `color-picker.md` / `transfer.md` / `input-number.md` / `mentions.md` / `radio.md`); 组件清单的组件名链接到对应文件, 各正文首行加返回索引链接, 节号 / 编号保持不变; 正文里的相对链接按新路径修正(README 退回 `../../README.md`); AGENTS.md / HANDOFF.md 的台账入口与目录树同步。
+  - **验收**: 15 个文件的正文与原对应小节逐字保留(脚本断言), 索引与正文所有相对链接目标存在。
 - ✅ **antd Radio 台账与组件落地: 批量 options / block 等分 / 按钮样式(描边·实心·尺寸档) / 焦点回调与方法 + demo 表单5 对照示例(2027-01-01)**:
   - **台账**: [ANTD-AUDIT.md](ANTD-AUDIT.md) 新增第十六节(16.1–16.9)与组件清单第 15 项: RD1 受控单选 / RD2 条目禁用 / RD3 批量 options / RD4 组值与回调 / RD5 方向 / RD6 组级禁用 / RD7 block / RD8 按钮样式 / RD9 描边·实心 / RD10 尺寸档 / RD11 focus·blur 与焦点回调 / RD12 Field; 样式钩子 / name·DOM 属性 / ReactNode 标签 / 非字符串值 / Grid 栅格 / 独立 Radio.Button 类型不做。
   - **Radio 扩展**(`components/radio.go`): `WithRadioDisabled` / `WithRadioButton` / `WithRadioButtonStyle` / `WithRadioButtonSize`; `Focus` / `Blur` / `OnFocus` / `OnBlur`(SetFocus/KillFocus 重绘并转发); 按钮样式按 shadcn toggle 令牌自绘(描边未选 bg-card、悬停/选中 bg-muted; 实心选中 bg-primary + primary-foreground; 禁用逐层 ×50% 且文字与宿主预混; invalid 红边与 focus-visible 环带内缩 3px), 尺寸档 `RadioButtonSizeSmall/Medium/Large` = 28/32/36 高, 按组位置收首尾外圆角、内容居中; 圆形样式 block 时内容居中。

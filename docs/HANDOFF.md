@@ -63,7 +63,8 @@ D:\GOProject\src\ui\xui\          ← 本仓库(模块 github.com/twgh/xui)
 ├── .github\workflows\ci.yml      CI: vet/test/build(amd64+386) + 逐组件安装编译(Windows)
 ├── docs\DESIGN.md                知识库: 架构设计 + xcgui 踩坑索引(第八节)
 ├── docs\DESIGN-PITFALLS.md       xcgui 踩坑全集(第八节完整条目, DESIGN 的配套文件)
-├── docs\ANTD-AUDIT.md            Ant Design 组件特性借鉴台账(内部, 不随 init 下发)
+├── docs\ANTD-AUDIT.md            Ant Design 组件特性借鉴台账索引(组件清单 + 模板; 内部, 不随 init 下发)
+├── docs\antd\*.md                台账正文, 一个组件一个文件(cascader / checkbox / radio / ...)
 ├── docs\HANDOFF.md               本文
 ├── docs\CHANGELOG.md             历史记录(按时间; 现象 / 根因 / 修法 / 验收)
 ├── README.md                     用法
@@ -193,7 +194,7 @@ go mod tidy && go build -mod=mod ./ui
 | 当前进度 / 待办 / 命令 / 仓库结构 / 验证工作流 | **本文** |
 | 按时间记录的完成 / 修复条目(含报障现象、根因、验收) | [CHANGELOG.md](CHANGELOG.md) |
 | 组件特性核查结论 / 逐组件缺口 / 已落地批次 | [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md) |
-| Ant Design 组件的特性借鉴台账 | [ANTD-AUDIT.md](ANTD-AUDIT.md) |
+| Ant Design 组件的特性借鉴台账 | [ANTD-AUDIT.md](ANTD-AUDIT.md) 索引 + [antd/](antd/) 下逐组件正文 |
 | 架构原理、分层边界、主题令牌、组件解剖 | DESIGN.md 一~四节 |
 | **交互语义(改交互前必看)** | DESIGN.md 第四节末「与 shadcn 对齐的语义(权威汇总)」+ 本地 shadcn 源码 |
 | **我们与 shadcn 的差异 / 变体尺寸映射** | DESIGN.md 第四节末「变体/尺寸与上游的映射、已知差异」 |
