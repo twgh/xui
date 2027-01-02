@@ -5,6 +5,11 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **`xui update --diff` 缺失文件提示误判未装组件(2027-01-02)**:
+  - **现象**: 只装了少量组件(如 `button`)的项目里, 对从未装过的组件(如 `card`)跑 `xui update --diff`, 提示"update 会补上"它的缺失文件; 实际 update 不会替未装组件创建文件, 按提示操作后文件仍缺。
+  - **根因**: `updateCovers` 用 `anyFileLocal` 判定"update 会不会补上"(组件任意一个文件在本地就算已装) —— 组件间共享助手文件(`textopt.go` / `group.go` / `cursor.go`), `ui/textopt.go` 已存在就把 `card` 误判成已装。
+  - **修法**: `updateCovers` 改为先用 `installedComponents`(安装清单 / 文件齐全推断)得出已装集合, 与 update 的真实行为一致; 未装组件仍按"要装它请用 xui add"提示。
+
 - ✅ **Tabs 动画补齐: line 指示条滑动 150ms→300ms、default 变体选中态底色与文字色 150ms 淡入淡出(2027-01-02)**:
   - **现象**: 卡片页签的 line 指示条切换看起来像瞬移; 界面顶部页签(基础1/基础2…, `TabsDefault` 胶囊)切换时选中白底与文字色直接跳变, 完全没有过渡。
   - **根因**: ① 指示条滑动时长 150ms, 而 xcgui 过渡定时器实际约 30ms/帧, 150ms 只有约 5 帧, 短距离(40px 左右)位移观感接近瞬移; ② `TabsDefault` 选中态底色 / 文字色用固定分支直接绘制, 没有像 shadcn 触发器 `transition-all` 那样做过渡。
