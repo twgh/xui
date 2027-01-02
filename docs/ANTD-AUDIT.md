@@ -37,6 +37,7 @@
 | 19 | [Badge 徽标数](antd/badge.md) | [badge-cn](https://ant.design/components/badge-cn) | `indicator`(新建，含 `Indicator` + `Ribbon`; 另 `badge` 是 shadcn 标签式徽章) | 已落地 | 见第二十节; 包裹定位 / 计数·showZero·overflowCount / 小红点 / 状态点 + processing 扩散环 / 独立形态 / 颜色(13 预设 + 任意色) / offset / size / 原生 title / Ribbon 缎带(start·end + color)全部落地; 滚动数字动效 / 样式钩子 / ReactNode / 独立形态 offset 不搬 |
 | 20 | [Card 卡片](antd/card.md) | [card-cn](https://ant.design/components/card-cn) | `card`(已有 Card，含 CardHeader / Footer / Image / FullBleed) | 已落地 | 见第二十一节; 组合结构 / 尺寸与 spacing 已有; 补齐底部操作组 actions / 形态变体 outlined·borderless·inner / hoverable 悬停 / loading 骨架占位 / Card.Meta / Card.Grid; 页签卡片由 Card + Tabs 组合承担; 样式钩子 / 任意 ReactNode / 旧别名不搬 |
 | 21 | [Descriptions 描述列表](antd/descriptions.md) | [descriptions-cn](https://ant.design/components/descriptions-cn) | `descriptions`(新建) | 已落地 | 见第二十二节; 标题/额外槽位、items 条目、column 与响应式断点、跨列 span 与 filled、水平·垂直、带边框(标签底+网格+圆角)、冒号、三档尺寸与运行时 Set* 全部落地; 任意 ReactNode 内容 / 样式钩子 / 响应式 span / JSX 写法不搬 |
+| 22 | [Image 图片](antd/image.md) | [image-cn](https://ant.design/components/image-cn) | `image`(新建) | 已落地 | 见第二十三节; 缩略图(本地文件/已解码图/字节) + 占位/失败兜底 + 点击预览(遮罩/缩放/旋转/翻转/拖拽/重置) + 多图组 + 运行时 Set* 全部落地; 自定义 ReactNode 渲染 / 样式钩子 / 远程 URL / 遮罩模糊 / 触摸手势不搬 |
 
 > 新组件: 在上表末尾追加一行, 在 `docs/antd/` 新建同名文件(文件名与组件 kebab-case 对应, 格式见文末模板), 并在文件开头加一行返回本索引的链接。
 

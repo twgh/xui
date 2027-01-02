@@ -155,6 +155,9 @@ func buildBase2Page(body *widget.LayoutEle) {
 
 	// ---- 第四行: 描述列表(antd Descriptions 借鉴) ----
 	buildDescriptionsCard(row(body.Handle, 0, gap).Handle)
+
+	// ---- 第五行: 图片(antd Image 借鉴) ----
+	buildImageCard(row(body.Handle, 0, gap).Handle)
 }
 
 // buildIndicatorCard 演示 Indicator(徽标数 / 状态点)与 Ribbon(缎带):
@@ -557,4 +560,135 @@ func buildDescriptionsCard(parent int) {
 		return 0
 	})
 	setDynStatus()
+}
+
+// buildImageCard 演示 Image(图片): 尺寸 / 适配 / 加载占位 / 失败兜底 / 预览组 /
+// 自定义预览图 / 预览选项 / 运行时换图。
+func buildImageCard(parent int) {
+	_, v := autoCard(parent, 12)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "图片(Image)", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"借鉴 Ant Design Image: 缩略图 + 适配 / 加载占位 / 失败兜底 / 点击预览(缩放·旋转·翻转·拖拽) / 多图组", v.Handle))
+	bg := ui.WithImageBackdrop(func(t *xui.Theme) xui.Color { return t.Card })
+
+	xui.ItemFill(hint(v.Handle, "基本尺寸: 只给宽 240 → 高按比例 / 只给高 110 → 宽按比例 / 圆角 8 / 悬停出现眼睛遮罩(点击预览)"))
+	r1 := row(v.Handle, 0, 16)
+	ui.NewImage(0, 0, 240, 0, r1.Handle,
+		ui.WithImageData(demoImageSample(0)), ui.WithImageRadius(8), ui.WithImageAlt("蓝青渐变横图"))
+	ui.NewImage(0, 0, 0, 110, r1.Handle,
+		ui.WithImageData(demoImageSample(1)), ui.WithImageRadius(8), ui.WithImageAlt("竖图"))
+
+	xui.ItemFill(hint(v.Handle, "适配方式(同一张宽图放进 150×110 框): Contain 留白 / Cover 裁切 / Fill 拉伸"))
+	r2 := row(v.Handle, 0, 16)
+	ui.NewImage(0, 0, 150, 110, r2.Handle, ui.WithImageData(demoImageSample(2)),
+		ui.WithImageFit(ui.ImageFitContain), ui.WithImageRadius(6), bg, ui.WithImageAlt("Contain"))
+	ui.NewImage(0, 0, 150, 110, r2.Handle, ui.WithImageData(demoImageSample(2)),
+		ui.WithImageFit(ui.ImageFitCover), ui.WithImageRadius(6), bg, ui.WithImageAlt("Cover"))
+	ui.NewImage(0, 0, 150, 110, r2.Handle, ui.WithImageData(demoImageSample(2)),
+		ui.WithImageFit(ui.ImageFitFill), ui.WithImageRadius(6), bg, ui.WithImageAlt("Fill"))
+
+	xui.ItemFill(hint(v.Handle, "加载占位: Spinner 旋转 / Progress 65%(SetLoading + SetProgress) / Skeleton 脉冲 / 失败兜底(alt)"))
+	r3 := row(v.Handle, 0, 12)
+	sp := ui.NewImage(0, 0, 160, 100, r3.Handle,
+		ui.WithImagePlaceholder(ui.ImagePlaceholderSpinner), ui.WithImageRadius(6), bg)
+	sp.SetLoading(true)
+	pg := ui.NewImage(0, 0, 160, 100, r3.Handle,
+		ui.WithImagePlaceholder(ui.ImagePlaceholderProgress), ui.WithImageRadius(6), bg)
+	pg.SetLoading(true)
+	pg.SetProgress(65)
+	sk := ui.NewImage(0, 0, 160, 100, r3.Handle,
+		ui.WithImagePlaceholder(ui.ImagePlaceholderSkeleton), ui.WithImageRadius(6), bg)
+	sk.SetLoading(true)
+	ui.NewImage(0, 0, 160, 100, r3.Handle,
+		ui.WithImageSrc(`Z://missing//not-found.png`), ui.WithImageAlt("图片加载失败"), ui.WithImageRadius(6), bg)
+
+	xui.ItemFill(hint(v.Handle, "预览组(点击任意一张): 左右切换 / ←→ / 左上计数 / 工具栏翻转·旋转·缩放·拖拽·双击; 右上角 × 或 ESC 关闭"))
+	grp := ui.NewImageGroup(ui.WithImagePreviewMaskAlpha(0.78))
+	r4 := row(v.Handle, 0, 16)
+	for i := 0; i < 3; i++ {
+		i := i
+		ui.NewImage(0, 0, 160, 100, r4.Handle,
+			ui.WithImageData(demoImageSample(i)),
+			ui.WithImageFit(ui.ImageFitCover),
+			ui.WithImageRadius(6), bg,
+			ui.WithImageGroup(grp),
+			ui.WithImageAlt(fmt.Sprintf("组图 %d", i+1)))
+	}
+	grpStatus := ui.NewLabel(0, 0, 0, 20, "组预览: 未打开", v.Handle).SetMuted().SetFontSize(14)
+	xui.ItemFill(grpStatus)
+	grp.OnOpenChange(func(open bool, current int) {
+		if open {
+			grpStatus.SetText(fmt.Sprintf("组预览已打开: 第 %d 张", current+1))
+		} else {
+			grpStatus.SetText("组预览已关闭")
+		}
+		grpStatus.Redraw(false)
+	})
+	grp.OnChange(func(cur, prev int) {
+		grpStatus.SetText(fmt.Sprintf("切换到第 %d 张(上一张第 %d 张)", cur+1, prev+1))
+		grpStatus.Redraw(false)
+	})
+	r5 := xui.HStack(v.Handle, 32, 8)
+	openGrpBtn := ui.NewButton(0, 0, 0, 0, "程序打开第 2 张", r5.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(openGrpBtn, 118)
+	openGrpBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		grp.Preview(1)
+		return 0
+	})
+	closeGrpBtn := ui.NewButton(0, 0, 0, 0, "关闭组预览", r5.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(closeGrpBtn, 94)
+	closeGrpBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		grp.Close()
+		return 0
+	})
+
+	xui.ItemFill(hint(v.Handle, "单图预览选项: 最大 3× / 步长 0.25 / 点遮罩不关闭(只能 ESC 或 ×) / 自定义预览图"))
+	r6 := row(v.Handle, 0, 16)
+	ui.NewImage(0, 0, 150, 94, r6.Handle,
+		ui.WithImageData(demoImageSample(2)), ui.WithImageFit(ui.ImageFitCover),
+		ui.WithImageRadius(6), bg,
+		ui.WithImagePreviewOptions(
+			ui.WithImagePreviewMaxScale(3),
+			ui.WithImagePreviewScaleStep(0.25),
+			ui.WithImagePreviewMaskClosable(false),
+			ui.WithImagePreviewMaskAlpha(0.9),
+		),
+		ui.WithImageAlt("单图选项"))
+	ui.NewImage(0, 0, 150, 94, r6.Handle,
+		ui.WithImageData(demoImageSample(0)), ui.WithImagePreviewData(demoImageSample(2)),
+		ui.WithImageFit(ui.ImageFitCover), ui.WithImageRadius(6), bg,
+		ui.WithImageAlt("自定义预览图"))
+
+	xui.ItemFill(hint(v.Handle, "运行时换图 / 开关预览: SetImageData 按新图比例自动调高 / SetPreviewEnabled 同步手型光标"))
+	r7 := row(v.Handle, 0, 12)
+	dynImg := ui.NewImage(0, 0, 170, 0, r7.Handle,
+		ui.WithImageData(demoImageSample(0)), ui.WithImageRadius(8), ui.WithImageAlt("运行时图片"))
+	dynIdx := 0
+	dynLabel := ui.NewLabel(0, 0, 0, 20, "当前: 横图", r7.Handle).SetMuted().SetFontSize(14)
+	xui.ItemWidth(dynLabel, 120)
+	dynSrcBtn := ui.NewButton(0, 0, 0, 0, "换图", r7.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynSrcBtn, 64)
+	dynSrcBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dynIdx = (dynIdx + 1) % 3
+		dynImg.SetImageData(demoImageSample(dynIdx))
+		names := []string{"横图", "竖图", "宽图"}
+		dynLabel.SetText("当前: " + names[dynIdx]).Redraw(false)
+		return 0
+	})
+	dynPreviewBtn := ui.NewButton(0, 0, 0, 0, "关闭预览", r7.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynPreviewBtn, 88)
+	dynPreviewBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		on := !dynImg.PreviewEnabled()
+		dynImg.SetPreviewEnabled(on)
+		if on {
+			dynPreviewBtn.SetText("关闭预览")
+		} else {
+			dynPreviewBtn.SetText("开启预览")
+		}
+		return 0
+	})
 }

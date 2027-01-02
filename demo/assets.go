@@ -56,3 +56,70 @@ func demoAppSmallIcon() uintptr {
 	return wapi.LoadImageW(wapi.GetModuleHandleW(""), common.StrPtr("APP"),
 		wapi.IMAGE_ICON, 24, 24, wapi.LR_SHARED)
 }
+
+// demoImageSamples 缓存三张演示用示意图(480×300 横图 / 280×400 竖图 / 560×200 宽图)。
+// 画上不对称色块与渐变, 方便肉眼确认预览里的旋转 / 翻转 / 缩放是否正确。
+var demoImageSamples [3]image.Image
+
+func demoImageSample(kind int) image.Image {
+	if kind < 0 || kind > 2 {
+		kind = 0
+	}
+	if img := demoImageSamples[kind]; img != nil {
+		return img
+	}
+	var w, h int
+	switch kind {
+	case 0:
+		w, h = 480, 300
+	case 1:
+		w, h = 280, 400
+	default:
+		w, h = 560, 200
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		g := float64(y) / float64(h-1)
+		for x := 0; x < w; x++ {
+			f := float64(x) / float64(w-1)
+			var r, gg, b float64
+			switch kind {
+			case 0: // 蓝 → 青 横向渐变
+				r, gg, b = 60+40*(1-g), 120+70*f, 220-20*f
+			case 1: // 绿 → 蓝 纵向渐变
+				r, gg, b = 50+60*f, 170-60*g, 130+80*g
+			default: // 紫 → 橙 横向渐变
+				r, gg, b = 140+90*f, 80+60*f, 200-120*f
+			}
+			img.SetRGBA(x, y, color.RGBA{R: uint8(r), G: uint8(gg), B: uint8(b), A: 255})
+		}
+	}
+	// 左上角色块 + 右下角圆: 方向标记(翻转 / 旋转 / 裁剪都能看出来)
+	sq := w / 5
+	if sq < 40 {
+		sq = 40
+	}
+	for y := 0; y < sq && y < h; y++ {
+		for x := 0; x < sq && x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 255, G: 196, B: 60, A: 255})
+		}
+	}
+	cx, cy := w*4/5, h*3/4
+	rad := h / 6
+	if rad < 18 {
+		rad = 18
+	}
+	for y := cy - rad; y <= cy+rad; y++ {
+		for x := cx - rad; x <= cx+rad; x++ {
+			if x < 0 || y < 0 || x >= w || y >= h {
+				continue
+			}
+			dx, dy := x-cx, y-cy
+			if dx*dx+dy*dy <= rad*rad {
+				img.SetRGBA(x, y, color.RGBA{R: 250, G: 250, B: 250, A: 255})
+			}
+		}
+	}
+	demoImageSamples[kind] = img
+	return img
+}
