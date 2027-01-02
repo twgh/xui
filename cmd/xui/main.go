@@ -3081,7 +3081,9 @@ func install(src *source, reg *registry, order []string, uiDir string, overwrite
 	inst.Components = mergeNames(inst.Components, order)
 	if v := cliVersion(); v != "" {
 		if prevVersion != "" && prevVersion != v {
-			info("组件版本 %s → %s", prevVersion, v)
+			// 清单里记的是上次写它的 CLI 版本(构建信息里的模块 tag), 不是组件版本 ——
+			// 组件跟数据源 main 走, 从不按 tag 锁; registry.json 的 runtime 也不是这个概念。
+			info("CLI 版本 %s → %s", prevVersion, v)
 		}
 		inst.Version = v
 	}

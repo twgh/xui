@@ -12,6 +12,11 @@
   - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.18.0"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 首次拉新 tag 报 502, 重试后拉到 v0.18.0 并编译通过)。
   - **CI**: `c067843` 的 CI 两个 job 全 success(`71f02b9` 的 run 被后续推送取消)。
 
+- ✅ **`xui update` 的版本提示文案: 「组件版本」改为「CLI 版本」(2027-01-02)**:
+  - **现象**: 旧 CLI(v0.16.1)创建的项目在用新 CLI(v0.18.0)执行 `xui update` 后打印 `组件版本 v0.16.1 → v0.18.0`, 看上去像组件被按 tag 升级了, 容易与 `registry.json` 的 `runtime`(配套运行时版本)混淆。
+  - **根因**: 该提示打印的是 `.xui-manifest.json` 的 `version` 字段(上次写清单的 CLI 版本, 取自构建信息的模块 tag)与当前 CLI 版本之差; 组件源码始终跟数据源 `main` 走, 从不按 tag 锁版本, "组件版本"这个叫法不准确。
+  - **修法**: 文案改为 `CLI 版本 %s → %s`, 并在调用处注明清单 `version` 字段是 CLI 版本、不是组件版本 / `runtime`。
+
 - ✅ **`xui update --diff` 缺失文件提示误判未装组件(2027-01-02)**:
   - **现象**: 只装了少量组件(如 `button`)的项目里, 对从未装过的组件(如 `card`)跑 `xui update --diff`, 提示"update 会补上"它的缺失文件; 实际 update 不会替未装组件创建文件, 按提示操作后文件仍缺。
   - **根因**: `updateCovers` 用 `anyFileLocal` 判定"update 会不会补上"(组件任意一个文件在本地就算已装) —— 组件间共享助手文件(`textopt.go` / `group.go` / `cursor.go`), `ui/textopt.go` 已存在就把 `card` 误判成已装。
