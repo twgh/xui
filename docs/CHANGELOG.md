@@ -5,17 +5,18 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **移除 `xui update` 的版本提示与清单 `version` 字段(2027-01-02)**:
+  - **现象**: 旧 CLI(v0.16.1)创建的项目在用新 CLI(v0.18.0)执行 `xui update` 后打印 `组件版本 v0.16.1 → v0.18.0`, 看上去像组件被按 tag 升级了, 容易与 `registry.json` 的 `runtime`(配套运行时版本)混淆; 改成"CLI 版本"同样费解 —— 用户明明刚升级过 CLI, 提示却像这次 update 顺带升了什么。
+  - **根因**: 该提示打印 `.xui-manifest.json` 的 `version` 字段(上次写清单的 CLI 版本, 取自构建信息的模块 tag)与当前 CLI 版本之差。这个字段只喂这一句提示, 不参与任何更新判定(判定看的是每个文件的 sha256 基线); 而组件源码始终跟数据源 `main` 走、从不按 tag 锁, 在项目里记"哪个 CLI 写过清单"没有用途。
+  - **修法**: 删掉提示与清单的 `version` 字段(`installation.Version` / `prevVersion` 一并移除); 老清单里的 `version` 键读取时忽略, 下次写清单自然消失。
+  - **验收**: `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 旧清单(带 `version`)上跑 `xui update` 不再打印版本行, 重写后的 `.xui-manifest.json` 不含 `version`。
+
 - ✅ **v0.18.0 发布(2027-01-02)**: 自 v0.17.0 以来新增 5 个组件(Indicator 徽标数·状态点·缎带 / TreeSelect 树选择 / Mentions 提及输入 / InputNumber 数字输入框 / Transfer 穿梭框), Card / ColorPicker / TimePicker / Select / Tabs / Pagination·DataTable / Menu·Dropdown / Switch / Radio 按 antd 台账补齐特性; 既有问题修复: `xui update --diff` 缺失文件提示误判、Select 触发区 ↑ 焦点跳走 / 清除重开高亮残留、Pagination 快速连点丢点击 / 翻页发顿、Menu 禁用子菜单可悬停展开、Card 通栏封面盖住圆角。组件 / API 变更走 minor, 无破坏性变更; 本周期 CLI 改了一处(`updateCovers`), `cliChange` 与 `runtime` 同步抬到 v0.18.0。
   - **顺序**: 组件与文档提交(`92c4339` 等)→ CLI 修复记录(`a0eea0b`)→ 版本示例 + `fallbackXuiVersion` 提交(`e3a8413`)→ 发布流程口径(`71f02b9`)→ 轻量 tag `v0.18.0`(指向 `71f02b9`)→ `runtime` / `cliChange` 同批抬到 v0.18.0(`c067843`, tag 之后)。
   - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)全部一次成功。
   - **Release**: https://github.com/twgh/xui/releases/tag/v0.18.0 , 名称 `v0.18.0 — 新增 Indicator / TreeSelect / Mentions / InputNumber / Transfer + antd 组件特性批量补全`; name/body 从 `.verify/v0.18.0.name.txt` / `.verify/v0.18.0.md` 以 UTF-8 读入后 POST, 线上逐字校验一致(3850 字符), `draft=false / prerelease=false`。
   - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.18.0"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 首次拉新 tag 报 502, 重试后拉到 v0.18.0 并编译通过)。
   - **CI**: `c067843` 的 CI 两个 job 全 success(`71f02b9` 的 run 被后续推送取消)。
-
-- ✅ **`xui update` 的版本提示文案: 「组件版本」改为「CLI 版本」(2027-01-02)**:
-  - **现象**: 旧 CLI(v0.16.1)创建的项目在用新 CLI(v0.18.0)执行 `xui update` 后打印 `组件版本 v0.16.1 → v0.18.0`, 看上去像组件被按 tag 升级了, 容易与 `registry.json` 的 `runtime`(配套运行时版本)混淆。
-  - **根因**: 该提示打印的是 `.xui-manifest.json` 的 `version` 字段(上次写清单的 CLI 版本, 取自构建信息的模块 tag)与当前 CLI 版本之差; 组件源码始终跟数据源 `main` 走, 从不按 tag 锁版本, "组件版本"这个叫法不准确。
-  - **修法**: 文案改为 `CLI 版本 %s → %s`, 并在调用处注明清单 `version` 字段是 CLI 版本、不是组件版本 / `runtime`。
 
 - ✅ **`xui update --diff` 缺失文件提示误判未装组件(2027-01-02)**:
   - **现象**: 只装了少量组件(如 `button`)的项目里, 对从未装过的组件(如 `card`)跑 `xui update --diff`, 提示"update 会补上"它的缺失文件; 实际 update 不会替未装组件创建文件, 按提示操作后文件仍缺。

@@ -2857,10 +2857,10 @@ const sharedHelperMinOwners = 3
 // 不相等 ⇒ 用户改过 ⇒ 保持原来的"警告 + 跳过", 要 -o 才覆盖。
 const manifestName = ".xui-manifest.json"
 
-// installation 是 .xui-manifest.json 的内容: 安装时的 CLI 版本 + 文件名 → sha256。
+// installation 是 .xui-manifest.json 的内容: 文件名 → 上次写入时的 sha256
+// (外加装过的组件列表与 init -n 生成的项目模板文件)。
 type installation struct {
-	Version string            `json:"version,omitempty"`
-	Files   map[string]string `json:"files"`
+	Files map[string]string `json:"files"`
 	// Components 是装过的组件(含依赖闭包), add/update 每次把本次处理过的并进来。
 	// 裸 update 用它才能精确知道"刷新哪些组件": 单看文件反推, 上游给组件新增一个
 	// 专属文件时, 分不出"这是新文件"还是"这组件从没装过"。老清单没这个字段,
@@ -2889,7 +2889,6 @@ func loadManifest(uiDir string) installation {
 		m.Project = map[string]string{}
 	}
 	m.Components = got.Components
-	m.Version = got.Version
 	return m
 }
 
@@ -3002,7 +3001,6 @@ func install(src *source, reg *registry, order []string, uiDir string, overwrite
 		}
 	}
 	inst := loadManifest(uiDir)
-	prevVersion := inst.Version
 	done := map[string]bool{}
 	for _, name := range order {
 		for _, f := range reg.Components[name].Files {
@@ -3079,14 +3077,6 @@ func install(src *source, reg *registry, order []string, uiDir string, overwrite
 	// "装过什么" —— 上游给组件新增专属文件时, 从文件是分不出"新文件"和
 	// "没装过的组件主文件"的, 只有清单里这份记录无歧义。
 	inst.Components = mergeNames(inst.Components, order)
-	if v := cliVersion(); v != "" {
-		if prevVersion != "" && prevVersion != v {
-			// 清单里记的是上次写它的 CLI 版本(构建信息里的模块 tag), 不是组件版本 ——
-			// 组件跟数据源 main 走, 从不按 tag 锁; registry.json 的 runtime 也不是这个概念。
-			info("CLI 版本 %s → %s", prevVersion, v)
-		}
-		inst.Version = v
-	}
 	if err := inst.save(uiDir); err != nil {
 		warn("写入安装清单失败: %v", err)
 	}
