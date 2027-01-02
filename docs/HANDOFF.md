@@ -169,6 +169,7 @@ go mod tidy && go build -mod=mod ./ui
 - 只改组件源码或设计文档 → **不用打 tag**(两者都跟 `main` 下发, 文档同源见下条); 改 CLI 行为/内嵌模板/图标才需要 tag(`go install ...@latest` 只认 tag)。版本号: **组件/运行时/API 变更走 minor, 只有 CLI 变更走 patch**(v0.8.1 就是这么定的)。
 - **设计文档随数据源下发**: `xui init` / `add` 写进用户项目的 `DESIGN.md` / `DESIGN-PITFALLS.md` 取自数据源的 `docs/`(与组件同一个基址), 不再是 CLI 自带的那份 —— 组件批次改了文档里的编号, 用户不升级 CLI 也拿得到配套说明。**镜像同步要带上 `docs/`**(缺了就退回 CLI 自带版本并在 stderr 提示, 用户会拿到旧文档)。
 - 版本示例(`README` 里的 `@vX.Y.Z` 与 `XUI_REGISTRY=.../vX.Y.Z`)与 `fallbackXuiVersion` 随 tag 一起更新; notes 草稿写进 `.verify/` 给用户过目后才推送。
+- **Release notes 的「修复」一节只列上一个 tag 就存在的既有问题** —— 本周期新组件 / 新特性在开发过程中修掉的问题不算修复(它们属于该特性的开发内容, 功能描述里体现即可); 判据是 `git show <上个 tag>:<文件>` 里该行为是否存在, 新增 API / 新增组件上的修补一律不列。CLI 修复(会抬 `cliChange`)照常列。
 - **GitHub Release**: 本机 `gh` 不可用(token / TLS), 用 PowerShell `Invoke-RestMethod` POST/PATCH; name 与 body 一律用 `[IO.File]::ReadAllText(path, [Text.Encoding]::UTF8)` 读文件后传 —— PS 5.1 把无 BOM 的 `.ps1` 当 ANSI 读, 脚本里直接写中文会乱码; 正文也别用 `Get-Content -Raw` 交给 `ConvertTo-Json`(会被当成对象写进发布页)。token 从 `git credential fill` 取, 用完立刻删临时文件。
 
 ### CLI registry 维护注意
