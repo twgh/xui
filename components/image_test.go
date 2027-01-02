@@ -4,6 +4,8 @@ import (
 	"image"
 	"math"
 	"testing"
+
+	"github.com/twgh/xcgui/xc"
 )
 
 func testNRGBA(w, h int) *image.NRGBA {
@@ -119,28 +121,28 @@ func TestImagePreviewTransformActions(t *testing.T) {
 	cfg.normalize()
 	tr := imagePreviewResetTransform(cfg)
 	acts := imagePreviewActions(tr, cfg)
-	if len(acts) != 6 {
-		t.Fatalf("初始工具栏动作数 = %d, want 6", len(acts))
+	// 复位钮常驻: 无论是否变换, 工具栏始终 7 个按钮(位置不随变换跳变)
+	if len(acts) != 7 || acts[6] != ImageActionReset {
+		t.Fatalf("工具栏动作应固定为 6+1 个且末项为 Reset: %v", acts)
 	}
 	tr.Scale = 2
-	acts = imagePreviewActions(tr, cfg)
-	if len(acts) != 7 || acts[6] != ImageActionReset {
-		t.Fatalf("变换后应追加 Reset: %v", acts)
+	if acts2 := imagePreviewActions(tr, cfg); len(acts2) != 7 || acts2[6] != ImageActionReset {
+		t.Fatalf("变换后动作列表应保持不变: %v", acts2)
 	}
 	tr.Scale = 1
 	tr.FlipX = true
 	if len(imagePreviewActions(tr, cfg)) != 7 {
-		t.Fatal("翻转也应显示 Reset")
+		t.Fatal("翻转后动作列表应保持不变")
 	}
 	tr.FlipX = false
 	tr.Rotate = 90
 	if len(imagePreviewActions(tr, cfg)) != 7 {
-		t.Fatal("旋转也应显示 Reset")
+		t.Fatal("旋转后动作列表应保持不变")
 	}
 	tr.Rotate = 0
 	tr.X = 3
 	if len(imagePreviewActions(tr, cfg)) != 7 {
-		t.Fatal("平移也应显示 Reset")
+		t.Fatal("平移后动作列表应保持不变")
 	}
 }
 
@@ -407,6 +409,16 @@ func TestImagePreviewHitGeometry(t *testing.T) {
 	if o.hitEnabled(zoomOutHit) || !o.hitEnabled(imgHitOfAction(ImageActionZoomIn)) {
 		t.Fatal("scale=1 时 ZoomOut 应禁用(已达 minScale) / ZoomIn 应可用")
 	}
+	// 复位钮常驻但无变换时禁用(变暗不可点)
+	resetHit := imgHitOfAction(ImageActionReset)
+	if o.hitEnabled(resetHit) {
+		t.Fatal("无变换时 Reset 应禁用")
+	}
+	o.session.t.Scale = 2
+	if !o.hitEnabled(resetHit) {
+		t.Fatal("有变换时 Reset 应可用")
+	}
+	o.session.t.Scale = 1
 	// 命中图片中心
 	if !o.hitImage(500, 350) {
 		t.Fatal("图片中心应命中")
@@ -440,5 +452,60 @@ func TestImagePreviewOrientationKey(t *testing.T) {
 		if got := imagePreviewOrientationKey(c.t); got != c.want {
 			t.Fatalf("orientationKey(%+v) = %d, want %d", c.t, got, c.want)
 		}
+	}
+}
+
+func TestImagePreviewDoubleClickOnToolbar(t *testing.T) {
+	cfg := defaultImagePreviewConfig()
+	o := &imagePreviewOverlay{
+		w: 1000, h: 700, open: true,
+		session: &imagePreviewSession{
+			entries: []imagePreviewEntry{{groupIndex: 0}},
+			cfg:     cfg,
+			t:       imagePreviewResetTransform(cfg),
+			curW:    400, curH: 300,
+		},
+	}
+	_, rects, acts := o.toolbarLayout()
+	if len(acts) != 7 || len(rects) != 7 {
+		t.Fatalf("工具栏应固定 7 个按钮: acts=%v", acts)
+	}
+	// 找放大钮(缩放默认 1 时仅放大可用)
+	idx := -1
+	for i, a := range acts {
+		if a == ImageActionZoomIn {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("工具栏缺少放大钮")
+	}
+	rc := rects[idx]
+	pt := &xc.POINT{X: (rc.Left + rc.Right) / 2, Y: (rc.Top + rc.Bottom) / 2}
+	// xcgui 连点的第二次按下只发 LButtonDBClick: 每次都应再放一步(1 → 1.5 → 2.25)
+	handled := false
+	o.onDoubleClick(0, 0, pt, &handled)
+	if !handled || math.Abs(o.session.t.Scale-1.5) > 1e-9 {
+		t.Fatalf("第一次工具钮连点: scale=%v handled=%v, want 1.5/true", o.session.t.Scale, handled)
+	}
+	handled = false
+	o.onDoubleClick(0, 0, pt, &handled)
+	if !handled || math.Abs(o.session.t.Scale-2.25) > 1e-9 {
+		t.Fatalf("第二次工具钮连点: scale=%v handled=%v, want 2.25/true", o.session.t.Scale, handled)
+	}
+	// 双击图片区域: 已有变换时复位
+	imgPt := &xc.POINT{X: 500, Y: 350}
+	handled = false
+	o.onDoubleClick(0, 0, imgPt, &handled)
+	if !handled || o.session.t.Scale != 1 {
+		t.Fatalf("图片双击复位: scale=%v handled=%v, want 1/true", o.session.t.Scale, handled)
+	}
+	// 复位钮默认态禁用: 连点不产生变化也不报错
+	resetPt := &xc.POINT{X: (rects[6].Left + rects[6].Right) / 2, Y: (rects[6].Top + rects[6].Bottom) / 2}
+	handled = false
+	o.onDoubleClick(0, 0, resetPt, &handled)
+	if o.session.t.Scale != 1 {
+		t.Fatalf("默认态复位钮连点应无操作, scale=%v", o.session.t.Scale)
 	}
 }

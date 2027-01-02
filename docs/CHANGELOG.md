@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Image 预览工具栏: 复位钮常驻 + 连点不再丢第二次点击(2027-01-02)**:
+  - **现象**: ① 翻转 / 旋转后复位钮才出现, 工具栏变宽并把整排按钮挤走, 鼠标没动时点不到原来的翻转 / 旋转钮; ② 工具栏按钮快速连点时只有隔一次生效, 中间像被吞掉一拍, 不丝滑.
+  - **根因**: ① 动作列表按"变换是否非默认"动态追加 Reset, 工具栏宽度与按钮矩形随变换跳变; ② xcgui 对双击的第二次按下只发 `LButtonDBClick`(不再单独发 `LButtonDown`, 其后仍有 `LButtonUp`), 而 `onDoubleClick` 原本只处理图片区域的双击缩放 / 复位, 命中工具栏 / 箭头时直接返回, 导致第二次点击没有触发任何动作.
+  - **修法**: `imagePreviewActions` 固定返回 flipY / flipX / rotateLeft / rotateRight / zoomOut / zoomIn / reset 七个动作, 复位钮常驻且位置不随变换变化; `hitEnabled` 对 Reset 按"是否存在非默认变换"判定启用, 默认态禁用变暗、不可点, `applyReset` 在默认态直接返回; `onDoubleClick` 先判控制钮命中, 命中可用控制钮时执行一次 `triggerHit`(当作第二次点击)并清掉按压 / 遮罩状态, 落在图片区域才走双击缩放 / 复位.
+  - **验收**: `TestImagePreviewTransformActions` 预期固定 7 个动作, `TestImagePreviewHitGeometry` 增加"复位默认禁用 / 变换后可用"断言, 新增 `TestImagePreviewDoubleClickOnToolbar`(工具钮连点每次生效 / 图片双击复位 / 禁用复位钮无操作); `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目单装 `image` 后 `go build ./ui` 通过; demo 基础2 预览实测: 翻转 / 旋转 / 缩放后工具栏按钮位置不动, 快速连点放大 / 旋转每一步都生效.
+
 - ✅ **antd Image 台账与组件落地: 可预览图片(缩略图 / 占位 / 兜底 / 预览层缩放·旋转·翻转·拖拽 / 多图组) + demo 基础2 对照示例(2027-01-02)**:
   - **台账**: 新增 [docs/antd/image.md](antd/image.md) 第二十三节(23.1–23.9)与 [ANTD-AUDIT.md](ANTD-AUDIT.md) 组件清单第 22 项: IMG1 来源与尺寸/alt / IMG2 适配与圆角 / IMG3 加载占位 / IMG4 失败兜底与回调 / IMG5 点击预览与悬停罩 / IMG6 遮罩开合与模态 / IMG7 缩放 / IMG8 拖拽平移 / IMG9 旋转与翻转 / IMG10 工具栏与动作回调 / IMG11 多图预览组 / IMG12 运行时更新, IMG13–IMG15 不搬项(样式钩子与 Semantic DOM / ReactNode 自定义渲染 / 远程 URL·模糊·触摸·旧属性).
   - **新组件**(`components/image.go` / `components/imagepreview.go`, registry key `image`, `files: ["image.go", "imagepreview.go", "group.go", "cursor.go"]`, `deps: []`): 缩略图纯自绘 `widget.Element`, 来源本地文件 / `image.Image` / 编码字节(png/jpeg/gif), 尺寸 `cx/cy` 为 0 时按图比例推导且只给宽时高度随宽度回写, Fit 三态(Contain/Cover/Fill)、CPU 侧物理像素圆角位图、占位 4 形态(Skeleton 脉冲 / Spinner 旋转 / Progress 百分比 + 条)、失败兜底与 alt 空/失败面板; 悬停眼睛罩走 `xui.Hover`, 点击打开覆盖宿主窗口 Body 的预览层(每窗口懒创建单实例, 150ms `Presence` 淡入淡出, 打开注册窗口键盘钩子吞键 / 关闭按 id 注销并还原焦点, 窗口缩放重排与最小化挂起恢复); 预览支持 1~50 缩放(步长 0.5, 按钮 / 键盘 / 滚轮光标锚点 / 双击)、90° 旋转与屏幕轴翻转(源 NRGBA 重生成位图)、拖拽夹紧平移、底部胶囊工具栏 6+1 动作与按需复位钮、左侧计数 / 两侧箭头; `ImageGroup` 显式登记多图共享预览(`OnChange/OnOpenChange/OnTransform` + `Preview/Close/Next/Prev`); 全部 `Set*` 运行时方法与加载 / 预览 / 变换回调.

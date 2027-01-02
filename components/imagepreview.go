@@ -502,18 +502,15 @@ func imagePreviewTransformDirty(t ImageTransform, baseScale float64) bool {
 		t.FlipX || t.FlipY || math.Abs(t.X) > 0.01 || math.Abs(t.Y) > 0.01
 }
 
-// imagePreviewActions 返回工具栏动作列表(与 antd 默认工具栏顺序一致: 翻转 / 旋转 / 缩放,
-// 变换非默认时追加复位)。
+// imagePreviewActions 返回工具栏动作列表(与 antd 默认工具栏顺序一致: 翻转 / 旋转 / 缩放, 最后是复位)。
+// 复位钮常驻显示而不是按需出现 —— 按钮数量变化会让整条工具栏重排, 鼠标停在旧按钮位置上却点到
+// 移动后的按钮(或落空); 无效变换时复位钮由 hitEnabled 标成禁用(变暗、不可点、不触发回调)。
 func imagePreviewActions(t ImageTransform, cfg imagePreviewConfig) []ImageTransformAction {
-	acts := []ImageTransformAction{
+	return []ImageTransformAction{
 		ImageActionFlipY, ImageActionFlipX,
 		ImageActionRotateLeft, ImageActionRotateRight,
-		ImageActionZoomOut, ImageActionZoomIn,
+		ImageActionZoomOut, ImageActionZoomIn, ImageActionReset,
 	}
-	if imagePreviewTransformDirty(t, cfg.resetScale()) {
-		acts = append(acts, ImageActionReset)
-	}
-	return acts
 }
 
 // imagePreviewToolbarLayout 返回工具栏底胶囊与各按钮的矩形。
@@ -1190,7 +1187,7 @@ func (o *imagePreviewOverlay) flip(horizontal bool, action ImageTransformAction)
 
 func (o *imagePreviewOverlay) applyReset(action ImageTransformAction) {
 	s := o.session
-	if s == nil {
+	if s == nil || !imagePreviewTransformDirty(s.t, s.cfg.resetScale()) {
 		return
 	}
 	s.t = imagePreviewResetTransform(s.cfg)
@@ -1307,6 +1304,8 @@ func (o *imagePreviewOverlay) hitEnabled(hit imgPrevHit) bool {
 		return s.t.Scale > s.cfg.minScale+1e-6
 	case ImageActionZoomIn:
 		return s.t.Scale < s.cfg.maxScale-1e-6
+	case ImageActionReset:
+		return imagePreviewTransformDirty(s.t, s.cfg.resetScale())
 	}
 	return true
 }
@@ -1519,12 +1518,29 @@ func (o *imagePreviewOverlay) onDoubleClick(hEle int, nFlags int, pPt *xc.POINT,
 	if !o.open || o.destroyed || o.session == nil || pPt == nil {
 		return 0
 	}
-	if o.hitAt(pPt.X, pPt.Y) != imgHitNone || !o.hitImage(pPt.X, pPt.Y) {
+	// xcgui 的第二次按下只发 LButtonDBClick(不再发 LButtonDown): 落在工具栏 / 箭头 / 关闭钮
+	// 上就是"连点两下", 必须当作第二次点击执行一次动作, 否则连点会隔一次失效。
+	if hit := o.hitAt(pPt.X, pPt.Y); hit != imgHitNone {
+		if pbHandled != nil {
+			*pbHandled = true
+		}
+		o.pressedHit = imgHitNone
+		o.maskPress = false
+		o.dragArmed = false
+		o.dragging = false
+		if o.hitEnabled(hit) {
+			o.triggerHit(hit)
+		}
+		return 0
+	}
+	if !o.hitImage(pPt.X, pPt.Y) {
 		return 0
 	}
 	if pbHandled != nil {
 		*pbHandled = true
 	}
+	o.pressedHit = imgHitNone
+	o.maskPress = false
 	o.dragging = false
 	o.dragArmed = false
 	o.endDrag()
