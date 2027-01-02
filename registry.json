@@ -59,6 +59,10 @@
       "files": ["card.go", "textopt.go"],
       "deps": ["label", "skeleton"]
     },
+    "descriptions": {
+      "files": ["descriptions.go"],
+      "deps": ["label"]
+    },
     "aspect-ratio": {
       "files": ["aspectratio.go"],
       "deps": []

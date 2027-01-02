@@ -152,6 +152,9 @@ func buildBase2Page(body *widget.LayoutEle) {
 
 	// ---- 第三行: 徽标数 / 状态点 / 缎带(antd Badge 借鉴) ----
 	buildIndicatorCard(row(body.Handle, 0, gap).Handle)
+
+	// ---- 第四行: 描述列表(antd Descriptions 借鉴) ----
+	buildDescriptionsCard(row(body.Handle, 0, gap).Handle)
 }
 
 // buildIndicatorCard 演示 Indicator(徽标数 / 状态点)与 Ribbon(缎带):
@@ -376,4 +379,182 @@ func buildAvatarCard(parent int) {
 	grp.AddCountIcon(icons.IconPlus)
 	xui.ItemFill(ui.NewLabel(0, 0, 0, 20,
 		"AvatarGroup 用横向布局的负间距叠放; 组内头像默认带 2px 背景色环", vav.Handle).SetMuted().SetFontSize(14))
+}
+
+// buildDescriptionsCard 演示 Descriptions(描述列表): 标题/额外区、水平·垂直、
+// 带边框、跨列与填充整行、冒号、尺寸档、响应式列数与运行时修改。
+func buildDescriptionsCard(parent int) {
+	_, v := autoCard(parent, 12)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "描述列表(Descriptions)", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"借鉴 Ant Design Descriptions: 标题 + 额外区、水平/垂直、带边框、跨列与铺满整行、冒号、尺寸档、响应式列数", v.Handle))
+
+	xui.ItemFill(hint(v.Handle, "基本: 标题 + 额外区(编辑钮) / 无边框水平 / 3 列 / 冒号 / Address 跨 2 列"))
+	basic := ui.NewDescriptions(0, 0, 0, 0, v.Handle,
+		ui.WithDescriptionsTitle("User Info"),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "UserName", Content: "Zhou Maomao"},
+			ui.DescriptionsItem{Label: "Telephone", Content: "1810000000"},
+			ui.DescriptionsItem{Label: "Live", Content: "Hangzhou, Zhejiang"},
+			ui.DescriptionsItem{Label: "Remark", Content: "empty"},
+			ui.DescriptionsItem{Label: "Address", Content: "No. 18, Wantang Road, Xihu District, Hangzhou, Zhejiang, China", Span: 2},
+		))
+	xui.ItemFill(basic)
+	basicEdit := ui.NewButton(0, 0, 0, 0, "编辑", basic.Extra().Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(basicEdit, 56)
+	basicEdited := false
+	basicEdit.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		basicEdited = !basicEdited
+		if basicEdited {
+			basic.SetTitle("User Info · 已编辑")
+		} else {
+			basic.SetTitle("User Info")
+		}
+		return 0
+	})
+
+	xui.ItemFill(hint(v.Handle, "带边框水平: 标签格 muted 底 + 网格线 + 圆角 / 多行内容(Config Info 跨 3 列)"))
+	bordered := ui.NewDescriptions(0, 0, 0, 0, v.Handle,
+		ui.WithDescriptionsTitle("User Info"),
+		ui.WithDescriptionsBordered(),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "Product", Content: "Cloud Database"},
+			ui.DescriptionsItem{Label: "Billing Mode", Content: "Prepaid"},
+			ui.DescriptionsItem{Label: "Automatic Renewal", Content: "YES"},
+			ui.DescriptionsItem{Label: "Order time", Content: "2018-04-24 18:00:00"},
+			ui.DescriptionsItem{Label: "Usage Time", Content: "2019-04-24 18:00:00"},
+			ui.DescriptionsItem{Label: "Status", Content: "Running"},
+			ui.DescriptionsItem{Label: "Negotiated Amount", Content: "$80.00"},
+			ui.DescriptionsItem{Label: "Discount", Content: "$20.00"},
+			ui.DescriptionsItem{Label: "Official Receipts", Content: "$60.00"},
+			ui.DescriptionsItem{
+				Label:   "Config Info",
+				Content: "Data disk type: MongoDB\nDatabase version: 3.4\nPackage: dds.mongo.mid\nStorage space: 10 GB\nReplication factor: 3\nRegion: East China 1",
+				Span:    3,
+			},
+		))
+	xui.ItemFill(bordered)
+	borderedEdit := ui.NewButton(0, 0, 0, 0, "编辑", bordered.Extra().Handle, ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(borderedEdit, 56)
+
+	xui.ItemFill(hint(v.Handle, "垂直(无边框) / 垂直带边框 small 尺寸 / 冒号关闭(WithDescriptionsColon(false))"))
+	vrow := row(v.Handle, 0, 16)
+	vcol1 := xui.VStack(vrow.Handle, 1, 8)
+	vert := ui.NewDescriptions(0, 0, 0, 0, vcol1.Handle,
+		ui.WithDescriptionsTitle("Vertical"),
+		ui.WithDescriptionsLayout(ui.DescriptionsVertical),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "Product", Content: "Cloud Database"},
+			ui.DescriptionsItem{Label: "Billing Mode", Content: "Prepaid"},
+			ui.DescriptionsItem{Label: "Automatic Renewal", Content: "YES"},
+			ui.DescriptionsItem{Label: "Order time", Content: "2018-04-24 18:00:00"},
+			ui.DescriptionsItem{Label: "Usage Time", Content: "2019-04-24 18:00:00"},
+			ui.DescriptionsItem{Label: "Address", Content: "No. 18, Wantang Road, Xihu District, Hangzhou, Zhejiang, China", Span: 2},
+		))
+	xui.ItemFill(vert)
+	vcol2 := xui.VStack(vrow.Handle, 1, 8)
+	vertBorder := ui.NewDescriptions(0, 0, 0, 0, vcol2.Handle,
+		ui.WithDescriptionsTitle("Vertical · Bordered · Small"),
+		ui.WithDescriptionsLayout(ui.DescriptionsVertical),
+		ui.WithDescriptionsBordered(),
+		ui.WithDescriptionsSize(ui.DescriptionsSizeSmall),
+		ui.WithDescriptionsColon(false),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "Product", Content: "Cloud Database"},
+			ui.DescriptionsItem{Label: "Billing Mode", Content: "Prepaid"},
+			ui.DescriptionsItem{Label: "Automatic Renewal", Content: "YES"},
+			ui.DescriptionsItem{Label: "Status", Content: "Running"},
+		))
+	xui.ItemFill(vertBorder)
+
+	xui.ItemFill(hint(v.Handle, "响应式列数 + medium 尺寸 + 冒号关闭: 容器宽 < 560 → 1 列 / < 900 → 2 列 / ≥ 900 → 3 列(拖窗口宽窄看换行)"))
+	resp := ui.NewDescriptions(0, 0, 0, 0, v.Handle,
+		ui.WithDescriptionsColumn(3),
+		ui.WithDescriptionsSize(ui.DescriptionsSizeMedium),
+		ui.WithDescriptionsColon(false),
+		ui.WithDescriptionsResponsive(
+			ui.DescriptionsBreakpoint{MinWidth: 0, Column: 1},
+			ui.DescriptionsBreakpoint{MinWidth: 560, Column: 2},
+			ui.DescriptionsBreakpoint{MinWidth: 900, Column: 3},
+		),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "实例", Content: "web-01"},
+			ui.DescriptionsItem{Label: "区域", Content: "华东 1"},
+			ui.DescriptionsItem{Label: "规格", Content: "2 核 4 GB"},
+			ui.DescriptionsItem{Label: "系统盘", Content: "40 GB"},
+			ui.DescriptionsItem{Label: "公网 IP", Content: "47.100.x.x"},
+			ui.DescriptionsItem{Label: "状态", Content: "运行中"},
+		))
+	xui.ItemFill(resp)
+
+	xui.ItemFill(hint(v.Handle, "运行时修改: SetBordered / SetLayout / SetColumn / SetItem(实时重排高度)"))
+	dyn := ui.NewDescriptions(0, 0, 0, 0, v.Handle,
+		ui.WithDescriptionsTitle("动态更新"),
+		ui.WithDescriptionsBordered(),
+		ui.WithDescriptionsItems(
+			ui.DescriptionsItem{Label: "状态", Content: "运行中"},
+			ui.DescriptionsItem{Label: "实例", Content: "web-01"},
+			ui.DescriptionsItem{Label: "区域", Content: "华东 1"},
+			ui.DescriptionsItem{Label: "备注", Content: "点按钮切换边框 / 布局 / 列数 / 文案", Span: ui.DescriptionsSpanFilled},
+		))
+	xui.ItemFill(dyn)
+	dynRow := xui.HStack(v.Handle, 32, 8)
+	dynStatus := ui.NewLabel(0, 0, 0, 20, "", dynRow.Handle).SetMuted().SetFontSize(14)
+	setDynStatus := func() {
+		lay := "水平"
+		if dyn.Layout() == ui.DescriptionsVertical {
+			lay = "垂直"
+		}
+		brd := "无边框"
+		if dyn.Bordered() {
+			brd = "带边框"
+		}
+		dynStatus.SetText(lay + " · " + brd + " · " + fmt.Sprintf("%d 列", dyn.Column()))
+		dynStatus.Redraw(false)
+	}
+	dynBorderBtn := ui.NewButton(0, 0, 0, 0, "切换边框", dynRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynBorderBtn, 88)
+	dynBorderBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dyn.SetBordered(!dyn.Bordered())
+		setDynStatus()
+		return 0
+	})
+	dynLayoutBtn := ui.NewButton(0, 0, 0, 0, "切换布局", dynRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynLayoutBtn, 88)
+	dynLayoutBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if dyn.Layout() == ui.DescriptionsVertical {
+			dyn.SetLayout(ui.DescriptionsHorizontal)
+		} else {
+			dyn.SetLayout(ui.DescriptionsVertical)
+		}
+		setDynStatus()
+		return 0
+	})
+	dynColBtn := ui.NewButton(0, 0, 0, 0, "切换列数", dynRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynColBtn, 88)
+	colNext := 3
+	dynColBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		colNext--
+		if colNext < 1 {
+			colNext = 3
+		}
+		dyn.SetColumn(colNext)
+		setDynStatus()
+		return 0
+	})
+	dynTextBtn := ui.NewButton(0, 0, 0, 0, "改文案", dynRow.Handle,
+		ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	xui.ItemWidth(dynTextBtn, 76)
+	textRuns := 0
+	dynTextBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		textRuns++
+		vals := []string{"运行中", "已停止", "升级中"}
+		dyn.SetItem(0, ui.DescriptionsItem{Label: "状态", Content: vals[textRuns%len(vals)]})
+		return 0
+	})
+	setDynStatus()
 }
