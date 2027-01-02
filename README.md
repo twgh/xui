@@ -195,14 +195,14 @@ demo 的标题栏调色板与「基础1 → 主题色」卡片演示了这套做
 | StatusBar | 窗口底部状态栏(自定扩展, 上游无 tsx):左/中/右三槽(可放任意控件) + 顶边 1px + 自绘条目(图标 / hover 过渡 / 点击 / 上方提示气泡 / 禁用 / 激活)+ 右下角尺寸抓手(按住拖动改宿主窗口大小)与可选实时 `W × H` 尺寸读数;`WithStatusBarGrip/SizeReadout/Height/MinWindowSize/Tooltip`、`SetGrip/SetSizeReadout`、`NewStatusBarSeparator`;中槽按整条居中、右槽条目靠尾, 抓手在最大化态不动作 |
 | ScrollArea | 滚动容器(原生 `LayoutFrame` 载体):内容比容器高时滚动、内容大小按子项自动撑开、滚动条自动显隐;`SetContentFill()` 切"铺满视口 + 面板吃剩余高度"形态 |
 | AspectRatio | 固定宽高比容器:高度 = 宽度 / ratio,宽度变化时自动重算并逐级重排 |
-| Tabs | 标签页(default / line 两变体):行内图标、单标签禁用、value 语义、`BindPanel` 绑面板;支持纵向堆叠与自动换行;键盘 = 整块一个 Tab 站点,←/→/↑/↓ 移动、Home/End 首末、Enter/空格切换 |
+| Tabs | 标签页(default / line 两变体):行内图标、单标签禁用、value 语义、`BindPanel` 绑面板;支持纵向堆叠与自动换行;`WithTabsFitContent()` 让横向标签按内容宽排列(簇贴左、间距 24, line 指示条 = 文字宽, 适合卡片头页签);键盘 = 整块一个 Tab 站点,←/→/↑/↓ 移动、Home/End 首末、Enter/空格切换 |
 | Tooltip | 提示气泡(独立透明弹出窗口,不抢焦点):四方向 + 对齐/间距、显示延迟与跳过延迟、键盘焦点也触发、内容可带快捷键块 |
 | Toast | 通知(窗口内覆盖元素):默认右下角堆叠(两条以上折叠层叠,悬停整组展开),四角与上下居中可选;4 种语义类型 + 动作按钮 + 可选关闭钮,自动关闭、悬停暂停、滑入淡入;`ToastOptions.ID` 相同即原地更新,`Toaster.Update/Close/Get` 按 ID 寻址 |
 | ScreenToast | 屏幕通知:独立置顶小窗,固定在**屏幕**右下角,应用最小化/隐藏也能看到、不抢焦点;卡片绘制与自动关闭与 Toast 同款 |
 | ScreenPopup | 屏幕弹窗:固定在屏幕工作区右下角的**常驻**面板 —— 不是通知(默认不自动关闭、不堆叠),内容任意 xui 控件、高度自撑;默认不抢焦点,`WithScreenPopupFocusable(true)` 改为点击后键盘可用 |
 | Tray | 系统托盘:左键还原/前台化绑定窗口(可覆盖),右键弹 themed Menu,资源图标可直接用 `.syso` 里的 HICON;监听 `TaskbarCreated`,Explorer 重启后自动恢复图标。⚠️ 同一进程只应创建一个托盘图标(xcgui 的托盘 API 是全局状态) |
 | AppWindow | 主窗口封装:圆角阴影 + 自绘标题栏(最小化/最大化/关闭、双击最大化/还原、最大化图标自动切换)+ 主题化底色;`NewAppWindow("标题", 640, 480)` 后往 `Content()` 放内容,`AddCaptionButton` 加标题栏按钮 |
-| Label / Card / Badge / Separator | 静态展示组件:Label 的 `SetWrap` 只换行、`SetAutoWrap` 按宽度自动折行并让高度自撑(窗口缩放 / `SetText` 后重排);Badge 6 变体(含 ghost/link)、行内图标、加载指示器、自定义配色与点击回调,`cx` 传 0 按内容量宽、`SetText` 后自动重量;Card 有 `sm` 尺寸与卡片头(标题 + 说明 + 右上动作区)/ 说明 / 页脚,`card.Image(path)` / `card.ImageData(img)` 放通栏直角图片槽(高度按图片比例随卡宽自适应,在 `ContentStack` 之前创建即在内容上方),借鉴 Ant Design Card 补了形态变体(`WithCardVariant(CardVariantOutlined / CardVariantBorderless / CardVariantInner)`)、悬停浮起(`WithCardHoverable`)、加载骨架占位(`WithCardLoading` / `SetLoading`)、底部等宽操作组(`card.Actions(ui.CardAction{Icon,Text,OnClick,Disabled}...)` + `CardActionBar`)、`ui.NewCardMeta(..., title, description)`(头像槽 + 标题/描述)与通栏网格 `card.Grid()` + `.Cell()`(默认 3 列、格子悬停 Accent 高亮、`SetCols` / `SetHoverable`);页签卡片用 `Card` + `Tabs` 组合;Separator 支持垂直 |
+| Label / Card / Badge / Separator | 静态展示组件:Label 的 `SetWrap` 只换行、`SetAutoWrap` 按宽度自动折行并让高度自撑(窗口缩放 / `SetText` 后重排);Badge 6 变体(含 ghost/link)、行内图标、加载指示器、自定义配色与点击回调,`cx` 传 0 按内容量宽、`SetText` 后自动重量;Card 有 `sm` 尺寸与卡片头(标题 + 说明 + 右上动作区)/ 说明 / 页脚,`card.Image(path)` / `card.ImageData(img)` 放通栏图片槽(高度按图片比例随卡宽自适应、贴卡片外缘一侧圆角跟随卡片, 在 `ContentStack` 之前创建即在内容上方),借鉴 Ant Design Card 补了形态变体(`WithCardVariant(CardVariantOutlined / CardVariantBorderless / CardVariantInner)`)、悬停浮起(`WithCardHoverable`)、加载骨架占位(`WithCardLoading` / `SetLoading`)、底部等宽操作组(`card.Actions(ui.CardAction{Icon,Text,OnClick,Disabled}...)` + `CardActionBar`)、`ui.NewCardMeta(..., title, description)`(头像槽 + 标题/描述)与通栏网格 `card.Grid()` + `.Cell()`(默认 3 列、格子悬停 Accent 高亮、`SetCols` / `SetHoverable`);页签卡片用 `Card` + `Tabs` 组合;Separator 支持垂直 |
 
 交互类组件默认带齐 4 态: 正常 / hover / 按下 / 禁用, 外加键盘焦点环(静态展示与容器类组件没有按下态)。
 

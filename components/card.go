@@ -120,6 +120,10 @@ func NewCard(x, y, cx, cy int32, hParent int, opts ...CardOption) *Card {
 	ele.EnableAutoWrap(false)
 	ele.EnableBkTransparent(true)
 	ele.AddEvent_Paint(c.onPaint)
+	// 描边在 Paint_End 画: 父元素 Paint 先于子元素, 直接画在 onPaint 里会被
+	// 页脚 / 操作组 / 封面图这些满宽子项的填充盖掉, 只剩上面有边框(见 DESIGN 第八节)。
+	ele.EnableEvent_XE_PAINT_END()
+	ele.AddEvent_Paint_End(c.onPaintEnd)
 	xui.AttachWindow(ele.Handle)
 
 	c.buildLoadingBox()
@@ -394,7 +398,7 @@ func (c *Card) FullBleed(cy int32) *widget.LayoutEle {
 	return l
 }
 
-// CardImage 卡片图片槽: 宽铺满卡片、直角, 高度按图片宽高比随卡片宽度自适应。
+// CardImage 卡片图片槽: 宽铺满卡片, 贴卡片上/下外缘的圆角跟随卡片, 高度按图片宽高比随卡片宽度自适应。
 type CardImage struct {
 	*widget.LayoutEle
 	card   *Card
@@ -405,8 +409,9 @@ type CardImage struct {
 }
 
 // Image 在卡片里放一个通栏图片槽(卡片的直接子项, 与 FullBleed 同一条竖排):
-// 宽铺满卡片、**直角**(不做圆角), 高度 = 当前卡宽 × 图片高/宽 —— 卡片变宽变窄时自动跟随。
-// 想要它在内容上方, 就在 ContentStack 之前创建。加载失败返回 nil(不占布局)。
+// 宽铺满卡片, 高度 = 当前卡宽 × 图片高/宽 —— 卡片变宽变窄时自动跟随。
+// 图片位于卡片最上 / 最下外缘时, 该侧的圆角跟随卡片圆角(与 antd Card 封面一致);
+// 夹在中间时该侧保持直角。想要它在内容上方, 就在 ContentStack 之前创建。加载失败返回 nil(不占布局)。
 func (c *Card) Image(path string) *CardImage {
 	if c == nil || path == "" {
 		return nil
@@ -418,7 +423,7 @@ func (c *Card) Image(path string) *CardImage {
 	return c.imageSlot(h, xc.XImage_GetWidth(h), xc.XImage_GetHeight(h))
 }
 
-// ImageData 用已解码的图片创建通栏图片槽(口径同 Image: 直角、宽度铺满、高度按比例)。
+// ImageData 用已解码的图片创建通栏图片槽(口径同 Image: 宽度铺满、外缘圆角跟随卡片、高度按比例)。
 func (c *Card) ImageData(img image.Image) *CardImage {
 	if c == nil || img == nil {
 		return nil
@@ -477,7 +482,22 @@ func (ci *CardImage) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	*pbHandled = true
 	if ci.handle != 0 {
 		rc := p.Rc
-		p.Draw.XDraw_ImageEx(ci.handle, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top)
+		r := xui.Current().RadiusXl()
+		// XDraw_ImageMaskRect 的圆角 RECT 映射: Left=左上, Top=右上, Right=右下, Bottom=左下(探针实测)。
+		round := xc.RECT{}
+		if parent := xc.XWidget_GetParentEle(hEle); parent != 0 {
+			if cardEdgeChild(parent, hEle, false) {
+				round.Left, round.Top = r, r
+			}
+			if cardEdgeChild(parent, hEle, true) {
+				round.Right, round.Bottom = r, r
+			}
+		}
+		if round.Left != 0 || round.Top != 0 || round.Right != 0 || round.Bottom != 0 {
+			p.Draw.ImageMaskRect(ci.handle, &rc, &rc, &round)
+		} else {
+			p.Draw.XDraw_ImageEx(ci.handle, rc.Left, rc.Top, rc.Right-rc.Left, rc.Bottom-rc.Top)
+		}
 	}
 	return 0
 }
@@ -503,7 +523,7 @@ func (ci *CardImage) onSize() {
 	})
 }
 
-// applyHeight 按当前宽度写回固定高度(直角槽只缩放宽, 不裁切)。
+// applyHeight 按当前宽度写回固定高度(通栏槽只缩放宽, 不裁切)。
 func (ci *CardImage) applyHeight() {
 	if ci == nil || ci.handle == 0 || ci.iw <= 0 || ci.ih <= 0 {
 		return
@@ -555,7 +575,7 @@ func (c *Card) fillColor(t *xui.Theme) xui.Color {
 	return t.Card
 }
 
-// paintShell 画卡片壳体: 底色 + borderless 之外的描边; hoverable 悬停时描边加深并画底部内阴影带。
+// paintShell 画卡片底色与 hoverable 的底部内阴影带; 描边另在 onPaintEnd(子元素之后)画。
 //
 // 自绘元素裁剪在自身矩形内(见 DESIGN-PITFALLS 255), 画不出 CSS box-shadow 那样的外投影,
 // 悬停"浮起"用内描边加深 + 底部 3px 内阴影带近似(内阴影带由"整块铺淡黑再盖回卡片底"留下边缘)。
@@ -584,10 +604,27 @@ func (c *Card) paintShell(p *xui.Painter, t *xui.Theme, hv float64) {
 			}
 		}
 	}
-	if c.variant != CardVariantBorderless {
-		ring := xui.Fade(t.Foreground.WithAlpha(26), t.Foreground.WithAlpha(51), hv)
-		p.StrokeRound(&p.Rc, ring, r, 1)
+}
+
+// onPaintEnd 在卡片全部子项绘制完成后画描边(ring-1 foreground/10, hoverable 时过渡到 /20)。
+// 满宽子项(页脚 / 操作组 / 封面图)会铺到卡片边缘, 描边必须画在它们之上, 四边边框才完整。
+func (c *Card) onPaintEnd(hEle int, hDraw int, pbHandled *bool) int {
+	if c.variant == CardVariantBorderless {
+		return 0
 	}
+	p := xui.BeginPaint(hEle, hDraw)
+	if p == nil {
+		return 0
+	}
+	*pbHandled = true
+	t := xui.Current()
+	hv := 0.0
+	if c.hoverable {
+		hv = xui.Hover(hEle, c.hover)
+	}
+	ring := xui.Fade(t.Foreground.WithAlpha(26), t.Foreground.WithAlpha(51), hv)
+	p.StrokeRound(&p.Rc, ring, t.RadiusXl(), 1)
+	return 0
 }
 
 // NewCardTitle 卡片标题。
@@ -902,12 +939,23 @@ func (f *CardFooter) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 	}
 	*pbHandled = true
 	t := xui.Current()
-	// bg-muted/50(半透明底叠在卡片上), 底两角随卡片 rounded-xl
+	// bg-muted/50(半透明底叠在卡片上), 只有贴卡片外缘的那一侧才随 rounded-xl 收角:
+	// 后面还跟着操作组时底边是卡片内部边界, 必须保持直角, 否则页脚与操作组之间会漏出圆弧缺口。
 	bg := t.Muted.ScaleAlpha(0.5)
 	r := t.RadiusXl()
-	// 一次画出"上平下圆"的整块: 先画整块圆角再用方角块补上沿, 会让半透明色在
-	// 交叠区合成两次(顶部一条深一档, 同 dialog.go 的页脚带, 见 DESIGN 第八节)。
-	p.FillRoundCorners(&p.Rc, bg, xui.Corners{BottomRight: r, BottomLeft: r})
+	cc := xui.Corners{}
+	if parent := xc.XWidget_GetParentEle(hEle); parent != 0 {
+		if cardEdgeChild(parent, hEle, false) {
+			cc.TopLeft, cc.TopRight = r, r
+		}
+		if cardEdgeChild(parent, hEle, true) {
+			cc.BottomLeft, cc.BottomRight = r, r
+		}
+	} else {
+		cc.BottomLeft, cc.BottomRight = r, r
+	}
+	// 一次画出整块圆角, 不用"整块 + 方角补丁"拼接(半透明色在交叠区会合成两次)。
+	p.FillRoundCorners(&p.Rc, bg, cc)
 	// border-t
 	p.Line(p.Rc.Left, p.Rc.Top, p.Rc.Right, p.Rc.Top, t.Border, 1)
 	return 0
@@ -940,6 +988,29 @@ func cardDirectChildren(hParent int) []int {
 		}
 	}
 	return out
+}
+
+// cardEdgeChild 判断 hChild 是不是父容器里最上(top=false)/最下(top=true)的可见直接子项。
+// 满宽子项(页脚 / 操作组 / 封面图)的填充要盖住卡片边缘: 只有贴外缘的那一侧才按卡片
+// 圆角收角, 中间夹着的边界保持直角 —— 否则页脚后面再放操作组时, 页脚底部会提前圆角。
+func cardEdgeChild(hParent, hChild int, bottom bool) bool {
+	if hParent == 0 || hChild == 0 {
+		return false
+	}
+	first, last := 0, 0
+	for _, h := range cardDirectChildren(hParent) {
+		if !xc.XC_IsHXCGUI(h, xcc.XC_ELE) || !xc.XWidget_IsShow(h) {
+			continue
+		}
+		if first == 0 {
+			first = h
+		}
+		last = h
+	}
+	if bottom {
+		return last == hChild
+	}
+	return first == hChild
 }
 
 // buildLoadingBox 建内置骨架块(默认隐藏): 标题条 + 三行段落占位, 全部走 Skeleton 的脉冲。
@@ -1547,7 +1618,21 @@ func (b *CardActionBar) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		base = b.card.fillColor(t)
 	}
 	r := t.RadiusXl()
-	p.FillRoundCorners(&p.Rc, base, xui.Corners{BottomLeft: r, BottomRight: r})
+	// 只有贴卡片外缘的那一侧才收角(同 CardFooter): 操作组在页脚之后时上沿是内部边界;
+	// 若操作组上面没有其它子项(只有操作组的卡片), 上沿也是卡片外缘。
+	edgeTop, edgeBottom := false, true
+	if b.card != nil && b.card.LayoutEle != nil {
+		edgeTop = cardEdgeChild(b.card.Handle, hEle, false)
+		edgeBottom = cardEdgeChild(b.card.Handle, hEle, true)
+	}
+	cc := xui.Corners{}
+	if edgeTop {
+		cc.TopLeft, cc.TopRight = r, r
+	}
+	if edgeBottom {
+		cc.BottomLeft, cc.BottomRight = r, r
+	}
+	p.FillRoundCorners(&p.Rc, base, cc)
 
 	n := len(b.actions)
 	if n <= 0 {
@@ -1564,14 +1649,20 @@ func (b *CardActionBar) onPaint(hEle int, hDraw int, pbHandled *bool) int {
 		}
 		l, rr := cardActionCellBounds(i, n, p.Rc.Left, p.W())
 		cell := xc.RECT{Left: l, Top: p.Rc.Top, Right: rr, Bottom: p.Rc.Bottom}
-		cc := xui.Corners{}
-		if i == 0 {
-			cc.BottomLeft = r
+		cellC := xui.Corners{}
+		if edgeBottom && i == 0 {
+			cellC.BottomLeft = r
 		}
-		if i == n-1 {
-			cc.BottomRight = r
+		if edgeBottom && i == n-1 {
+			cellC.BottomRight = r
 		}
-		p.FillRoundCorners(&cell, xui.Fade(base, t.Accent, hvi), cc)
+		if edgeTop && i == 0 {
+			cellC.TopLeft = r
+		}
+		if edgeTop && i == n-1 {
+			cellC.TopRight = r
+		}
+		p.FillRoundCorners(&cell, xui.Fade(base, t.Accent, hvi), cellC)
 	}
 	// 顶边 border-t 与项间竖分隔线
 	p.Line(p.Rc.Left, p.Rc.Top, p.Rc.Right, p.Rc.Top, t.Border, 1)

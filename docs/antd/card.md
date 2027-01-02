@@ -19,7 +19,7 @@ antd Card 值得汲取的是**卡片容器上的交互语义**: 底部等宽操�
 | CARD7 | 加载占位 `loading` | 内容加载中: 卡片主体换成 Skeleton(标题 + 段落四行脉冲), 头部 / 封面 / 操作组照常显示 | 已落地(新增): `WithCardLoading()` / `SetLoading(bool)` / `Loading()`; 加载态隐藏卡片内容子项(内容区 / 页脚 / 通栏块 / 图片), 显示内置骨架块(标题条 40% 宽 + 三行 12 高占位, 末行 60% 宽, 跟着卡片宽度重算; 脉冲走 `Skeleton` 的 `xui.Pulse`, 退出加载即停表); 操作组不隐藏(同 antd actions 在加载态仍渲染); 隐藏子项的布局声明逐个保存并在恢复时写回(防 `Show(false)` 清成 `Layout_Size_Disable`); 构造后继续添加的子项在下一帧自动隐藏 | P0 | 已落地 |
 | CARD8 | `Card.Meta` 头像 + 标题 + 描述 | `avatar` 头像 / 图标、`title` 标题、`description` 描述三栏(头像左、标题与描述右) | 已落地(新增): `NewCardMeta(x, y, cx, hParent, title, description) *CardMeta` + `AvatarSlot()`(按需启用左侧槽位, 宽度自撑, 激活后与文本列间距 12) + `TitleLabel()` / `DescriptionLabel()` + `SetTitle` / `SetDescription` / `Title` / `Description`; 标题 16 前景色、描述 14 弱化色, 文本列 Weight 1 并在尺寸变化时把子标签锁成实测宽(防 DESIGN 8.101 塌成 0 宽); 任意 avatar 节点由调用方建在 `AvatarSlot()` 里(常用 `Avatar` / 图标) | P1 | 已落地 |
 | CARD9 | `Card.Grid` 网格内嵌卡片 | 卡片内容区按网格排布的格子(默认 33.33% 宽 = 三列, 每格内边距 24), 悬停浮起; 有 Grid 时卡片内容区不留内边距 | 已落地(新增): `Card.Grid() *CardGrid`(卡片直接子项通栏容器, 横向自动换行, `SetCols(n)` / `Cols()` 默认 3 列) + `CardGrid.Cell(hoverable ...bool) *CardGridCell`(每格等宽 = 容器宽 / 列数整数除, 宽度变化重新分列并逐级重排); 格子内边距 = 卡片 spacing(default 16 / sm 12, 随 `SetSpacing` 同步), 内部竖排可放任意控件; 格子悬停高亮: `Accent` 底淡入(内缩 2、`RadiusLg`), `hoverable=false` 关闭; 悬停跟踪用窗口级 `MouseMove` | P1 | 已落地 |
-| CARD10 | 页签卡片 `tabList` / `activeTabKey` / `defaultActiveTabKey` / `onTabChange` / `tabProps` / `tabBarExtraContent` | 卡片头部下方内建 Tabs: 标题列表、受控 / 默认激活 key、切换回调、标签栏附加内容、透传 Tabs 属性 | 组合承担(不内建): 页签栏直接用现有 `Tabs` 放进卡片内容区(`TabsDefault` 胶囊或 `TabsLine` 下划线)或 `FullBleed` 通栏块, 面板 `BindPanel` 显隐与 `Card.Header` / `Card.ActionStack` 组合; 不设内建 `tabList` / `activeTabKey` 开关(本库卡头是 `ContentStack` 里的组合, 与 antd 内建 head 结构不同, 内建会冲突); `tabBarExtraContent` 由外层 `HStack` 放左右附加内容承担(同 Tabs 台账 TAB8) | P1 | 组合承担 |
+| CARD10 | 页签卡片 `tabList` / `activeTabKey` / `defaultActiveTabKey` / `onTabChange` / `tabProps` / `tabBarExtraContent` | 卡片头部下方内建 Tabs: 标题列表、受控 / 默认激活 key、切换回调、标签栏附加内容、透传 Tabs 属性 | 组合承担(不内建): 页签栏直接用现有 `Tabs` 放进卡片: 卡片头样式用通栏头行(高 44、左右内距 = 卡片 spacing、底边 1px `Border`)+ `TabsLine` + `WithTabsFitContent()`(标签按内容宽排列、簇贴左、间距 24, 指示条 = 文字宽, 不再被等分拉长)+ 右侧额外操作(如 `ButtonLink` 「更多」), 内容面板 `BindPanel` 放下方内容区; 也可用 `TabsDefault` 胶囊放进内容区; 不设内建 `tabList` / `activeTabKey` 开关(本库卡头是 `ContentStack` 里的组合, 与 antd 内建 head 结构不同, 内建会冲突); `tabBarExtraContent` 由头行的右侧槽承担(同 Tabs 台账 TAB8); antd 的蓝色下划线 / 卡片式页签外观不搬, 指示条按 shadcn `foreground` | P1 | 组合承担 |
 | CARD11 | 样式钩子与语义结构 | `classNames` / `styles`(root / header / title / extra / cover / body / actions, 支持对象或函数)、Semantic DOM、`prefixCls`、`rootClassName`、废弃的 `headStyle` / `bodyStyle` | 不做: 外观走主题令牌与固定结构, 无组件级样式钩子; 部件语义通过 Go 类型与容器访问器表达(`TitleStack` / `ActionStack` / `ContentStack` / `Footer` / `FullBleed` / `AvatarSlot` 等) | P2 | 不做 |
 | CARD12 | React / DOM 写法与旧别名 | `size="default"` 旧别名(→ `medium`)、`bordered` 旧 bool、`type="inner"` 独立开关、`tabList[].tab` 旧字段、`onTabChange(key)` 事件对象、`id` / `style` / `className` | 不做: `size` 只收 `CardSizeDefault / CardSizeSm`; `bordered` 用 `WithCardVariant` 表达; `inner` 合并进 `CardVariantInner`; 无事件对象与 DOM 属性; 页签切换用 `Tabs.OnChange` / `OnValueChange` | P2 | 不做 |
 
@@ -42,7 +42,7 @@ shadcn 的 `card.tsx` 只有卡片壳 + 卡头 / 标题 / 说明 / 动作 / 内�
  ┌──────────────────────────────┐  Card: bg-card rounded-xl ring-1 foreground/10
  │ 标题(title)            ⋯ (extra) │  CardHeader: TitleStack + ActionStack
  │ 说明(description)           │
- ├──────────────────────────────┤  FullBleed / Card.Image: 通栏封面(直角)
+ ├──────────────────────────────┤  FullBleed / Card.Image: 通栏封面(贴外缘一侧圆角跟随卡片)
  │ 内容(body)                    │  ContentStack: padding 16(12)
  │  ┌─────────┬─────────┬─────┐ │  Card.Grid: 通栏换行, 每格宽 = 卡宽/列数
  │  │ 格 1     │ 格 2     │ 格3 │ │  CardGridCell: 内距 16, 悬停 Accent 底
@@ -57,7 +57,8 @@ shadcn 的 `card.tsx` 只有卡片壳 + 卡头 / 标题 / 说明 / 动作 / 内�
 
 | 部位 | 规格 |
 |---|---|
-| 卡片壳 | `bg-card`(inner = `Card` 与 `Muted` 对半实色) + `rounded-xl`(`RadiusXl`) + `ring-1 foreground/10`(borderless 无描边); hoverable 悬停描边过渡到 `foreground/20` + 底部 3px 内阴影带(黑 7%) |
+| 卡片壳 | `bg-card`(inner = `Card` 与 `Muted` 对半实色) + `rounded-xl`(`RadiusXl`) + `ring-1 foreground/10`(borderless 无描边); 描边在 `Paint_End`(子元素之后)绘制, 满宽子项不会盖掉四边边框; hoverable 悬停描边过渡到 `foreground/20` + 底部 3px 内阴影带(黑 7%) |
+| 满宽子项外缘 | 页脚 / 操作组 / `Card.Image` 覆盖到卡片边缘时, 只有贴卡片最上 / 最下外缘的一侧才随 `RadiusXl` 收角(中间夹着的边界保持直角); 封面图用 `XDraw_ImageMaskRect` 裁外缘圆角(圆角矩形映射: Left=左上, Top=右上, Right=右下, Bottom=左下, 探针实测) |
 | 卡片头 | 已有规格: 左列 Weight 1 竖排(标题 16 / sm 14 + 说明 14 muted), 右列动作贴右上、顶端对齐; 宽 < 300 动作列换到标题下方 |
 | 底部操作组 | 高 44, 宽铺满; 上边框 1px `Border`; 等宽分格(宽 = 格宽 / 项数, 末格收齐右边缘), 项间居中竖线 1px `Border`(上下留 12); 图标 16 + 间距 6 + 文本 14, 居中排布; 默认 `MutedForeground`, 悬停过渡到 `Foreground` 且格底 `Accent` 淡入(首格左圆角 / 末格右圆角随卡片 `RadiusXl`); 禁用项文字与卡片底预混 50%、不响应; 按下项不位移(仅悬停/按下态保持) |
 | 加载骨架块 | 独立布局项(左右 `padding` = 卡片 spacing, 上下外边距 = spacing, 与内容区同口径), 垂直间距 8; 标题条高 18(宽 = 内容宽 × 40%, 下限 48), 三行高 12(前两行铺满, 末行 × 60%, 下限 48); 宽度变化 / `SetSpacing` 后重算; 颜色按 `Skeleton` 默认放在 `Card` 上(`Muted` 与 `Card` 混色); 退出加载即 `SetPulse(false)` 停表 |
@@ -134,11 +135,12 @@ func (cell *CardGridCell) Hoverable() bool
 
 ### 21.6 交互与键盘
 
-- **形态**: `SetVariant` 只改绘制(底色 / 描边), 不重排; `CardVariantInner` 的底色 = `Card.Mix(Muted, 0.5)`(实色, 避免半透明叠画在子元素重绘时二次合成); `borderless` 只去掉描边, 底色仍是 `Card`。
+- **形态与绘制顺序**: `SetVariant` 只改绘制(底色 / 描边), 不重排; `CardVariantInner` 的底色 = `Card.Mix(Muted, 0.5)`(实色, 避免半透明叠画在子元素重绘时二次合成); `borderless` 只去掉描边, 底色仍是 `Card`。卡片底色在 `Paint` 画、描边在 `Paint_End` 画(满宽的页脚 / 操作组 / 封面不会盖住边框); 页脚与操作组的填充只在它们是卡片最上 / 最下可见直接子项时按 `RadiusXl` 收对应角, `Card.Image` 位于外缘时用 `ImageMaskRect` 裁圆角。
 - **悬停**: `WithCardHoverable` / `SetHoverable(true)` 后挂窗口级 `MouseMove` + `MouseLeave`: 指针在卡片矩形内且祖先可见即悬停, 进入 / 移出各重绘一次, 过渡值由 `xui.Hover(hEle, hover)` 驱动(描边颜色与内阴影带一起淡入淡出); 指针在子元素上仍保持悬停, `ScrollArea` 内也生效; 关闭 `SetHoverable(false)` 立即复位并移除监听; 元素销毁时按回调 ID 从窗口反注册。
 - **加载**: `SetLoading(true)` 立即隐藏卡片全部直接子项(内容区 / 页脚 / 通栏块 / 图片等, 操作组除外), 记住每个子项的布局项宽高声明与元素矩形, 显示骨架块并开启脉冲; 加载期间新加的直接子项在下一帧 `Paint` 时发现可见就排队隐藏(避免构造时 `WithCardLoading()` 后再塞内容漏出来); `SetLoading(false)` 隐藏骨架块、停脉冲、逐个 `Show(true)` 并写回保存的布局声明, 逐级重排; 重复 `SetLoading(true)` 只补隐藏新子项; `WithCardLoading()` 初始加载态走同一条路径。
 - **操作组**: 点击 = 按下与抬起落在同一格(同按钮 / 分页口径): `LButtonDown` 记按下格并进入按下态, `LButtonUp` 命中同格且未禁用才触发; `MouseMove` 更新悬停格(`xui.HoverItem` 过渡), `MouseLeave` 清悬停与按下; 触发顺序: 该格 `CardAction.OnClick` → 操作栏 `OnAction(index)`; 禁用项不进入命中也不触发; 程序化 `SetActions` / `SetDisabled` 不回调; `SetActions` 后重新等分; 操作栏本身不聚焦、不接键盘(见 21.3)。
 - **Meta**: 标题 / 描述文本变化由 `Label.SetText` 自撑高度, `SetTitle` / `SetDescription` 同步重排; 头像槽首次 `AvatarSlot()` 才启用并补右间距; 文本列宽度变化时 `AfterFunc` 下一轮把标题 / 描述锁成实测 `Fixed` 宽并重排。
+- **页签组合**: 卡片头页签用 `NewTabs(..., WithTabsVariant(TabsLine), WithTabsFitContent())`: 标签宽 = 文字宽(+ 图标 / 关闭钮), 簇贴左、间距 24, 列表总宽随标签内容收缩并声明 `Fixed` 宽(增删标签 / 改文字后重算并通知祖先重排), line 指示条宽度 = 当前标签宽(即文字宽); 放 `demoCardTabHead` 那类通栏头行里, 右侧无限宽槽把额外操作顶到右边。
 - **Grid**: 容器宽度变化(`AddEvent_Size`)排队到下一轮消息重新计算格宽(`容器宽 / 列数`, 整数除, 余数最多 `列数-1` px 留在右侧), 写回每个格子的 `SetWidth` 与布局项 `Fixed` 宽, 再 `reflowAfterResize` 逐级通知祖先(格子换行导致容器高度变化时卡片 Auto 高跟着变); `SetCols` / `Cell` 立即排队重算; 格子悬停用窗口级 `MouseMove` 判定(同卡片), 关闭 `SetHoverable(false)` 停监听; 格子无点击语义。
 - **间距同步**: `SetSpacing` 同时更新骨架块的左右 padding / 上下外边距并让骨架条重新量宽, 以及所有 Grid 格子的四边内边距, 然后重排。
 - **主题**: 所有颜色在 `Paint` 里从 `xui.Current()` 实时取; 悬停 / 聚焦过渡只用运行时 `xui.Hover` / `HoverItem`, 不缓存颜色、不起自建定时器。

@@ -121,6 +121,37 @@ func TestTabsOnTabClick(t *testing.T) {
 	}
 }
 
+// TestTabsFitLayout 固定按内容宽排列的几何: 标签宽 = 内容宽、簇贴左、间距 24、总宽随内容收缩.
+func TestTabsFitLayout(t *testing.T) {
+	rects, _, has, h, total := tabsFitLayout([]int32{28, 28}, tabsFitGap, tabsPad, false)
+	if has || len(rects) != 2 || h != tabsH {
+		t.Fatalf("fit 布局 = len %d hasAdd %v h %d", len(rects), has, h)
+	}
+	// pad 3 + 28 + gap 24 + 28 + pad 3 = 86
+	if total != 86 || rects[0].x != tabsPad || rects[0].w != 28 ||
+		rects[1].x != tabsPad+28+tabsFitGap || rects[1].w != 28 {
+		t.Fatalf("fit 布局 = total %d rects %+v", total, rects)
+	}
+	// + 钮跟在标签簇之后: 3 + 28 + 24 + 28 + tabsAddGap + 24 + 3
+	rects2, add2, has2, _, total2 := tabsFitLayout([]int32{28, 28}, tabsFitGap, tabsPad, true)
+	if !has2 || len(rects2) != 2 || add2.w != tabsAddSize || total2 != 3+28+24+28+tabsAddGap+tabsAddSize+3 {
+		t.Fatalf("fit + 钮布局 = total %d add %+v", total2, add2)
+	}
+	if add2.x != rects2[1].x+rects2[1].w+tabsAddGap {
+		t.Fatalf("+ 钮 x = %d, want %d", add2.x, rects2[1].x+rects2[1].w+tabsAddGap)
+	}
+	// 空列表仍保留最小宽度 = tabsH
+	_, _, _, _, total3 := tabsFitLayout(nil, tabsFitGap, tabsPad, false)
+	if total3 != tabsH {
+		t.Fatalf("空 fit 总宽 = %d, want %d", total3, tabsH)
+	}
+	// 单项宽小于 1 时钳到 1, 不产生零宽按钮
+	r4, _, _, _, _ := tabsFitLayout([]int32{0, -5}, tabsFitGap, tabsPad, false)
+	if r4[0].w != 1 || r4[1].w != 1 {
+		t.Fatalf("非法宽度未钳制: %+v", r4)
+	}
+}
+
 // TestTabsLayoutAddable 固定 + 钮的几何排布: 横向贴右缘等分剩余宽 / 纵向占末行 / 换行末行有空位就放, 否则另起一行.
 func TestTabsLayoutAddable(t *testing.T) {
 	// 横向 240 宽, 3 标签 + 新增钮: 标签均分 206 => 68 宽, + 贴右缘 24×24 垂直居中

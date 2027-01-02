@@ -313,20 +313,43 @@ func buildAntdCardDemo(parent int) {
 	}
 
 	// ---- Card + Tabs 组合(页签卡片不内建 tabList, 由现有 Tabs 承担) ----
-	xui.ItemFill(hint(v.Handle, "页签卡片: Card + Tabs 组合(不内建 tabList)"))
+	xui.ItemFill(hint(v.Handle, "页签卡片: 通栏页签头(TabsLine + 底边框 + 右侧额外操作) + 内容区"))
 	tCard := ui.NewCard(0, 0, 0, 0, v.Handle)
 	xui.ItemFill(tCard)
 	tCard.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	tabHead := demoCardTabHead(tCard.Handle, tCard.Spacing())
+	tabs := ui.NewTabs(0, 0, 0, tabHead.Handle, []string{"概览", "详情"},
+		ui.WithTabsVariant(ui.TabsLine), ui.WithTabsFitContent())
+	sp := widget.NewLayoutEle(0, 0, 0, 0, tabHead.Handle)
+	sp.EnableBkTransparent(true)
+	sp.LayoutItem_SetWidth(xcc.Layout_Size_Weight, 1)
+	sp.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	ui.NewButton(0, 0, 0, 0, "更多", tabHead.Handle, ui.WithVariant(ui.ButtonLink), ui.WithSize(ui.ButtonSizeSm))
 	tcs := tCard.ContentStack(8)
-	tabs := ui.NewTabs(0, 0, 0, tcs.Handle, []string{"概览", "详情"})
-	xui.ItemFill(tabs)
-	tabs.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 32)
 	p0 := ui.NewLabel(0, 0, 0, 24, "概览内容: 卡片 + Tabs 组合, 面板由 BindPanel 显隐", tcs.Handle).SetMuted()
 	xui.ItemFill(p0)
 	p1 := ui.NewLabel(0, 0, 0, 24, "详情内容: 第二页", tcs.Handle).SetMuted()
 	xui.ItemFill(p1)
 	tabs.BindPanel(0, p0.Handle)
 	tabs.BindPanel(1, p1.Handle)
+}
+
+// demoCardTabHead 建卡片通栏页签头: 高 44、左右内距 = 卡片 spacing、底边 1px Border, 放线型页签与额外操作。
+func demoCardTabHead(parent int, pad int32) *widget.LayoutEle {
+	h := xui.HStack(parent, 44, 8)
+	h.SetPadding(pad, 0, pad, 0)
+	h.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		t := xui.Current()
+		p.Line(p.Rc.Left, p.Rc.Bottom-1, p.Rc.Right, p.Rc.Bottom-1, t.Border, 1)
+		return 0
+	})
+	xui.AttachWindow(h.Handle)
+	return h
 }
 
 // buildCarouselCard 建一张轮播演示卡: 整页滑动 + 循环 + 指示点。

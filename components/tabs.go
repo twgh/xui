@@ -102,6 +102,7 @@ type Tabs struct {
 	manual   bool
 	vertical bool
 	wrap     bool
+	fit      bool  // 横向按内容宽排列标签簇(贴左), 列表宽随内容收缩(卡片头线型页签用)
 	baseW    int32 // 构造时列表宽(非换行模式下标签等分按它算, 不随元素拉伸重排)
 
 	closable   bool
@@ -181,6 +182,13 @@ func WithTabsValues(values ...string) TabsOption {
 // 纵向标签忽略该选项。
 func WithTabsWrap() TabsOption { return func(t *Tabs) { t.wrap = true } }
 
+// WithTabsFitContent 让横向标签按内容宽度排列(标签簇贴左, 列表宽随内容自动收缩, 标签间距 24).
+//
+// 用于卡片头 / 菜单式线型页签: 标签宽 = 文字(+ 可选行内图标 / 关闭钮)宽, line 变体的
+// 指示条也恰好同宽(默认等分铺满时下划线与标签同宽, 文字短时会显得过长)。
+// 纵向 / WithTabsWrap 模式下忽略该选项; 增删标签或改文字后列表宽度自动重算并通知祖先重排。
+func WithTabsFitContent() TabsOption { return func(t *Tabs) { t.fit = true } }
+
 // WithTabsClosable 让所有标签默认显示关闭钮(对应 antd editable-card 的 closable 默认开);
 // 传 false 关闭。单标签可用 TabsItem.Closable 单独覆盖(true 强制显示 / false 强制隐藏)。
 // 点关闭钮只移除该标签不切换选中; 关当前项自动回退相邻项(右优先, 末尾回退左)。
@@ -217,6 +225,10 @@ func NewTabsItems(x, y, cx int32, hParent int, items []TabsItem, opts ...TabsOpt
 	tb := &Tabs{items: append([]TabsItem(nil), items...), active: 0, focus: 0, hoverClose: -1}
 	for _, o := range opts { // 先应用配置: 取向决定列表尺寸
 		o(tb)
+	}
+	// 按内容宽排列: 初始宽度取标签簇总宽(含 + 钮), 后面布局按内容重算。
+	if tb.fit && !tb.vertical && !tb.wrap {
+		_, _, _, _, cx = tabsFitLayout(tb.fitWidths(xui.Current()), tabsFitGap, tabsPad, tb.addable)
 	}
 	for _, i := range tb.disabled {
 		if i >= 0 && i < int32(len(tb.items)) {
@@ -885,6 +897,78 @@ type tabsSlot struct {
 
 // tabsLayout 计算列表内标签与 + 钮的矩形以及列表总高。
 // w = 列表宽; n = 标签数; gap = 标签间距; addable 时在末尾安排 24×24 的 + 钮; wrap 仅对横向生效。
+// tabsFitGap 是按内容宽排列(WithTabsFitContent)时相邻标签的间距(逻辑像素):
+// 标签本身无左右内边距, 下划线宽度 = 文字宽, 靠间距区分标签(对齐 antd 横向菜单页签的观感)。
+const tabsFitGap int32 = 24
+
+// tabsFitLayout 按各标签的内容宽度从左往右排列(标签簇贴左), 并给出列表需要的总宽。
+// 与 tabsLayout 的等分铺满不同: 标签宽 = 内容宽, 指示条因此只覆盖文字。
+func tabsFitLayout(widths []int32, gap, pad int32, addable bool) (rects []tabsSlot, add tabsSlot, hasAdd bool, height, total int32) {
+	n := len(widths)
+	height = tabsH
+	x := pad
+	rects = make([]tabsSlot, n)
+	for i, w := range widths {
+		if w < 1 {
+			w = 1
+		}
+		if i > 0 {
+			x += gap
+		}
+		rects[i] = tabsSlot{x: x, y: tabsPad, w: w, h: tabsH - tabsPad*2}
+		x += w
+	}
+	if addable {
+		ax := x
+		if n > 0 {
+			ax += tabsAddGap
+		}
+		add = tabsSlot{x: ax, y: (tabsH - tabsAddSize) / 2, w: tabsAddSize, h: tabsAddSize}
+		hasAdd = true
+		x = ax + tabsAddSize
+	}
+	total = x + pad
+	if total < tabsH {
+		total = tabsH
+	}
+	return
+}
+
+// fitWidths 量出每个标签的内容宽度(文字 + 可选行内图标 + 可选关闭钮), 供按内容宽排列使用。
+func (t *Tabs) fitWidths(th *xui.Theme) []int32 {
+	out := make([]int32, len(t.items))
+	if len(t.items) == 0 {
+		return out
+	}
+	fontH := 0
+	if th != nil {
+		fontH = xui.FontHandle(xui.FontSpec{Family: th.FontDefault.Family, Size: th.FontDefault.Size})
+	}
+	for i, it := range t.items {
+		var w int32
+		if it.Text != "" && fontH != 0 {
+			w = xui.TextWidth(it.Text, fontH)
+		}
+		if it.Icon != "" {
+			if w > 0 {
+				w += tabsIconGap
+			}
+			w += tabsIcon
+		}
+		if t.itemClosable(i) {
+			if w > 0 {
+				w += 4
+			}
+			w += tabsCloseInset + tabsCloseHit
+		}
+		if w < 1 {
+			w = 1
+		}
+		out[i] = w
+	}
+	return out
+}
+
 func tabsLayout(w int32, n int, gap int32, vertical, wrap, addable bool) (rects []tabsSlot, add tabsSlot, hasAdd bool, height int32) {
 	if w <= 0 {
 		w = tabsVTabH * 8
@@ -992,13 +1076,32 @@ func (t *Tabs) layoutTabs(reflow bool) {
 	if t == nil || t.Element == nil {
 		return
 	}
+	var rects []tabsSlot
+	var add tabsSlot
+	var hasAdd bool
+	var h int32
 	w := t.baseW
-	if t.wrap && !t.vertical {
-		if gw := t.GetWidth(); gw > 0 {
-			w = gw
+	widthChanged := false
+	if t.fit && !t.vertical && !t.wrap {
+		var total int32
+		rects, add, hasAdd, h, total = tabsFitLayout(t.fitWidths(xui.Current()), tabsFitGap, tabsPad, t.addable)
+		if total < 1 {
+			total = 1
 		}
+		if t.GetWidth() != total {
+			t.SetWidth(total)
+			widthChanged = true
+		}
+		t.LayoutItem_SetWidth(xcc.Layout_Size_Fixed, total)
+		t.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, h)
+	} else {
+		if t.wrap && !t.vertical {
+			if gw := t.GetWidth(); gw > 0 {
+				w = gw
+			}
+		}
+		rects, add, hasAdd, h = tabsLayout(w, len(t.items), t.tabGap(), t.vertical, t.wrap, t.addable)
 	}
-	rects, add, hasAdd, h := tabsLayout(w, len(t.items), t.tabGap(), t.vertical, t.wrap, t.addable)
 	for i, r := range rects {
 		if btn := t.tabButtonAt(int32(i)); btn != nil {
 			btn.SetRectEx(r.x, r.y, r.w, r.h, false, xcc.AdjustLayout_No)
@@ -1015,12 +1118,14 @@ func (t *Tabs) layoutTabs(reflow bool) {
 	if t.wrap && !t.vertical && reflow {
 		t.lastWrapW = w
 	}
+	heightChanged := false
 	if t.GetHeight() != h {
 		t.SetHeight(h)
 		t.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, h)
-		if reflow {
-			t.reflowAncestors()
-		}
+		heightChanged = true
+	}
+	if reflow && (heightChanged || widthChanged) {
+		t.reflowAncestors()
 	}
 }
 

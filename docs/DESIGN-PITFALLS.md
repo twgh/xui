@@ -1900,3 +1900,9 @@ hover 背景底边正好贴住弹层底边、滚轮还能再滚一下。
      - **修法**: 记录并设零: 隐藏时先保存布局项宽高声明 / 外边距 / 元素矩形, `Show(false)` 之后把布局项宽高改成 Fixed 0 + 四边外边距 0; 恢复时 `Show(true)` 并逐个写回元素矩形、布局声明、外边距, 再调 `reflowAfterResize(c.Handle, old)` 通知祖先重排; 加载态下 `Paint` 里发现还有可见的内容子项就 `AfterFunc` 下一轮补隐藏(操作组按 antd 语义保留), 另用 `SetPulse(false)` 在退出加载时停掉骨架脉冲定时器; `WithCardLoading()` 初始加载态走同一条路径。
      - **实测**: demo 基础3「预加载的卡片」用 `WithCardLoading()` 构造后再加标题 / 页脚 / 操作组: 修复前加载态卡片下方空出一整块原内容高度, 修复后只剩骨架块 + 操作组; 点「切换加载态」往返 5 次以上, 内容区 / 页脚 / 卡片高度与原布局一致, 无残影; 亮 / 暗主题正常。
 
+257. **满宽子项会盖掉父 `Paint` 里画的描边; 多子项贴边圆角要按"是否处于最上/最下可见子项"判定; `ImageMaskRect` 的圆角 RECT 顺序**(`card.go` 的 `onPaintEnd` / `cardEdgeChild` / `CardFooter.onPaint` / `CardActionBar.onPaint` / `CardImage.onPaint`):
+     - **现象**: 卡片底部操作组 / 页脚区域只有上方一条分隔线, 左右与底部边框都没了, 看起来像一块游离在卡片外的按钮区; 页脚后面再接操作组时页脚填充提前圆角, 与卡片底部边框裁成两个形状; 通栏封面图四角是直角, 盖过卡片圆角与描边。
+     - **根因**: ① 父元素 `Paint` 先于子元素执行(见 255), 描边若画在 `Paint` 里, 任何铺满卡片边缘的子项(页脚填充 / 操作组底 / 封面图)都会把描边盖掉, 只剩没被盖住的顶部可见; ② 每个满宽子项各自固定按"下两角圆角"绘制, 但页脚后面还有操作组时页脚底边只是卡片内部边界, 不该圆角; ③ `XDraw_ImageMaskRect(hImageFrame, pRect, pRcMask, pRcRoundAngle)` 的圆角 RECT 字段映射不是按 `RECT` 名字: 探针实测 `Left=左上, Top=右上, Right=右下, Bottom=左下`(只置 Left 只圆左上、只置 Right 只圆右下)。
+     - **修法**: 卡片底色 / 悬停内阴影仍在 `Paint`, 描边挪到 `Paint_End`(`EnableEvent_XE_PAINT_END` + `AddEvent_Paint_End`), 画在所有子项之上; 页脚 / 操作组通过 `cardEdgeChild(父容器, 子项, bottom)` 查找最上 / 最下可见直接子项, 只有贴外缘的那一侧才用 `RadiusXl` 收角, 中间夹着的边界保持直角(操作组悬停格子的四角同样按此规则); `Card.Image` 用 `ImageMaskRect` 按 `Left=TL, Top=TR, Right=BR, Bottom=BL` 裁外缘圆角, 不在外缘时走原 `XDraw_ImageEx`。
+     - **实测**: demo 基础3 亮 / 暗主题: 操作组卡与「预加载的卡片」恢复态四边边框完整、页脚与操作组交界为直线、操作组底部圆角与卡片吻合; `Function Card` 封面顶部两角随卡片圆角且描边压在图上; 探针六种圆角 RECT 组合(全 20 / 单字段 20 / 全 0)逐角核对映射; `go test ./...` / `go vet ./...` / `go build ./...` 全绿。
+
