@@ -6,7 +6,7 @@
 
 antd Tabs 的价值在**平级内容分区的标签栏语义**: 受控 `activeKey` / `defaultActiveKey` / `onChange`、单项禁用、标签图标、标签栏左右附加内容、纵向位置、可关闭 / 可新增的编辑式页签(`editable-card` + `onEdit`)、溢出容纳与滚动回调、面板显隐 / 销毁语义, 以及 roving focus 键盘导航。视觉全部不搬(蓝色 `#1677ff` 指示条、选中蓝字、卡片式页签、48/40/32 三档高度、32px 标签间距、40 高卡片头), 换成 shadcn `tabs` 的 default / line 两变体与现有几何。
 
-本库已有 `tabs`(`tabs.go`, 列表 Element + 每标签一个 Button, 全部自绘)已覆盖大部分核心语义: default / line 两变体、横向与纵向堆叠、`WithTabsWrap` 换行、行内前置图标、单标签禁用与选中项禁用自动回退、index 与字符串值双模型(`Active` / `ActiveValue`)、可否决切换(`OnValueChangeVeto`)、无选中态 `-1`(对应 `value=null`)、`BindPanel` 面板显隐、整块列表一个 Tab 站点 + `←/→/↑/↓` / `Home/End` / `Enter·Space`(automatic / manual)、focus-visible 环、line 变体指示条 150ms 滑动。
+本库已有 `tabs`(`tabs.go`, 列表 Element + 每标签一个 Button, 全部自绘)已覆盖大部分核心语义: default / line 两变体、横向与纵向堆叠、`WithTabsWrap` 换行、行内前置图标、单标签禁用与选中项禁用自动回退、index 与字符串值双模型(`Active` / `ActiveValue`)、可否决切换(`OnValueChangeVeto`)、无选中态 `-1`(对应 `value=null`)、`BindPanel` 面板显隐、整块列表一个 Tab 站点 + `←/→/↑/↓` / `Home/End` / `Enter·Space`(automatic / manual)、focus-visible 环、line 变体指示条 300ms 滑动、default 变体选中态 150ms 淡入淡出。
 
 缺口与待办: ① **点击回调**已补齐(批次 B) —— `OnTabClick(func(index))` 每次点击可用标签都回调(含重复点击当前项), 禁用项 / 程序化 `SetActive` 不触发, 点击同时切换时先回调它再触发 `OnChange` / `OnValueChange`; ② **可关闭 / 可新增页签**已补齐(批次 C) —— `WithTabsClosable` + `TabsItem.Closable *bool`(nil 跟随组级), 标签内末端 20×20 命中区画固定 lucide `x`, `OnTabClose(func(index) bool)` 可否决, `RemoveTab(index)` 程序化移除; `WithTabsAddable` 在列表末尾放 24×24 幽灵 `+` 钮(固定 lucide `plus`, 独立原生 Button 作 Tab 站点, 点击 / Enter / 空格触发 `OnTabAdd`), `AddTab(item, value...)` / `SetItems(items)` 动态增删; 关当前项回退右邻(末尾回退左), 允许关空(`Active()=-1`, `+` 钮仍在); 增删后等宽重算、纵向 / 换行高度同步、`values` 与 `BindPanel` 绑定前移; ③ 附加内容由外层流式布局行组合承担; 溢出容纳已用 `WithTabsWrap` 换行覆盖(不做滑动条与折叠菜单); ④ 卡片式外观、尺寸档、`indicator` 自定义宽度 / 对齐、`bottom` / `right` 位置、`renderTabBar` / 吸顶、自定义节点图标 / 标签、拖拽排序归 11.3 不做。结论: **不新增组件**, 补在现有 `tabs.go`; 批次 A / B / C 全部落地。
 
@@ -18,7 +18,7 @@ antd Tabs 的价值在**平级内容分区的标签栏语义**: 受控 `activeKe
 | TAB2 | 单标签禁用 `disabled` | `TabItemType.disabled` 禁用某一项, 点击 / 键盘都不响应 | 已落地: `TabsItem.Disabled` / `WithTabsDisabledAt(indexes...)` / `SetDisabled(i, bool)` / `Disabled(i)`; 禁用项不响应点击、方向键跳过、文字与图标按宿主 50% 预混; 选中项被禁用自动回退最近可用标签(全禁用则清空选中 `-1`), 程序化 `SetActive` 仍可选中禁用项 | P0 | 已落地 |
 | TAB3 | 标签图标 `icon` | `TabItemType.icon`(5.12) 与 `label` 并列显示在标签头 | 已落地: `TabsItem.Icon`(lucide path 或整段 SVG, 行内前置 16px + gap 6, 有图标时左内边距 4) + `SetIcon(i, path)`; 任意 ReactNode 图标不搬 | P1 | 已落地 |
 | TAB4 | 标签居中 `centered` | 标签簇在标签栏内居中展示(默认左对齐成簇) | 不单开选项: 标签始终等宽铺满列表、文字在各自标签内居中(shadcn `flex-1 justify-center`), 没有"左对齐标签簇"形态; 想要标签簇整体居中, 给列表定宽后由外层布局居中即可 | P2 | 不做 |
-| TAB5 | 指示条自定义 `indicator` | `{ size?: number \| (origin: number) => number; align: 'start' \| 'center' \| 'end' }`(5.13) 自定义指示条宽度与对齐 | 不搬: line 变体指示条已有(横向 2px 下划线贴当前行底边 / 纵向 2px 竖条贴标签右侧, 整标签宽, 切换 150ms 滑动), 宽度与对齐按 shadcn `inset-x-0` 固定几何, 不开放 `size` / `align` 旋钮 | P2 | 不做 |
+| TAB5 | 指示条自定义 `indicator` | `{ size?: number \| (origin: number) => number; align: 'start' \| 'center' \| 'end' }`(5.13) 自定义指示条宽度与对齐 | 不搬: line 变体指示条已有(横向 2px 下划线贴当前行底边 / 纵向 2px 竖条贴标签右侧, 整标签宽, 切换 300ms 滑动), 宽度与对齐按 shadcn `inset-x-0` 固定几何, 不开放 `size` / `align` 旋钮 | P2 | 不做 |
 | TAB6 | 滑动容纳更多标签(「滑动」demo) | 30 个标签时标签栏可左右 / 上下滑动容纳更多标签; FAQ: 依赖 flex 布局给明确宽度 | 以换行替代: `WithTabsWrap()`(本库扩展)在可用宽装不下时按最小标签宽 72 计算最少行数并把标签数均衡到各行, 每行等宽左对齐、行距 4; 尺寸事件节流到下一轮 UI 循环再重排, 行数变化同步元素与布局项高度并逐级通知祖先重排; 不提供滚动条 / 拖动滑动 | P1 | 已落地 |
 | TAB7 | 滚动回调 `onTabScroll` | 标签栏滚动时回调 `{ direction: 'left' \| 'right' \| 'top' \| 'bottom' }`(4.3) | 不做: 溢出用 `WithTabsWrap` 换行(TAB6), 无横向 / 纵向滚动形态, 不设滚动方向事件 | P2 | 不做 |
 | TAB8 | 标签栏附加内容 `tabBarExtraContent` | 标签栏左右额外元素: `ReactNode \| { left, right }` | 组合承担(不内建插槽): 外层流式布局行 `HStack` 放 左附加 + Tabs + 右附加(操作钮用现有 Button 等); 列表底色与标签几何不变 | P1 | 已落地 |
@@ -30,7 +30,7 @@ antd Tabs 的价值在**平级内容分区的标签栏语义**: 受控 `activeKe
 | TAB14 | 可新增页签 `addIcon` / `hideAdd` / `onEdit('add')` / 自定义触发器 | editable-card 列表末尾默认显示 `+`(默认 PlusOutlined, `addIcon` 可自定义), `hideAdd` 隐藏; 「自定义新增页签触发器」demo 隐藏默认加号, 外部按钮调 `onEdit('add')` | 已落地(批次 C): `WithTabsAddable(on ...bool)` 在列表末尾放 24×24 幽灵 `+` 钮(16px 固定 lucide `plus`, 悬停 `bg-accent`, 独立原生 Button 作 Tab 站点, 点击 / Enter / 空格都触发, 键盘焦点环带 + 内描边); `OnTabAdd(func())` 由 `+` 钮触发(回调里调 `AddTab` 并按需 `SetActive`); `AddTab(item TabsItem, value ...string) int32` 末尾追加并重建(不自动选中, `values` 同步 / 未传补空串), `SetItems(items []TabsItem)` 整体替换(夹取选中与值、清越界面板); 外部自定义触发器直接调 `AddTab` 即可, 不必开 `addable`; 不搬 `addIcon` / `removeIcon` 自定义节点(`WithTabsAddable(false)` 即隐藏) | P1 | 已落地 |
 | TAB15 | 点击回调 `onTabClick` | 标签被点击即回调 `onTabClick(key, event)` —— 点当前激活项也会触发, 与 `onChange`(值变化)区分 | 已落地(批次 B): `OnTabClick(func(index))` 每次点击可用标签都触发(含重复点击当前项, 不因选中值未变早退); 禁用项 / 越界不触发; 程序化 `SetActive` / `SetActiveValue` 不触发; 点击同时导致切换时先回调 `OnTabClick` 再触发 `OnChange` / `OnValueChange`(切换被否决时点击回调仍已发生); 无事件对象 | P1 | 已落地 |
 | TAB16 | 面板内容与生命周期 `children` / `destroyOnHidden` / `forceRender` | `TabItemType.children` 面板内容; `destroyOnHidden`(默认 false)隐藏时销毁; `forceRender`(默认 false)隐藏时也渲染 | 已落地等价: 面板元素由调用方创建, `BindPanel(index, hEle)` 按选中项 `Show` 显隐并 `XEle_AdjustLayout` 父级重排(未绑定索引不影响任何元素, 传 0 解除); 元素常驻 = `forceRender` / 默认不销毁; 需要 `destroyOnHidden` 语义时在 `OnChange` 里自行销毁 / 重建, 不设这两个开关 | P1 | 已落地 |
-| TAB17 | 切换动画 `animated` | `boolean \| { inkBar, tabPane }`, 默认 `{ inkBar: true, tabPane: false }` | 部分落地: inkBar = line 变体指示条 150ms `PresenceOnce` 滑动(常开无开关); tabPane = `BindPanel` 即时 `Show` / 隐藏, 不做面板切换动画(shadcn 无此动画) | P2 | 部分落地 |
+| TAB17 | 切换动画 `animated` | `boolean \| { inkBar, tabPane }`, 默认 `{ inkBar: true, tabPane: false }` | 部分落地: inkBar = line 变体指示条 300ms `PresenceOnce` 滑动(常开无开关; default 变体选中态底色 / 文字色 150ms 淡入淡出); tabPane = `BindPanel` 即时 `Show` / 隐藏, 不做面板切换动画(shadcn 无此动画) | P2 | 部分落地 |
 | TAB18 | 折叠更多菜单 `more` / `MoreProps` / `popupClassName` | 标签溢出时收进末尾下拉菜单(默认 Ellipsis 图标、hover 触发), 可自定义 `more.icon` 与菜单属性 / 类名 | 不做: 溢出由 `WithTabsWrap` 换行解决(TAB6), 不做省略号下拉 / 折叠菜单 / 自定义图标 / DOM 类名 | P2 | 不做 |
 | TAB19 | 自定义页签头 `renderTabBar` / 吸顶 / `tabBarGutter` / `tabBarStyle` | `renderTabBar` 替换整个 TabBar 做二次封装(官方 demo 用 react-sticky-box 吸顶); `tabBarGutter` 标签间距, `tabBarStyle` 样式对象 | 不做: 不做 render prop / 任意节点替换; 几何固定(shadcn p-[3px] h-8 / line gap-1 4px), 不设间距 / 样式钩子; 吸顶由页面滚动容器(ScrollArea)与布局承担 | P2 | 不做 |
 | TAB20 | 可拖拽标签(官方 demo, dnd-kit) | 用外部 dnd-kit 实现标签拖拽排序, 非 antd 内建 API | 不做: 标签顺序由 items 顺序决定; 批次 C 已落地动态条目, 调用方按新顺序 `SetItems` 重建即可, 不内建拖拽交互 | P2 | 不做 |
@@ -65,7 +65,7 @@ bg-muted rounded-lg p-[3px] h-8, 选中 bg-background
 | 列表 | h-8(32) 横向 / 纵向 h-fit 竖排(标签高 24); rounded-lg; default bg-muted + p-[3px]; line 透明 + gap 4; 标签等宽(横向 `flex-1` / 纵向满宽左对齐); `WithTabsWrap` 换行时每行等宽、行距 4、高度自撑 |
 | 标签 | rounded-md; text-sm, 字体沿用默认字号(中文回退按常规, 不强行 700); 未选 text-foreground/60 → 悬停 foreground(`xui.Hover` + `xui.Fade` 过渡); 选中 default bg-background(暗色 bg-input/30 + border-input), line 透明; 禁用文字 / 图标与 muted 各半预混; 行内图标 16 + gap 6, 有图标左内边距 4; 文字 `whitespace-nowrap` 不折行, 变窄时省略号裁剪(有关闭钮时在关闭钮左侧区域居中) |
 | 关闭钮 / 新增钮 | 关闭钮: 标签内右侧 20×20 命中区(距右缘 3px 垂直居中), 画 14px 固定 lucide `x`, 颜色跟随标签文字, 悬停画 `bg-accent` 圆角底 + `foreground`; 禁用项不响应。新增钮: 24×24 幽灵按钮, 16px 固定 lucide `plus`, 未悬停 foreground/60 → 悬停 `Accent` 底 + foreground; 独立原生 Button(Tab 站点), 键盘焦点在列表层画 3px 环带 + 自身 1px `ring` 描边 |
-| 指示条 | line 变体: 横向 2px `foreground` 下划线贴当前行底边(换行时贴当前行), 纵向 2px 竖条贴标签右侧; 切换 150ms `PresenceOnce` 四边插值滑动, 过渡中不让标签矩形覆盖位置; 增删条目 / 关当前项后停掉旧过渡, 按当前选中标签矩形重新落位 |
+| 指示条 | line 变体: 横向 2px `foreground` 下划线贴当前行底边(换行时贴当前行), 纵向 2px 竖条贴标签右侧; 切换 300ms `PresenceOnce` 四边插值滑动, 过渡中不让标签矩形覆盖位置; 增删条目 / 关当前项后停掉旧过渡, 按当前选中标签矩形重新落位 |
 | 焦点 | 整块列表一个 Tab 站点(有 `+` 钮时 `+` 是紧随其后的第二个原生 Tab 站点); focus-visible 环 = 列表上外扩 2px 的 3px `ring/50` 环带 + 标签内 1px `ring` 描边(`+` 钮同理), 仅键盘焦点显示; 鼠标按下退出 |
 | 面板 / 外部动作 | 面板是调用方元素, `BindPanel(index, hEle)` 显隐 + 父级重排; 左右附加内容由外层 `HStack` 行组合(TAB8) |
 | 状态 / 边界 | 禁用 50% 预混、选中项禁用自动回退、`-1` 无选中(隐藏全部绑定面板、值回调空串)、否决切换; 可关闭 / 可新增已落地(关闭只关该项、可否决、关当前项回退右邻 / 末尾左邻、允许关空 `-1`, 增删仅鼠标点 ×、无键盘删除快捷键); 无卡片变体 / 尺寸档 / 滚动 / 拖拽排序 |
@@ -113,7 +113,7 @@ Tabs: Active() / SetActive(i int32) / ClearActive() / Activate(i int32)
 - **面板**: `BindPanel(index, hEle)` 只交换 `Show` 并重排父级, 元素常驻(调用方管理生命周期); 未绑定的索引无副作用, 传 0 解除绑定。
 - **换行**: `WithTabsWrap()` 只作用于横向; 按实际元素宽计算行数 / 每行个数 / 等宽, 尺寸事件延迟到下一轮 UI 循环执行, 行数变化时同步自身高度并逐级通知祖先; 纵向忽略。
 - **纵向**: 标签纵向堆叠在左列, 文本左对齐, line 指示条为右侧 2px 竖条; `←/→` 与 `↑/↓` 都可移动焦点。
-- **指示条**: line 变体切换时从旧标签矩形滑到新标签(150ms, 每次切换新 `PresenceOnce` 过渡, 旧过渡按序号停写), 非过渡中每帧跟住当前标签矩形, 换行 / resize 不落后。
+- **指示条**: line 变体切换时从旧标签矩形滑到新标签(300ms, 每次切换新 `PresenceOnce` 过渡, 旧过渡按序号停写), 非过渡中每帧跟住当前标签矩形, 换行 / resize 不落后; default / line 的选中态底色与文字色 150ms 淡入淡出(`HoverItem`, 初始与重建 Snap 到位)。
 - **主题**: paint 实时取 `xui.Current()` 令牌; 暗色 default 选中用 `bg-input/30 + border-input` 而非 `bg-background`; 禁用按宿主 50% 预混; 悬停颜色走 `xui.Hover` + `xui.Fade` 无定时器。
 - **边界**: 标签只有文字 + 行内图标(不折行, 超宽省略号), 不支持任意节点内容; 横向标签等分构造时的 `cx`(未开换行时不随元素缩放重排); 关闭钮仅鼠标可点, 不设键盘删除快捷键; 无滚动 / 折叠 / 面板动画 / 反向位置 / 拖拽排序(11.3 不做)。
 

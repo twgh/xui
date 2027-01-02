@@ -138,8 +138,10 @@ type Tabs struct {
 	indSeq   uint64
 }
 
-// tabsIndicatorDur 是 line 变体指示条滑动的时长(上游标签的 transition-all 默认 150ms)。
-const tabsIndicatorDur = 150 * time.Millisecond
+// tabsIndicatorDur 是 line 变体指示条滑动的时长(对齐 antd ink bar 的 0.3s):
+// 150ms 在 xcgui 约 30ms/帧的定时器下只有 5 帧, 短距离位移接近瞬移;
+// 300ms 约 10 帧, 滑动过程清楚可见。
+const tabsIndicatorDur = 300 * time.Millisecond
 
 // TabsOption 标签栏配置项。
 type TabsOption func(*Tabs)
@@ -890,6 +892,16 @@ func (t *Tabs) tabGap() int32 {
 	return 0
 }
 
+// tabsComposite 把带透明度的前景色合成到不透明底色上, 返回实色结果。
+// 选中态底色从列表底色(th.Muted)淡入时要画不透明混合色: 半透明色叠在元素上会与上一帧残影合成。
+func tabsComposite(bg, fg xui.Color) xui.Color {
+	fr, fgc, fb, fa := fg.RGBA()
+	br, bgc, bb, _ := bg.RGBA()
+	a := float64(fa) / 255
+	mixc := func(f, b byte) byte { return byte(float64(f)*a + float64(b)*(1-a) + 0.5) }
+	return xui.RGBA(mixc(fr, br), mixc(fgc, bgc), mixc(fb, bb), 255)
+}
+
 // tabsSlot 是列表内一个标签或新增钮的矩形(逻辑像素, 相对列表左上角)。
 type tabsSlot struct {
 	x, y, w, h int32
@@ -1167,6 +1179,9 @@ func (t *Tabs) rebuildTabs(reflow bool) {
 		}
 		btn.Show(true)
 		btn.Enable(!t.items[i].Disabled)
+		// 重建 / 首次创建不是一次交互: 选中态底色与文字色的过渡直接钉到当前状态,
+		// 不让首帧从"未选中"淡入(普通 setActive 切换才播 150ms 过渡)。
+		xui.SnapHoverItem(btn.Handle, 0, int32(i) == t.active)
 	}
 	for i := int(n); i < len(t.list); i++ {
 		if t.list[i] != nil {
@@ -1649,27 +1664,34 @@ func (t *Tabs) onPaintTab(hEle int, hDraw int, pbHandled *bool) int {
 		right = closeRc.Left - 2
 	}
 
-	if active && t.variant == TabsDefault {
-		// data-active:bg-background; 暗色下是 data-active:bg-input/30 + border-input
-		// (tabs.tsx) —— 暗色用 bg-background 会变成一块比列表更黑的方块(实测纠正)
-		if th.IsDark() {
-			// bg-input/30: 暗色 input 本身就是"白 15%", 再 /30 是乘不是覆盖
-			p.FillRound(&p.Rc, th.Input.ScaleAlpha(0.30), radius) // bg-input/30
-			p.StrokeRound(&p.Rc, th.Input, radius, 1)             // border-input(白 15%)
-		} else {
-			p.FillRound(&p.Rc, th.Background, radius)
-		}
-	}
 	if t.hasFocus && !disabled && idx == t.focus && xui.FocusedByKeyboard() {
 		// focus-visible:border-ring
 		p.StrokeRound(&p.Rc, th.Ring, radius, 1)
 	}
 
+	// 选中态过渡(对应 tabs.tsx 触发器的 transition-all): 用按钮级 HoverItem 键 0 驱动,
+	// 切换时旧标签褪回未选、新标签淡入; 初始 / 重建状态在 rebuildTabs 里 Snap 到位不播。
+	av := xui.HoverItem(hEle, 0, active)
+	if t.variant == TabsDefault && av > 0 {
+		// 底色与列表底色(th.Muted)做不透明混合: 半透明色叠在透明元素上会与上一帧残影合成。
+		bg := th.Background
+		if th.IsDark() {
+			bg = tabsComposite(th.Muted, th.Input.ScaleAlpha(0.30)) // bg-input/30 合成到列表浅底
+		}
+		p.FillRound(&p.Rc, xui.Fade(th.Muted, bg, av), radius)
+		if th.IsDark() {
+			p.StrokeRound(&p.Rc, xui.Fade(th.Muted, th.Input, av), radius, 1) // border-input 淡入
+		}
+	}
+
 	// 文本: 未选 text-foreground/60, 悬停或选中 text-foreground。
-	// 悬停带过渡(tabs.tsx 的 transition-all); 选中态立即到位 —— 切页时其它标签
-	// 未必重绘, 走过渡会留下颜色残影。
-	color := xui.Fade(th.Foreground.WithAlpha(153), th.Foreground, xui.Hover(hEle, st.Hover))
-	if active {
+	// 悬停与选中共用同一条过渡(取较大进度), 选中切换时文字色跟着淡入淡出。
+	hv := xui.Hover(hEle, st.Hover)
+	if av > hv {
+		hv = av
+	}
+	color := xui.Fade(th.Foreground.WithAlpha(153), th.Foreground, hv)
+	if active && av >= 1 {
 		color = th.Foreground
 	}
 	if disabled {
