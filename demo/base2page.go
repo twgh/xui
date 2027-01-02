@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/xcc"
 	"github.com/twgh/xui"
@@ -147,6 +149,139 @@ func buildBase2Page(body *widget.LayoutEle) {
 	lastSk := ui.NewSkeleton(0, 0, 0, 12, vsk.Handle)
 	xui.ItemFill(lastSk)
 	xui.ItemMarginRight(lastSk, 80)
+
+	// ---- 第三行: 徽标数 / 状态点 / 缎带(antd Badge 借鉴) ----
+	buildIndicatorCard(row(body.Handle, 0, gap).Handle)
+}
+
+// buildIndicatorCard 演示 Indicator(徽标数 / 状态点)与 Ribbon(缎带):
+// 包裹形态把目标元素建在 Content().Handle 里, 独立形态直接作为流式项。
+func buildIndicatorCard(parent int) {
+	_, v := autoCard(parent, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "徽标数 · 状态点 · 缎带(Indicator / Ribbon)", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"借鉴 Ant Design Badge: 右上角计数 / 小红点 / 封顶 99+ / 状态点 / 颜色 / 偏移 / 独立使用 / 缎带", v.Handle))
+
+	xui.ItemFill(hint(v.Handle, "包裹形态: 计数 / 小红点 / 封顶 99+ / 小号 / 预设色 / 偏移 / 头像 / 包裹状态点(行高留出绘制带)"))
+	rw := xui.HStack(v.Handle, 64, 20)
+	mkIcon := func(parent int, icon string, opts ...ui.IndicatorOption) *ui.Indicator {
+		ind := ui.NewIndicator(0, 0, 0, 0, parent, opts...)
+		ui.NewButton(0, 0, 0, 0, "", ind.Content().Handle, ui.WithSize(ui.ButtonSizeIcon), ui.WithIcon(icon))
+		return ind
+	}
+	mkIcon(rw.Handle, icons.IconBell, ui.WithIndicatorCount(5))
+	mkIcon(rw.Handle, icons.IconHeart, ui.WithIndicatorDot())
+	mkIcon(rw.Handle, icons.IconMail, ui.WithIndicatorCount(100))
+	mkIcon(rw.Handle, icons.IconMessageSquare, ui.WithIndicatorCount(4), ui.WithIndicatorSize(ui.IndicatorSizeSmall))
+	mkIcon(rw.Handle, icons.IconBell, ui.WithIndicatorCount(7), ui.WithIndicatorColor(ui.IndicatorPresetColor("green")))
+	mkIcon(rw.Handle, icons.IconBell, ui.WithIndicatorCount(9), ui.WithIndicatorOffset(6, 4))
+	avOK := ui.NewIndicator(0, 0, 0, 0, rw.Handle, ui.WithIndicatorCount(3))
+	ui.NewAvatar(0, 0, 0, 0, avOK.Content().Handle, "U", ui.WithAvatarSize(ui.AvatarSizeSm))
+	avSt := ui.NewIndicator(0, 0, 0, 0, rw.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusSuccess))
+	ui.NewAvatar(0, 0, 0, 0, avSt.Content().Handle, "OK")
+	avTxt := ui.NewIndicator(0, 0, 0, 0, rw.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusError), ui.WithIndicatorText("离线"))
+	ui.NewAvatar(0, 0, 0, 0, avTxt.Content().Handle, "ER")
+
+	xui.ItemFill(hint(v.Handle, "独立形态: 计数 / 0 隐藏 / 99+ / 自定义文本 / 预设色 / 小号 / 圆点 / showZero / 自定义底色自动挑对比字色"))
+	r1 := xui.HStack(v.Handle, 32, 12)
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(5))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(0))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(100))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCountText("NEW"))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(25), ui.WithIndicatorColor(ui.IndicatorPresetColor("blue")))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(5), ui.WithIndicatorSize(ui.IndicatorSizeSmall))
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorDot())
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(0), ui.WithIndicatorShowZero())
+	ui.NewIndicator(0, 0, 0, 0, r1.Handle, ui.WithIndicatorCount(42), ui.WithIndicatorColor(ui.IndicatorPresetColor("gold")))
+
+	xui.ItemFill(hint(v.Handle, "状态点: success / processing(扩散环 1s/圈) / default / error / warning + 文字"))
+	r2 := xui.HStack(v.Handle, 28, 16)
+	ui.NewIndicator(0, 0, 0, 0, r2.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusSuccess), ui.WithIndicatorText("Success"))
+	ui.NewIndicator(0, 0, 0, 0, r2.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusProcessing), ui.WithIndicatorText("Processing"))
+	ui.NewIndicator(0, 0, 0, 0, r2.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusDefault), ui.WithIndicatorText("Default"))
+	ui.NewIndicator(0, 0, 0, 0, r2.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusError), ui.WithIndicatorText("Error"))
+	ui.NewIndicator(0, 0, 0, 0, r2.Handle, ui.WithIndicatorStatus(ui.IndicatorStatusWarning), ui.WithIndicatorText("Warning"))
+
+	xui.ItemFill(hint(v.Handle, "动态变化: SetCount / SetDot / SetShowZero(实时重排包裹绘制带, 兄弟位置跟着让位)"))
+	rd := xui.HStack(v.Handle, 64, 12)
+	dynInd := ui.NewIndicator(0, 0, 0, 0, rd.Handle, ui.WithIndicatorCount(5))
+	ui.NewButton(0, 0, 0, 0, "", dynInd.Content().Handle, ui.WithSize(ui.ButtonSizeIcon), ui.WithIcon(icons.IconBell))
+	dynLabel := ui.NewLabel(0, 0, 0, 20, "count = 5", rd.Handle).SetMuted().SetFontSize(14)
+	xui.ItemWidth(dynLabel, 96)
+	dynCount, dynDot, dynZero := 5, false, false
+	updateDyn := func() {
+		switch {
+		case dynDot:
+			dynLabel.SetText("小红点")
+		case dynCount == 0 && !dynZero:
+			dynLabel.SetText("已隐藏")
+		default:
+			dynLabel.SetText(fmt.Sprintf("count = %d", dynCount))
+		}
+		dynLabel.Redraw()
+	}
+	plusBtn := ui.NewButton(0, 0, 0, 0, "+1", rd.Handle, ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	plusBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dynCount++
+		dynInd.SetCount(dynCount)
+		updateDyn()
+		return 0
+	})
+	minusBtn := ui.NewButton(0, 0, 0, 0, "-1", rd.Handle, ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	minusBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		if dynCount > 0 {
+			dynCount--
+		}
+		dynInd.SetCount(dynCount)
+		updateDyn()
+		return 0
+	})
+	zeroBtn := ui.NewButton(0, 0, 0, 0, "清零", rd.Handle, ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	zeroBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dynCount = 0
+		dynInd.SetCount(0)
+		updateDyn()
+		return 0
+	})
+	showZeroBtn := ui.NewButton(0, 0, 0, 0, "显示 0", rd.Handle, ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	showZeroBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dynZero = !dynZero
+		dynInd.SetShowZero(dynZero)
+		updateDyn()
+		return 0
+	})
+	dotBtn := ui.NewButton(0, 0, 0, 0, "圆点", rd.Handle, ui.WithVariant(ui.ButtonOutline), ui.WithSize(ui.ButtonSizeSm))
+	dotBtn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+		dynDot = !dynDot
+		dynInd.SetDot(dynDot)
+		updateDyn()
+		return 0
+	})
+
+	xui.ItemFill(hint(v.Handle, "缎带 Ribbon: 默认右上角 / 自定义底色 / placement=start 左上角(内容建在 Content().Handle 里)"))
+	r5 := xui.HStack(v.Handle, 132, 16)
+	mkRibbon := func(text string, placement ui.RibbonPlacement, c xui.Color) {
+		var opts []ui.RibbonOption
+		if placement == ui.RibbonPlacementStart {
+			opts = append(opts, ui.WithRibbonPlacement(placement))
+		}
+		if c != xui.None {
+			opts = append(opts, ui.WithRibbonColor(c))
+		}
+		rb := ui.NewRibbon(0, 0, 0, 0, text, r5.Handle, opts...)
+		xui.ItemWeight(rb, 1)
+		card := ui.NewCard(0, 0, 0, 0, rb.Content().Handle)
+		card.LayoutItem_SetWidth(xcc.Layout_Size_Fill, 0)
+		card.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 100)
+		cs := card.ContentStack(4)
+		ttl := ui.NewLabel(0, 0, 0, 20, "Ribbon 卡片", cs.Handle).SetBold().SetFontSize(14)
+		xui.ItemFill(ttl)
+		xui.ItemMarginTop(ttl, 12) // 让开顶部缎带(顶边 8 + 高 22)
+		xui.ItemFill(ui.NewLabel(0, 0, 0, 20, "text · placement · color", cs.Handle).SetMuted().SetFontSize(12))
+	}
+	mkRibbon("Hippies", ui.RibbonPlacementEnd, xui.None)
+	mkRibbon("New", ui.RibbonPlacementEnd, ui.IndicatorPresetColor("green"))
+	mkRibbon("Start", ui.RibbonPlacementStart, ui.IndicatorPresetColor("purple"))
 }
 
 // buildPopoverCard 演示弹出层 / 悬停卡片。

@@ -338,6 +338,10 @@
     "transfer": {
       "files": ["transfer.go", "textopt.go", "cursor.go"],
       "deps": []
+    },
+    "indicator": {
+      "files": ["indicator.go", "ribbon.go", "group.go", "textopt.go"],
+      "deps": []
     }
   }
 }

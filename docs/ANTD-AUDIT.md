@@ -34,6 +34,7 @@
 | 16 | [Select 选择器](antd/select.md) | [select-cn](https://ant.design/components/select-cn) | `select`(已有 Select，另 `combobox` / `autocomplete` 分担可搜索 / 自由输入) | 已落地 | 见第十七节; 单选核心已有; 补齐多选(点击切换 / chips / maxCount / maxTagCount / 退格) / 标签与分词 / 搜索过滤排序与空态 / 清除 / 加载 / 前后缀 / focus·blur·scrollTo / 焦点与高亮回调; 形态变体 / 自定义渲染 / 虚拟滚动 / React DOM 属性不搬 |
 | 17 | [Switch 开关](antd/switch.md) | [switch-cn](https://ant.design/components/switch-cn) | `switch`(已有 Switch) | 已落地 | 见第十八节; 受控 / 禁用 / 尺寸 / 校验与 Field 已有; 补齐轨道文案 / 加载态 / 点击回调 / 焦点方法与回调; 任意 ReactNode / 样式钩子不搬 |
 | 18 | [TreeSelect 树选择](antd/tree-select.md) | [tree-select-cn](https://ant.design/components/tree-select-cn) | `tree-select`(新建，复用 Select 触发区壳体 / popoverPanel / ScrollArea; 勾选三态与 Cascader 同口径) | 已落地 | 见第十九节; 树数据与单选 / 普通多选 / 复选级联 + 回填策略 / strictly / 搜索保留祖先全展开 / 展开控制 / 动态加载 / 清除 / 前后缀 / 键盘与焦点方法; 形态变体 / treeLine / 自定义渲染 / 虚拟滚动 / React DOM 属性不搬 |
+| 19 | [Badge 徽标数](antd/badge.md) | [badge-cn](https://ant.design/components/badge-cn) | `indicator`(新建，含 `Indicator` + `Ribbon`; 另 `badge` 是 shadcn 标签式徽章) | 已落地 | 见第二十节; 包裹定位 / 计数·showZero·overflowCount / 小红点 / 状态点 + processing 扩散环 / 独立形态 / 颜色(13 预设 + 任意色) / offset / size / 原生 title / Ribbon 缎带(start·end + color)全部落地; 滚动数字动效 / 样式钩子 / ReactNode / 独立形态 offset 不搬 |
 
 > 新组件: 在上表末尾追加一行, 在 `docs/antd/` 新建同名文件(文件名与组件 kebab-case 对应, 格式见文末模板), 并在文件开头加一行返回本索引的链接。
 
