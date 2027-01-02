@@ -5,6 +5,13 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **antd Popover 台账与组件补全: 多触发(hover / focus / click / contextMenu 可组合) + 悬停延时 + 关闭即销毁 + demo 基础3 对照示例(2027-01-02)**:
+  - **台账**: 新增 [docs/antd/popover.md](antd/popover.md) 第二十四节(24.1–24.9)与 [ANTD-AUDIT.md](ANTD-AUDIT.md) 组件清单第 23 项: POP1 基础 `title/content` / POP2 12 向 placement 与贴边翻转 / POP3 trigger 多选 / POP4 hover 延时 / POP5 focus / POP6 contextMenu / POP7 受控与 `defaultOpen` / POP8 `destroyOnHidden` / POP14 键盘可访问性已落地; POP9–POP13 不搬(箭头 / 自定义底色 / `fresh` / align·zIndex / 样式钩子与 React 写法).
+  - **组件**(`components/popover.go`, 不新增文件与 registry 条目): `PopoverTrigger`(Click 默认 / Hover / Focus / ContextMenu) + `WithPopoverTrigger(...)`(去重保序, 空列表回落 Click), `WithPopoverMouseEnterDelay / WithPopoverMouseLeaveDelay`(默认 100ms), `WithPopoverDestroyOnHide()`; Hover 用宿主窗口级 `MouseMove` 命中触发区矩形(ScrollArea / 嵌套行里的触发区也生效), 指针移进卡片由卡片窗口 `MouseMove` 取消关闭计时、`MouseLeave` 重新调度, 关闭前每 120ms 轮询确认指针不在触发区与卡片窗口内; Focus 在触发区 `SetFocus` 打开、`KillFocus` 延迟 120ms 确认焦点仍在触发区子树或弹层窗口为前台(同配 Click 时鼠标焦点交给点击开合, 键盘 Tab 仍走 Focus); ContextMenu 在宿主窗口 `RButtonUp` 命中触发区矩形, 右键别处收起; Hover / Focus 以 `SW_SHOWNOACTIVATE` 显示且跳过初始聚焦(不抢焦点, 点进内容才激活面板), Click / ContextMenu / `Open` 保持激活 + `InitialFocus`; ESC 在宿主聚焦时由宿主窗口 KeyDown 兜底关闭; `destroyOnHide` 关闭即摘掉面板/内容引用并下一轮消息销毁旧窗, 下次打开重跑 `WithPopoverContent` 构建回调。
+  - **实现要点**: `hostWindowOf` 改用 `xui.HostWindowOf`(原 `XWidget_GetHWINDOW` 对 ScrollArea 内触发区返回子窗口小值, 挂在它上面的宿主 MouseMove / RButtonUp / KeyDown 全部收不到, 见 DESIGN 第八节 188 附近同款坑); `pointInElement` 从 `hovercard.go` 挪到 `popup.go` 共用(两组件闭包都带 `popup.go`, 不增登记); 未配 Click 触发时点击触发区本身不收起面板(宿主 `WM_LBUTTONDOWN` 命中触发区时放行)。
+  - **demo / 文档**: demo 基础3「弹出层」卡补第二行示例(悬停打开 / 悬停 + 点击 / 聚焦打开 / 右键打开 / 关闭即销毁 + 构建次数状态 Label); DESIGN 组件技术路线 / 语义汇总 / 组件 API / 已知差异同步, README 无新组件不变。
+  - **验收**: 新增 `TestNormalizePopoverTriggers` / `TestPopoverTriggerOptions`; `go test ./...` / `go vet ./...` / `go build ./...` 全绿; 临时项目单独 `add popover`(popover.go + popup.go + label.go + group.go)与 `add --all` 后 `go build ./ui` 通过; demo 基础3 实机(150% DPI): 悬停约 100ms 弹出、指针移进卡片保持、移出约 100ms 收起、ESC 收起, 悬停+点击可开, 右键弹出「右键触发」且空白处点击关闭, 点击「聚焦打开」弹出「焦点触发」, 「关闭即销毁」连续两次显示第 1 / 2 份内容与「已构建 2 次」, 原有点击 / 受控 / align 偏移与 HoverCard 无回归。
+
 - ✅ **Image 预览: 补齐任意倍率拖拽图片移动(2027-01-02)**:
   - **现象**: 打开预览后按住图片拖动没有反应(默认倍率下完全不动); 只有连续放大到显示尺寸超过窗口时才偶然能动, 像少了一个"拖拽图片移动"功能.
   - **根因**: `canPan()` 要求"显示尺寸 > 视口"才允许起拖, `imagePreviewClampPan()` 也把"装得下"时的平移范围直接压成 0; 小图即使放大 1~2 倍仍小于视口, 所以一直拖不动.

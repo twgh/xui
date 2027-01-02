@@ -15,7 +15,7 @@ func buildPopoverCard(body *widget.LayoutEle) {
 	_, vpop := autoCard(body.Handle, 10)
 	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "弹出层", vpop.Handle))
 	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
-		"Popover: 点击触发、外部/ESC 关闭, side/align/alignOffset 可调; HoverCard: 悬停或聚焦预览, 不抢焦点", vpop.Handle))
+		"Popover: 点击 / 悬停 / 聚焦 / 右键触发, 外部或 ESC 关闭, side/align/alignOffset 可调; HoverCard: 悬停或聚焦预览, 不抢焦点", vpop.Handle))
 
 	popRow := xui.HStack(vpop.Handle, 36, 12)
 	popBtn := ui.NewButton(0, 0, 0, 0, "打开 Popover", popRow.Handle,
@@ -71,6 +71,57 @@ func buildPopoverCard(body *widget.LayoutEle) {
 			ui.PopoverDescription(h.Handle, "触发区只发意图, SetOpen 决定状态。")
 		}))
 	xui.ItemFill(ctrlState)
+
+	// 触发方式: 悬停 / 悬停+点击 / 焦点 / 右键; 悬停与焦点打开不抢焦点, 点进卡片内容才激活面板
+	trigRow := xui.HStack(vpop.Handle, ui.ButtonSizeDefault.Height()+1, 8)
+	trigHoverBtn := ui.NewButton(0, 0, 0, 0, "悬停打开", trigRow.Handle, ui.WithVariant(ui.ButtonOutline))
+	ui.NewPopover(trigHoverBtn.Handle,
+		ui.WithPopoverTrigger(ui.PopoverTriggerHover),
+		ui.WithPopoverContent(func(c int) {
+			h := ui.PopoverHeader(c)
+			ui.PopoverTitle(h.Handle, "悬停触发")
+			ui.PopoverDescription(h.Handle, "移入打开, 移出 100ms 后收起; 指针移进卡片保持打开。")
+		}))
+	trigComboBtn := ui.NewButton(0, 0, 0, 0, "悬停 / 点击", trigRow.Handle, ui.WithVariant(ui.ButtonOutline))
+	ui.NewPopover(trigComboBtn.Handle,
+		ui.WithPopoverTrigger(ui.PopoverTriggerHover, ui.PopoverTriggerClick),
+		ui.WithPopoverContent(func(c int) {
+			h := ui.PopoverHeader(c)
+			ui.PopoverTitle(h.Handle, "悬停 + 点击")
+			ui.PopoverDescription(h.Handle, "悬停或点击都能打开, 移出或再次点击关闭。")
+		}))
+	trigFocusBtn := ui.NewButton(0, 0, 0, 0, "聚焦打开", trigRow.Handle, ui.WithVariant(ui.ButtonOutline))
+	ui.NewPopover(trigFocusBtn.Handle,
+		ui.WithPopoverTrigger(ui.PopoverTriggerFocus),
+		ui.WithPopoverContent(func(c int) {
+			h := ui.PopoverHeader(c)
+			ui.PopoverTitle(h.Handle, "焦点触发")
+			ui.PopoverDescription(h.Handle, "Tab 聚焦打开, 失焦 120ms 后关闭; 点进卡片不关。")
+		}))
+	trigCtxBtn := ui.NewButton(0, 0, 0, 0, "右键打开", trigRow.Handle, ui.WithVariant(ui.ButtonOutline))
+	ui.NewPopover(trigCtxBtn.Handle,
+		ui.WithPopoverTrigger(ui.PopoverTriggerContextMenu),
+		ui.WithPopoverContent(func(c int) {
+			h := ui.PopoverHeader(c)
+			ui.PopoverTitle(h.Handle, "右键触发")
+			ui.PopoverDescription(h.Handle, "在触发区右键打开, 点别处或右键别处关闭。")
+		}))
+
+	// 关闭即销毁: 每次打开都会重新执行内容构建回调
+	rebuildCount := 0
+	rebuildLabel := ui.NewLabel(0, 0, 0, 20, "关闭即销毁: 已构建 0 次", vpop.Handle).SetMuted().SetFontSize(14)
+	rebuildBtn := ui.NewButton(0, 0, 0, 0, "关闭即销毁", trigRow.Handle, ui.WithVariant(ui.ButtonOutline))
+	ui.NewPopover(rebuildBtn.Handle,
+		ui.WithPopoverDestroyOnHide(),
+		ui.WithPopoverContent(func(c int) {
+			rebuildCount++
+			rebuildLabel.SetText(fmt.Sprintf("关闭即销毁: 已构建 %d 次", rebuildCount))
+			rebuildLabel.Redraw()
+			h := ui.PopoverHeader(c)
+			ui.PopoverTitle(h.Handle, "重建内容")
+			ui.PopoverDescription(h.Handle, fmt.Sprintf("本次打开构建了第 %d 份内容。", rebuildCount))
+		}))
+	xui.ItemFill(rebuildLabel)
 
 	hoverBtn := ui.NewButton(0, 0, 0, 0, "悬停 @xui 查看资料", vpop.Handle, ui.WithVariant(ui.ButtonLink))
 	xui.ItemWidth(hoverBtn, 160)

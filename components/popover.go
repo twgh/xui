@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"time"
+
+	"github.com/twgh/xcgui/app"
 	"github.com/twgh/xcgui/wapi"
 	"github.com/twgh/xcgui/widget"
 	"github.com/twgh/xcgui/window"
@@ -15,6 +18,28 @@ const (
 	popoverDefaultW int32 = 288
 	popoverPad      int32 = 16
 	popoverGap      int32 = 4
+)
+
+// 悬停/焦点触发的默认延时(antd Popover/Tooltip 6.1+ 的 mouseEnterDelay / mouseLeaveDelay 默认 0.1s)。
+const (
+	popoverHoverEnterDelay = 100 * time.Millisecond
+	popoverHoverLeaveDelay = 100 * time.Millisecond
+	// popoverHoverPoll 是"指针仍在触发区/卡片上"时的续期检查间隔: 鼠标从子元素移到卡片留白时
+	// 不再有 MouseLeave 事件, 只能靠轮询直到指针真正移出(口径同 HoverCard)。
+	popoverHoverPoll = 120 * time.Millisecond
+	// popoverFocusCloseDelay 是失焦后延迟确认: 焦点可能是移进了卡片内容(弹层窗口被点击激活),
+	// 留一小段时间让焦点先落稳再判断是否关闭。
+	popoverFocusCloseDelay = 120 * time.Millisecond
+)
+
+// PopoverTrigger 是 Popover 的触发方式, 对应 antd Popover/Tooltip 的 trigger(可多选)。
+type PopoverTrigger int
+
+const (
+	PopoverTriggerClick       PopoverTrigger = iota // 左键点击开合(默认，对齐 shadcn popover)
+	PopoverTriggerHover                             // 指针移入打开 / 移出关闭
+	PopoverTriggerFocus                             // 焦点进入打开 / 失焦关闭
+	PopoverTriggerContextMenu                       // 右键点击触发区打开
 )
 
 // PopoverOption 弹出层配置项。
@@ -112,6 +137,57 @@ func WithPopoverControlled(b bool) PopoverOption {
 	return func(p *Popover) { p.controlled = b }
 }
 
+// WithPopoverTrigger 设置触发方式, 可传多个组合(如 Hover + Click):
+// PopoverTriggerClick(默认) / PopoverTriggerHover / PopoverTriggerFocus / PopoverTriggerContextMenu。
+// 不传或传空等价于 Click。悬停/焦点触发打开时不抢焦点(弹层以不激活方式显示, 不执行初始聚焦),
+// 用户点进卡片内容后才激活面板; 悬停触发移出触发区/卡片后按 mouseLeaveDelay 关闭。
+func WithPopoverTrigger(triggers ...PopoverTrigger) PopoverOption {
+	cp := append([]PopoverTrigger(nil), triggers...)
+	return func(p *Popover) { p.triggers = normalizePopoverTriggers(cp) }
+}
+
+// WithPopoverMouseEnterDelay 设置悬停打开前的延时(默认 100ms, 仅 Hover 触发生效)。
+func WithPopoverMouseEnterDelay(d time.Duration) PopoverOption {
+	return func(p *Popover) {
+		if d >= 0 {
+			p.mouseEnterDelay = d
+		}
+	}
+}
+
+// WithPopoverMouseLeaveDelay 设置悬停离开后关闭前的延时(默认 100ms, 仅 Hover 触发生效)。
+func WithPopoverMouseLeaveDelay(d time.Duration) PopoverOption {
+	return func(p *Popover) {
+		if d >= 0 {
+			p.mouseLeaveDelay = d
+		}
+	}
+}
+
+// WithPopoverDestroyOnHide 关闭后销毁弹层与内容(对应 antd 的 destroyOnHidden):
+// 每次打开都会重新执行 WithPopoverContent 的构建回调, 关闭期间不保留内容窗口与状态;
+// 默认不销毁, 面板懒建一次后复用(内容变化用 Refresh)。
+func WithPopoverDestroyOnHide() PopoverOption {
+	return func(p *Popover) { p.destroyOnHide = true }
+}
+
+// normalizePopoverTriggers 去重并校验触发方式; 空列表回落到 Click。
+func normalizePopoverTriggers(in []PopoverTrigger) []PopoverTrigger {
+	out := make([]PopoverTrigger, 0, len(in))
+	seen := map[PopoverTrigger]bool{}
+	for _, t := range in {
+		if t < PopoverTriggerClick || t > PopoverTriggerContextMenu || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		out = append(out, PopoverTriggerClick)
+	}
+	return out
+}
+
 // Popover 点击触发的通用弹出卡片, 对应 shadcn popover.tsx。
 //
 // 与 shadcn 对齐:
@@ -147,11 +223,23 @@ type Popover struct {
 	defaultOpen  bool
 	controlled   bool
 
+	triggers        []PopoverTrigger
+	mouseEnterDelay time.Duration
+	mouseLeaveDelay time.Duration
+	destroyOnHide   bool
+
 	panel      *popoverPanel
 	content    *widget.LayoutEle
 	built      bool
 	measured   bool
 	keepOnBlur bool
+
+	hostWatched bool
+	dead        bool
+	hoverTimer  *time.Timer
+	hoverGen    int
+	focusTimer  *time.Timer
+	focusGen    int
 
 	changes []func(open bool)
 }
@@ -162,52 +250,110 @@ func NewPopover(hTrigger int, opts ...PopoverOption) *Popover {
 		return nil
 	}
 	p := &Popover{
-		trigger: hTrigger,
-		width:   popoverDefaultW,
-		padding: popoverPad,
-		gap:     popoverGap,
+		trigger:         hTrigger,
+		width:           popoverDefaultW,
+		padding:         popoverPad,
+		gap:             popoverGap,
+		triggers:        []PopoverTrigger{PopoverTriggerClick},
+		mouseEnterDelay: popoverHoverEnterDelay,
+		mouseLeaveDelay: popoverHoverLeaveDelay,
 	}
 	for _, o := range opts {
 		o(p)
 	}
+	if len(p.triggers) == 0 {
+		p.triggers = []PopoverTrigger{PopoverTriggerClick}
+	}
 
 	// 原生按钮同时支持鼠标点击与空格/回车; 普通元素只有鼠标事件可借, 键盘激活自己补
 	// (对应 Base UI Trigger 的键盘行为: Enter / 空格开合)。
-	if xc.XObj_GetType(hTrigger) == xcc.XC_BUTTON {
-		if btn := widget.NewButtonByHandle(hTrigger); btn != nil {
-			btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+	if p.hasTrigger(PopoverTriggerClick) {
+		if xc.XObj_GetType(hTrigger) == xcc.XC_BUTTON {
+			if btn := widget.NewButtonByHandle(hTrigger); btn != nil {
+				btn.AddEvent_BnClick(func(hEle int, pbHandled *bool) int {
+					p.toggle()
+					return 0
+				})
+			}
+		} else if ele := widget.NewElementByHandle(hTrigger); ele != nil {
+			ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+				xui.NotePointerPress()
 				p.toggle()
 				return 0
 			})
+			ele.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
+				// VK_RETURN / VK_SPACE: 普通元素不像按钮那样自带键盘激活
+				if xui.StateOf(hEle).Focused && (wParam == 0x0D || wParam == 0x20) {
+					p.toggle()
+					*pbHandled = true
+				}
+				return 0
+			})
 		}
-	} else if ele := widget.NewElementByHandle(hTrigger); ele != nil {
-		ele.AddEvent_LButtonUp(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
-			xui.NotePointerPress()
-			p.toggle()
-			return 0
-		})
-		ele.AddEvent_KeyDown(func(hEle int, wParam, lParam uintptr, pbHandled *bool) int {
-			// VK_RETURN / VK_SPACE: 普通元素不像按钮那样自带键盘激活
-			if xui.StateOf(hEle).Focused && (wParam == 0x0D || wParam == 0x20) {
-				p.toggle()
-				*pbHandled = true
-			}
-			return 0
-		})
 	}
 	if ele := widget.NewElementByHandle(hTrigger); ele != nil {
+		if p.hasTrigger(PopoverTriggerHover) {
+			ele.AddEvent_MouseMove(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+				p.scheduleHoverOpen()
+				return 0
+			})
+			ele.AddEvent_MouseStay(func(hEle int, pbHandled *bool) int {
+				p.scheduleHoverOpen()
+				return 0
+			})
+			ele.AddEvent_MouseLeave(func(hEle int, hEleStay int, pbHandled *bool) int {
+				if p.IsOpen() {
+					if p.hoverTimer == nil {
+						p.scheduleHoverClose()
+					}
+				} else {
+					p.cancelHover()
+				}
+				return 0
+			})
+		}
+		if p.hasTrigger(PopoverTriggerFocus) {
+			ele.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+				// 同时配了 Click 时, 鼠标点击产生的焦点交给点击开合, 避免按下时先打开、再到
+				// BnClick 被当成第二次点击关掉; 键盘 Tab 进入仍按 Focus 语义打开。
+				if p.hasTrigger(PopoverTriggerClick) && !xui.FocusedByKeyboard() {
+					return 0
+				}
+				p.requestOpen(PopoverTriggerFocus)
+				return 0
+			})
+			ele.AddEvent_KillFocus(func(hEle int, pbHandled *bool) int {
+				p.scheduleFocusClose()
+				return 0
+			})
+		}
 		ele.AddEvent_Destroy(func(hEle int, pbHandled *bool) int {
+			p.dead = true
+			p.cancelHover()
+			p.cancelFocus()
 			if p.panel != nil {
 				p.panel.Destroy()
 			}
 			p.panel, p.content = nil, nil
+			p.built, p.measured = false, false
 			return 0
 		})
 	}
+	p.watchHost()
 	if p.defaultOpen {
 		p.Open()
 	}
 	return p
+}
+
+// hasTrigger 报告是否配置了某种触发方式。
+func (p *Popover) hasTrigger(t PopoverTrigger) bool {
+	for _, x := range p.triggers {
+		if x == t {
+			return true
+		}
+	}
+	return false
 }
 
 // toggle 处理触发区的开合: 受控模式下只广播意图, 由调用方调 Open / Close。
@@ -223,7 +369,327 @@ func (p *Popover) toggle() {
 		p.notify(open)
 		return
 	}
-	p.SetOpen(open)
+	if open {
+		p.cancelHover()
+		p.cancelFocus()
+		p.openBy(PopoverTriggerClick)
+	} else {
+		p.Close()
+	}
+}
+
+// requestOpen 触发方式请求打开: 受控模式只广播意图, 非受控直接打开。
+func (p *Popover) requestOpen(src PopoverTrigger) {
+	if p == nil || p.dead || p.IsOpen() {
+		return
+	}
+	if p.controlled {
+		p.notify(true)
+		return
+	}
+	p.cancelFocus()
+	p.openBy(src)
+}
+
+// requestClose 触发方式请求关闭: 受控模式只广播意图, 非受控直接关闭。
+func (p *Popover) requestClose() {
+	if p == nil || p.dead {
+		return
+	}
+	if p.controlled {
+		if p.IsOpen() {
+			p.notify(false)
+		}
+		return
+	}
+	p.Close()
+}
+
+// cancelHover 取消失悬停计时器(待打开或待关闭/轮询)。
+func (p *Popover) cancelHover() {
+	p.hoverGen++
+	if p.hoverTimer != nil {
+		p.hoverTimer.Stop()
+		p.hoverTimer = nil
+	}
+}
+
+// cancelFocus 取消失焦后的延迟关闭检查。
+func (p *Popover) cancelFocus() {
+	p.focusGen++
+	if p.focusTimer != nil {
+		p.focusTimer.Stop()
+		p.focusTimer = nil
+	}
+}
+
+// scheduleHoverOpen 在 mouseEnterDelay 后打开(已打开则取消待关闭的悬停计时)。
+func (p *Popover) scheduleHoverOpen() {
+	if p == nil || p.dead {
+		return
+	}
+	if p.IsOpen() {
+		// 光标从卡片回到触发区: 取消正在排队的关闭/轮询。
+		p.cancelHover()
+		return
+	}
+	if p.hoverTimer != nil {
+		return // 已在排队, 悬停移动不重置计时
+	}
+	gen := p.hoverGen
+	delay := p.mouseEnterDelay
+	if delay < 0 {
+		delay = 0
+	}
+	fire := func() {
+		if gen != p.hoverGen {
+			return
+		}
+		p.hoverTimer = nil
+		if p.dead || p.IsOpen() || !p.pointerOver() {
+			return
+		}
+		p.requestOpen(PopoverTriggerHover)
+	}
+	if delay <= 0 {
+		fire()
+		return
+	}
+	p.hoverTimer = app.AfterFunc(delay, fire)
+}
+
+// scheduleHoverClose 在 mouseLeaveDelay 后检查指针是否已离开触发区与卡片, 离开了才关闭。
+func (p *Popover) scheduleHoverClose() {
+	if p == nil || p.dead || !p.IsOpen() {
+		return
+	}
+	p.cancelHover()
+	gen := p.hoverGen
+	delay := p.mouseLeaveDelay
+	if delay < 0 {
+		delay = 0
+	}
+	fire := func() {
+		if gen != p.hoverGen {
+			return
+		}
+		p.hoverTimer = nil
+		if p.dead || !p.IsOpen() {
+			return
+		}
+		p.checkHoverClose(gen)
+	}
+	if delay <= 0 {
+		fire()
+		return
+	}
+	p.hoverTimer = app.AfterFunc(delay, fire)
+}
+
+// checkHoverClose 指针仍在触发区/卡片上就续期轮询(鼠标从子元素移到卡片留白不再有 MouseLeave),
+// 真正离开才请求关闭。
+func (p *Popover) checkHoverClose(gen int) {
+	if p.dead || !p.IsOpen() {
+		return
+	}
+	if !p.pointerOver() {
+		p.requestClose()
+		return
+	}
+	p.hoverTimer = app.AfterFunc(popoverHoverPoll, func() {
+		if gen != p.hoverGen {
+			return
+		}
+		p.hoverTimer = nil
+		p.checkHoverClose(gen)
+	})
+}
+
+// scheduleFocusClose 失焦后延迟确认: 焦点还在触发区或已进入卡片(弹层窗口激活)就不关,
+// 移到宿主其它控件 / 其它应用才关闭。
+func (p *Popover) scheduleFocusClose() {
+	if p == nil || p.dead || !p.IsOpen() {
+		return
+	}
+	p.cancelFocus()
+	gen := p.focusGen
+	p.focusTimer = app.AfterFunc(popoverFocusCloseDelay, func() {
+		if gen != p.focusGen {
+			return
+		}
+		p.focusTimer = nil
+		if p.dead || !p.IsOpen() {
+			return
+		}
+		if p.focusStays() {
+			return
+		}
+		p.requestClose()
+	})
+}
+
+// focusStays 报告焦点是否仍属于本弹层(触发区焦点未走 / 弹层窗口已成为前台).
+func (p *Popover) focusStays() bool {
+	if p.panel != nil && p.panel.alive() &&
+		uintptr(p.panel.win.GetHWND()) == wapi.GetForegroundWindow() {
+		return true
+	}
+	if hWnd := hostWindowOf(p.trigger); hWnd != 0 {
+		if focusWithin(p.trigger, xc.XWnd_GetFocusEle(hWnd)) {
+			return true
+		}
+	}
+	return false
+}
+
+// focusWithin 报告 hFocus 是否在 hRoot 的子树内(沿父链上溯).
+func focusWithin(hRoot, hFocus int) bool {
+	for h := hFocus; h != 0; h = xc.XWidget_GetParentEle(h) {
+		if h == hRoot {
+			return true
+		}
+	}
+	return false
+}
+
+// pointerOver 报告光标是否压在触发区或弹层窗口(含阴影带)上。
+func (p *Popover) pointerOver() bool {
+	if p == nil || p.dead {
+		return false
+	}
+	var pt wapi.POINT
+	if !wapi.GetCursorPos(&pt) {
+		return false
+	}
+	if pointInElement(p.trigger, pt) {
+		return true
+	}
+	if p.panel != nil && p.panel.alive() {
+		var wr wapi.RECT
+		if wapi.GetWindowRect(p.panel.win.GetHWND(), &wr) {
+			return int64(pt.X) >= int64(wr.Left) && int64(pt.X) < int64(wr.Right) &&
+				int64(pt.Y) >= int64(wr.Top) && int64(pt.Y) < int64(wr.Bottom)
+		}
+	}
+	return false
+}
+
+// cursorInTrigger 报告光标是否落在触发区上。
+func (p *Popover) cursorInTrigger() bool {
+	var pt wapi.POINT
+	if !wapi.GetCursorPos(&pt) {
+		return false
+	}
+	return pointInElement(p.trigger, pt)
+}
+
+// watchHost 给宿主窗口挂"点外部关闭 / ESC 关闭 / 右键触发"回调(每个宿主只挂一次)。
+func (p *Popover) watchHost() {
+	if p == nil || p.hostWatched || p.trigger == 0 {
+		return
+	}
+	hWnd := hostWindowOf(p.trigger)
+	if hWnd == 0 {
+		return
+	}
+	host := window.NewByHandle(hWnd)
+	if host == nil {
+		return
+	}
+	p.hostWatched = true
+	host.AddEvent_WindProc(func(hWindow int, message uint32, wParam, lParam uintptr, pbHandled *bool) int {
+		if message == wapi.WM_LBUTTONDOWN && p.IsOpen() {
+			// 只配了悬停/焦点/右键触发时, 点触发区本身不收起面板(没有点击开合语义)。
+			if !p.hasTrigger(PopoverTriggerClick) && p.cursorInTrigger() {
+				return 0
+			}
+			p.Close()
+		}
+		return 0
+	})
+	host.AddEvent_KeyDown(func(hWindow int, wParam, lParam uintptr, pbHandled *bool) int {
+		// 悬停/焦点触发的弹层不主动抢焦点, 键盘仍在宿主窗口上: 宿主焦点下的 ESC 也要能收起。
+		if wParam == xcc.VK_Esc && p.IsOpen() {
+			p.requestClose()
+			if pbHandled != nil {
+				*pbHandled = true
+			}
+		}
+		return 0
+	})
+	if p.hasTrigger(PopoverTriggerHover) {
+		// 元素级 MouseMove 在 ScrollArea / 嵌套布局里的控件上不可靠(同 Tooltip 的窗口级命中测试):
+		// 宿主窗口级 MouseMove + 光标命中触发区矩形, 任何位置的触发区都能悬停打开。
+		host.AddEvent_MouseMove(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+			p.onHostMouseMove(pPt)
+			return 0
+		})
+	}
+	if p.hasTrigger(PopoverTriggerContextMenu) {
+		host.AddEvent_RButtonUp(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+			p.onRightUp(pPt, pbHandled)
+			return 0
+		})
+	}
+}
+
+// pointInTriggerClient 报告宿主窗口客户区坐标是否落在触发区矩形内(与窗口 MouseMove 的 pPt 同坐标系)。
+func (p *Popover) pointInTriggerClient(pt *xc.POINT) bool {
+	if pt == nil || p == nil || p.trigger == 0 || !xc.XC_IsHXCGUI(p.trigger, xcc.XC_ELE) {
+		return false
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRect(p.trigger, &rc)
+	return pt.X >= rc.Left && pt.X < rc.Right && pt.Y >= rc.Top && pt.Y < rc.Bottom
+}
+
+// onHostMouseMove 是悬停触发的窗口级命中测试: 光标压在触发区上调度打开, 离开且已打开时
+// 调度关闭; 已在排队的关闭计时不因鼠标在别处移动而反复重置。
+func (p *Popover) onHostMouseMove(pPt *xc.POINT) {
+	if p == nil || p.dead {
+		return
+	}
+	if p.pointInTriggerClient(pPt) {
+		if p.IsOpen() {
+			p.cancelHover()
+		} else {
+			p.scheduleHoverOpen()
+		}
+		return
+	}
+	if p.IsOpen() {
+		if p.hoverTimer == nil {
+			p.scheduleHoverClose()
+		}
+		return
+	}
+	p.cancelHover()
+}
+
+// onRightUp 在宿主窗口右键事件里做触发区命中测试: 命中就打开(右键触发方式),
+// 点在别处时收起已打开的卡片(右键同属点击外部)。
+func (p *Popover) onRightUp(pPt *xc.POINT, pbHandled *bool) {
+	if p == nil || p.dead || pPt == nil || (pbHandled != nil && *pbHandled) {
+		return
+	}
+	if !xc.XC_IsHXCGUI(p.trigger, xcc.XC_ELE) || !xc.XEle_IsEnable(p.trigger) || !xc.XWidget_IsShow(p.trigger) {
+		return
+	}
+	var rc xc.RECT
+	xc.XEle_GetWndClientRect(p.trigger, &rc)
+	if pPt.X < rc.Left || pPt.X >= rc.Right || pPt.Y < rc.Top || pPt.Y >= rc.Bottom {
+		if p.IsOpen() {
+			p.requestClose()
+		}
+		return
+	}
+	if pbHandled != nil {
+		*pbHandled = true
+	}
+	if p.IsOpen() {
+		return
+	}
+	p.requestOpen(PopoverTriggerContextMenu)
 }
 
 // applyInitialFocus 打开后落焦点: 指定了 initialFocus 就用它, 否则聚焦内容区第一个
@@ -258,27 +724,48 @@ func (p *Popover) Content() int {
 	return p.content.Handle
 }
 
-// Open 打开弹层。
+// Open 打开弹层(程序化打开等价于点击触发: 激活面板并执行初始聚焦)。
 func (p *Popover) Open() *Popover {
-	if p == nil || !p.ensureBuilt() {
+	if p == nil {
+		return p
+	}
+	p.cancelHover()
+	p.cancelFocus()
+	return p.openBy(PopoverTriggerClick)
+}
+
+// openBy 按触发来源打开弹层: Hover / Focus 以不激活方式显示且不抢焦点(焦点留在触发区),
+// Click / ContextMenu 与程序化 Open 激活面板并执行 initialFocus。
+func (p *Popover) openBy(src PopoverTrigger) *Popover {
+	if p == nil || p.dead || !p.ensureBuilt() {
 		return p
 	}
 	if p.panel.IsOpen() {
 		return p
 	}
+	quiet := src == PopoverTriggerHover || src == PopoverTriggerFocus
+	p.panel.showWithoutActivate = quiet
 	if !p.measured {
 		p.measure()
 	}
 	x, y := p.placement()
 	p.panel.ShowAt(p.trigger, x, y)
+	p.panel.showWithoutActivate = false
 	p.notify(true)
-	p.applyInitialFocus()
+	if !quiet {
+		p.applyInitialFocus()
+	}
 	return p
 }
 
 // Close 关闭弹层。
 func (p *Popover) Close() *Popover {
-	if p != nil && p.panel != nil {
+	if p == nil {
+		return p
+	}
+	p.cancelHover()
+	p.cancelFocus()
+	if p.panel != nil {
 		p.panel.Hide()
 	}
 	return p
@@ -346,6 +833,7 @@ func (p *Popover) ensureBuilt() bool {
 	if p.built {
 		return p.panel != nil
 	}
+	p.watchHost()
 	p.built = true
 	ch := p.height
 	if ch <= 0 {
@@ -362,34 +850,40 @@ func (p *Popover) ensureBuilt() bool {
 	}
 	p.panel, p.content = panel, content
 	panel.keepOnBlur = p.keepOnBlur
-	// 点宿主窗口其它地方要能关掉卡片。
-	//
-	// 弹层自带的"失焦关闭"在 keepOnBlur 下被关掉了(内容里有 ColorPicker 时不能一失焦就消失),
-	// 于是这条得自己接: 宿主窗口的 LButtonDown 只在点窗口本体时来, 点弹层面板是另一个窗口,
-	// 不会误关。点触发区时这里会先关一次, 紧接着 BnClick 的 toggle 被 RecentlyClosed 挡下,
-	// 结果正好是"再点一下关掉", 不会闪成"关了又开"。
-	if hWnd := hostWindowOf(p.trigger); hWnd != 0 {
-		if host := window.NewByHandle(hWnd); host != nil {
-			// 用窗口消息而不是 xcgui 的 LButtonDown 事件: 点在元素上时那个事件被元素
-			// 消费掉, 窗口收不到, 只有空白区的点击能关。
-			host.AddEvent_WindProc(func(hWindow int, message uint32, wParam, lParam uintptr, pbHandled *bool) int {
-				if message == wapi.WM_LBUTTONDOWN && p.IsOpen() {
-					p.Close()
-				}
-				return 0
-			})
-		}
-	}
 	// ESC 是键盘关闭, 焦点必须还给触发区; 点外部关掉时不抢焦点(见 WithPopoverFinalFocus)
 	panel.OnEsc = func() { p.applyFinalFocus() }
 	panel.OnHide = func() {
+		p.cancelHover()
+		p.cancelFocus()
 		if p.finalFocus != 0 {
 			focusElement(p.finalFocus)
+		}
+		if p.destroyOnHide && p.panel == panel {
+			// 立刻摘掉引用让下次 Open 重新构建, 旧窗在本次 Hide 返回后的下一帧销毁
+			// (弹层可能正在自己的 KillFocus 回调里关闭, 不在事件栈内直接销毁自身窗口)。
+			p.panel, p.content = nil, nil
+			p.built, p.measured = false, false
+			old := panel
+			app.AfterFunc(0, func() { old.Destroy() })
 		}
 		p.notify(false)
 	}
 	if p.build != nil {
 		p.build(content.Handle)
+	}
+	if p.hasTrigger(PopoverTriggerHover) {
+		// 指针在卡片窗口内移动/离开: 取消待关闭计时 / 离开卡片后重新调度关闭确认
+		// (宿主窗口收不到"指针在弹层上"的 MouseMove, 这两条必须挂在弹层窗口自己上)。
+		panel.win.AddEvent_MouseMove(func(hWindow int, nFlags uint, pPt *xc.POINT, pbHandled *bool) int {
+			p.cancelHover()
+			return 0
+		})
+		panel.win.AddEvent_MouseLeave(func(hWindow int, pbHandled *bool) int {
+			if p.IsOpen() && p.hoverTimer == nil {
+				p.scheduleHoverClose()
+			}
+			return 0
+		})
 	}
 	return true
 }
@@ -443,7 +937,10 @@ func hostWindowOf(hEle int) int {
 	if hEle == 0 {
 		return 0
 	}
-	if hWnd := xc.XWidget_GetHWINDOW(hEle); hWnd > 0 {
+	// 元素在 ScrollArea(LayoutFrame) 这类自带 HWND 的容器里时, XWidget_GetHWINDOW 返回的是
+	// 子窗口句柄(实测 7, 不是 xcgui 窗口): 挂在上面的窗口级回调全部收不到, 表现为悬停/
+	// 右键与宿主焦点下的 ESC 都没反应。xui.HostWindowOf 沿 HWND 父链找真正的 xcgui 窗口。
+	if hWnd := xui.HostWindowOf(hEle); hWnd > 0 {
 		return hWnd
 	}
 	for i := 0; i < 32 && hEle != 0; i++ {

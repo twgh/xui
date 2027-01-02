@@ -391,28 +391,6 @@ func (h *HoverCard) pointerOver() bool {
 	return false
 }
 
-// pointInElement 报告物理屏幕坐标是否落在元素矩形内。
-func pointInElement(hEle int, pt wapi.POINT) bool {
-	hWnd := xc.XWidget_GetHWINDOW(hEle)
-	if hWnd <= 0 {
-		return false
-	}
-	var rc, wr xc.RECT
-	xc.XEle_GetWndClientRect(hEle, &rc)
-	xc.XWnd_GetRect(hWnd, &wr)
-	dpi := xc.XWnd_GetDPI(hWnd)
-	if dpi <= 0 {
-		dpi = 96
-	}
-	sc := float64(dpi) / 96
-	l := int32(float64(wr.Left+rc.Left)*sc + 0.5)
-	t := int32(float64(wr.Top+rc.Top)*sc + 0.5)
-	r := int32(float64(wr.Left+rc.Right)*sc + 0.5)
-	b := int32(float64(wr.Top+rc.Bottom)*sc + 0.5)
-	return int64(pt.X) >= int64(l) && int64(pt.X) < int64(r) &&
-		int64(pt.Y) >= int64(t) && int64(pt.Y) < int64(b)
-}
-
 // watchHost 宿主窗口失焦/销毁时收起卡片并丢弃计时器(卡片是非激活窗, 不会自己失焦)。
 func (h *HoverCard) watchHost() {
 	hWnd := xc.XWidget_GetHWINDOW(h.trigger)

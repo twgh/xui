@@ -202,6 +202,28 @@ func screenRight(hTrigger int) int32 {
 	return 1 << 30
 }
 
+// pointInElement 报告物理屏幕坐标是否落在元素矩形内(用于悬停/焦点触发时判断指针是否还压在触发区上)。
+func pointInElement(hEle int, pt wapi.POINT) bool {
+	hWnd := xc.XWidget_GetHWINDOW(hEle)
+	if hWnd <= 0 {
+		return false
+	}
+	var rc, wr xc.RECT
+	xc.XEle_GetWndClientRect(hEle, &rc)
+	xc.XWnd_GetRect(hWnd, &wr)
+	dpi := xc.XWnd_GetDPI(hWnd)
+	if dpi <= 0 {
+		dpi = 96
+	}
+	sc := float64(dpi) / 96
+	l := int32(float64(wr.Left+rc.Left)*sc + 0.5)
+	t := int32(float64(wr.Top+rc.Top)*sc + 0.5)
+	r := int32(float64(wr.Left+rc.Right)*sc + 0.5)
+	b := int32(float64(wr.Top+rc.Bottom)*sc + 0.5)
+	return int64(pt.X) >= int64(l) && int64(pt.X) < int64(r) &&
+		int64(pt.Y) >= int64(t) && int64(pt.Y) < int64(b)
+}
+
 // ===== 组件内建弹层的公共基座 =====
 //
 // 日期框 / 时间框这类组件需要一个"贴着触发区弹出的卡片", 原生控件里没有可直接复用的
