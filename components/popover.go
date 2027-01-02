@@ -235,11 +235,16 @@ type Popover struct {
 	keepOnBlur bool
 
 	hostWatched bool
-	dead        bool
-	hoverTimer  *time.Timer
-	hoverGen    int
-	focusTimer  *time.Timer
-	focusGen    int
+	// skipRestoreFocus 标记"窗口重新激活时恢复的焦点": 切到其它应用再切回来, xcgui 会在
+	// WM_SETFOCUS 后把焦点还给触发区并再派发一次 SetFocus —— 那不是新的聚焦, 不能重开
+	// 弹层(同 HoverCard.skipRestoreFocus / AutoComplete.suggestSkipRestoreOpen)。
+	// 用户按 Tab、或点击宿主/触发区时清掉, 随后正常按 Focus 语义打开。
+	skipRestoreFocus bool
+	dead             bool
+	hoverTimer       *time.Timer
+	hoverGen         int
+	focusTimer       *time.Timer
+	focusGen         int
 
 	changes []func(open bool)
 }
@@ -313,7 +318,28 @@ func NewPopover(hTrigger int, opts ...PopoverOption) *Popover {
 			})
 		}
 		if p.hasTrigger(PopoverTriggerFocus) {
+			if !p.hasTrigger(PopoverTriggerClick) {
+				// 纯 Focus 触发: 触发区已持有焦点时点击不会再发 SetFocus(点空白关层后焦点
+				// 仍留在按钮上), 这里按鼠标点击补一次打开; 延迟到本轮激活 / 面板失焦结算后
+				// 再判断, 避免"点触发区时旧面板正被失焦关闭"导致时开时不开。
+				ele.AddEvent_LButtonDown(func(hEle int, nFlags int, pPt *xc.POINT, pbHandled *bool) int {
+					xui.NotePointerPress()
+					p.skipRestoreFocus = false
+					app.AfterFunc(0, func() {
+						if p.dead || p.IsOpen() {
+							return
+						}
+						p.requestOpen(PopoverTriggerFocus)
+					})
+					return 0
+				})
+			}
 			ele.AddEvent_SetFocus(func(hEle int, pbHandled *bool) int {
+				if p.skipRestoreFocus {
+					// 切回本窗口时恢复的焦点不算新的聚焦: 不重开弹层。
+					p.skipRestoreFocus = false
+					return 0
+				}
 				// 同时配了 Click 时, 鼠标点击产生的焦点交给点击开合, 避免按下时先打开、再到
 				// BnClick 被当成第二次点击关掉; 键盘 Tab 进入仍按 Focus 语义打开。
 				if p.hasTrigger(PopoverTriggerClick) && !xui.FocusedByKeyboard() {
@@ -528,18 +554,23 @@ func (p *Popover) scheduleFocusClose() {
 	})
 }
 
-// focusStays 报告焦点是否仍属于本弹层(触发区焦点未走 / 弹层窗口已成为前台).
+// focusStays 报告焦点是否仍属于本弹层(触发区焦点未走 / 弹层窗口已成为前台);
+// 切换到了其它应用 / 窗口时即使宿主窗口还记着旧焦点元素也算离开。
 func (p *Popover) focusStays() bool {
-	if p.panel != nil && p.panel.alive() &&
-		uintptr(p.panel.win.GetHWND()) == wapi.GetForegroundWindow() {
+	fg := wapi.GetForegroundWindow()
+	if p.panel != nil && p.panel.alive() && uintptr(p.panel.win.GetHWND()) == fg {
 		return true
 	}
-	if hWnd := hostWindowOf(p.trigger); hWnd != 0 {
-		if focusWithin(p.trigger, xc.XWnd_GetFocusEle(hWnd)) {
-			return true
+	hWnd := hostWindowOf(p.trigger)
+	if hWnd == 0 {
+		return false
+	}
+	if fg != 0 {
+		if win := xc.XWnd_GetHWND(hWnd); win != 0 && uintptr(win) != fg {
+			return false
 		}
 	}
-	return false
+	return focusWithin(p.trigger, xc.XWnd_GetFocusEle(hWnd))
 }
 
 // focusWithin 报告 hFocus 是否在 hRoot 的子树内(沿父链上溯).
@@ -597,17 +628,44 @@ func (p *Popover) watchHost() {
 		return
 	}
 	p.hostWatched = true
+	host.AddEvent_KillFocus(func(hWindow int, pbHandled *bool) int {
+		// 宿主窗口失去激活(切到其它软件窗口 / 桌面): 悬停、焦点打开的弹层不抢焦点,
+		// 宿主失焦后弹层不会收到面板自己的 KillFocus, 必须在这里立即收起;
+		// 同时记下恢复焦点标记 —— 切回来时 xcgui 恢复的 SetFocus 不能把弹层又弹出来。
+		p.skipRestoreFocus = true
+		if p.IsOpen() {
+			app.AfterFunc(0, func() {
+				if p.dead || !p.IsOpen() {
+					return
+				}
+				// 焦点进了卡片内容(弹层窗口被点击激活)不算离开宿主。
+				if p.panel != nil && p.panel.alive() &&
+					uintptr(p.panel.win.GetHWND()) == wapi.GetForegroundWindow() {
+					return
+				}
+				p.requestClose()
+			})
+		}
+		return 0
+	})
 	host.AddEvent_WindProc(func(hWindow int, message uint32, wParam, lParam uintptr, pbHandled *bool) int {
-		if message == wapi.WM_LBUTTONDOWN && p.IsOpen() {
-			// 只配了悬停/焦点/右键触发时, 点触发区本身不收起面板(没有点击开合语义)。
-			if !p.hasTrigger(PopoverTriggerClick) && p.cursorInTrigger() {
-				return 0
+		if message == wapi.WM_LBUTTONDOWN {
+			// 用户在宿主里点击是真实操作: 清掉"恢复焦点"标记
+			p.skipRestoreFocus = false
+			if p.IsOpen() {
+				// 只配了悬停/焦点/右键触发时, 点触发区本身不收起面板(没有点击开合语义)。
+				if !p.hasTrigger(PopoverTriggerClick) && p.cursorInTrigger() {
+					return 0
+				}
+				p.Close()
 			}
-			p.Close()
 		}
 		return 0
 	})
 	host.AddEvent_KeyDown(func(hWindow int, wParam, lParam uintptr, pbHandled *bool) int {
+		if wParam == 0x09 { // VK_TAB: 新的键盘聚焦, 清掉恢复焦点标记
+			p.skipRestoreFocus = false
+		}
 		// 悬停/焦点触发的弹层不主动抢焦点, 键盘仍在宿主窗口上: 宿主焦点下的 ESC 也要能收起。
 		if wParam == xcc.VK_Esc && p.IsOpen() {
 			p.requestClose()

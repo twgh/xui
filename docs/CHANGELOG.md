@@ -5,6 +5,12 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **Popover 焦点触发: 切其它应用弹层立即收起、切回不重开、点触发区不再时开时不开(2027-01-02, DESIGN 第八节 258)**:
+  - **现象**: 焦点触发的 Popover 打开后点击其它软件窗口, 弹层拖到最后一个才消失; 切回本窗口后弹层又自己弹出来; 左键点触发区有时能打开、有时点了没反应(尤其点空白关闭后再点触发区)。
+  - **根因**: ① 宿主窗口失焦后 xcgui 不清 `XWnd_GetFocusEle`, `focusStays()` 误以为焦点还在触发区; 而悬停 / 焦点打开的弹层不抢焦点, 宿主失焦时弹层窗口也不会收到自己的 `KillFocus`, 没人关它; ② 窗口重新激活时 xcgui 把焦点还给触发区并再派发一次 `SetFocus`, 被当成新的聚焦重开弹层; ③ 点空白关层只关弹层、焦点仍留在触发区按钮上, 再点它不会再发 `SetFocus`, 纯 Focus 触发就没有入口; 旧面板正被失焦关闭时点击打开也会随消息顺序时有时无。
+  - **修法**: 宿主窗口 `KillFocus` 置 `skipRestoreFocus` 并 `AfterFunc(0)` 延后确认前台不是弹层窗口就立即 `requestClose`; `focusStays()` 要求前台是宿主或弹层窗口; 触发区 `SetFocus` 消费 `skipRestoreFocus` 不重开, 按 Tab / 点击宿主或触发区时清标记; 纯 Focus 触发补触发区 `LButtonDown`: 清标记并延后一帧在旧面板收尾后若仍未打开则补开(同配 Click 时不绑, 鼠标点击交给点击开合)。
+  - **验收**: demo 基础3 实机(150% DPI): 打开「焦点触发」后点开 Notepad, 弹层随切窗立即消失; 切回 demo 不再重开, 再点「聚焦打开」正常弹出; 点空白关闭后多轮「点触发区 → 点空白 → 再点触发区」每次都能打开; 打开后点卡片内容保持打开; 悬停 / 右键 / 点击触发与 HoverCard 无回归; `go test ./...` / `go vet ./...` / `go build ./...` 全绿.
+
 - ✅ **antd Popover 台账与组件补全: 多触发(hover / focus / click / contextMenu 可组合) + 悬停延时 + 关闭即销毁 + demo 基础3 对照示例(2027-01-02)**:
   - **台账**: 新增 [docs/antd/popover.md](antd/popover.md) 第二十四节(24.1–24.9)与 [ANTD-AUDIT.md](ANTD-AUDIT.md) 组件清单第 23 项: POP1 基础 `title/content` / POP2 12 向 placement 与贴边翻转 / POP3 trigger 多选 / POP4 hover 延时 / POP5 focus / POP6 contextMenu / POP7 受控与 `defaultOpen` / POP8 `destroyOnHidden` / POP14 键盘可访问性已落地; POP9–POP13 不搬(箭头 / 自定义底色 / `fresh` / align·zIndex / 样式钩子与 React 写法).
   - **组件**(`components/popover.go`, 不新增文件与 registry 条目): `PopoverTrigger`(Click 默认 / Hover / Focus / ContextMenu) + `WithPopoverTrigger(...)`(去重保序, 空列表回落 Click), `WithPopoverMouseEnterDelay / WithPopoverMouseLeaveDelay`(默认 100ms), `WithPopoverDestroyOnHide()`; Hover 用宿主窗口级 `MouseMove` 命中触发区矩形(ScrollArea / 嵌套行里的触发区也生效), 指针移进卡片由卡片窗口 `MouseMove` 取消关闭计时、`MouseLeave` 重新调度, 关闭前每 120ms 轮询确认指针不在触发区与卡片窗口内; Focus 在触发区 `SetFocus` 打开、`KillFocus` 延迟 120ms 确认焦点仍在触发区子树或弹层窗口为前台(同配 Click 时鼠标焦点交给点击开合, 键盘 Tab 仍走 Focus); ContextMenu 在宿主窗口 `RButtonUp` 命中触发区矩形, 右键别处收起; Hover / Focus 以 `SW_SHOWNOACTIVATE` 显示且跳过初始聚焦(不抢焦点, 点进内容才激活面板), Click / ContextMenu / `Open` 保持激活 + `InitialFocus`; ESC 在宿主聚焦时由宿主窗口 KeyDown 兜底关闭; `destroyOnHide` 关闭即摘掉面板/内容引用并下一轮消息销毁旧窗, 下次打开重跑 `WithPopoverContent` 构建回调。
