@@ -4,6 +4,7 @@ import (
 	"bytes"
 	_ "embed"
 	"image"
+	"image/color"
 	_ "image/png"
 
 	"github.com/twgh/xcgui/common"
@@ -20,6 +21,24 @@ func demoAvatar() image.Image {
 	img, _, err := image.Decode(bytes.NewReader(demoAvatarPNG))
 	if err != nil {
 		return nil
+	}
+	return img
+}
+
+// demoCover 生成一张 480×180 的横向渐变封面, 用来演示 Card.ImageData 的封面槽(不依赖额外资源)。
+func demoCover() image.Image {
+	const w, h = 480, 180
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			f := float64(x) / float64(w-1)
+			g := float64(y) / float64(h-1)
+			shade := 0.86 + 0.14*(1-g)
+			r := uint8((125 + 42*f) * shade)
+			gg := uint8((211 - 72*f) * shade)
+			b := uint8((252 - 2*f) * shade)
+			img.SetRGBA(x, y, color.RGBA{R: r, G: gg, B: b, A: 255})
+		}
 	}
 	return img
 }

@@ -56,8 +56,8 @@
       "deps": []
     },
     "card": {
-      "files": ["card.go"],
-      "deps": ["label"]
+      "files": ["card.go", "textopt.go"],
+      "deps": ["label", "skeleton"]
     },
     "aspect-ratio": {
       "files": ["aspectratio.go"],

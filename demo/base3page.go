@@ -146,6 +146,187 @@ func buildBase3Page(body *widget.LayoutEle) {
 	xui.ItemFill(ui.NewButton(0, 0, 0, 0, "操作", vsm.Handle, ui.WithSize(ui.ButtonSizeSm), ui.WithVariant(ui.ButtonOutline)))
 	smFooter := smCard.Footer(0)
 	xui.ItemFill(ui.NewLabel(0, 0, 0, 0, "CardFooter · p-3", smFooter.Content().Handle).SetMuted())
+
+	buildAntdCardDemo(body.Handle)
+}
+
+// demoMutedBox 建一个 bg-muted 圆角底盒(无边距容器), 用来放 borderless 卡片演示。
+func demoMutedBox(parent int) *widget.LayoutEle {
+	box := widget.NewLayoutEle(0, 0, 0, 0, parent)
+	box.EnableHorizon(false)
+	box.EnableLayout(true)
+	box.EnableBkTransparent(true)
+	box.EnableAutoWrap(false)
+	box.EnableFocus(false)
+	box.EnableSwitchFocus(false)
+	box.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	box.SetPadding(10, 10, 10, 10)
+	box.AddEvent_Paint(func(hEle int, hDraw int, pbHandled *bool) int {
+		p := xui.BeginPaint(hEle, hDraw)
+		if p == nil {
+			return 0
+		}
+		*pbHandled = true
+		t := xui.Current()
+		p.FillRound(&p.Rc, t.Muted, t.RadiusLg())
+		return 0
+	})
+	xui.AttachWindow(box.Handle)
+	return box
+}
+
+// buildAntdCardDemo 演示从 antd Card 汲取的交互语义:
+// 形态变体(outlined / borderless / inner) / hoverable / loading / actions /
+// Card.Meta / Card.Grid / Card + Tabs 组合。
+func buildAntdCardDemo(parent int) {
+	_, v := autoCard(parent, 10)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "卡片 · antd Card 语义", v.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0,
+		"形态变体(outlined / borderless / inner) · hoverable · loading · actions · Card.Meta · Card.Grid", v.Handle))
+
+	// ---- 形态变体 / hoverable ----
+	xui.ItemFill(hint(v.Handle, "形态变体 / 悬停(hoverable 描边加深 + 底部内阴影; borderless 放在灰底上)"))
+	vr := row(v.Handle, 0, 12)
+
+	colOut := xui.VStack(vr.Handle, 1, 0)
+	co := ui.NewCard(0, 0, 0, 0, colOut.Handle, ui.WithCardHoverable())
+	xui.ItemFill(co)
+	co.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	cso := co.ContentStack(4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "Hoverable", cso.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "悬停看描边与底部阴影过渡", cso.Handle))
+
+	colIn := xui.VStack(vr.Handle, 1, 0)
+	ci := ui.NewCard(0, 0, 0, 0, colIn.Handle, ui.WithCardVariant(ui.CardVariantInner))
+	xui.ItemFill(ci)
+	ci.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	csi := ci.ContentStack(4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "Inner", csi.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "嵌套层级: bg-muted/50", csi.Handle))
+
+	colBd := xui.VStack(vr.Handle, 1, 0)
+	box := demoMutedBox(colBd.Handle)
+	xui.ItemFill(box)
+	cb := ui.NewCard(0, 0, 0, 0, box.Handle, ui.WithCardVariant(ui.CardVariantBorderless))
+	xui.ItemFill(cb)
+	cb.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	csb := cb.ContentStack(4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "Borderless", csb.Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "无描边, 保留卡片底色", csb.Handle))
+
+	// ---- loading ----
+	xui.ItemFill(hint(v.Handle, "加载占位 loading: 隐藏内容区 / 页脚为骨架块, 操作组保留(点下方「切换加载态」)"))
+	ldCard := ui.NewCard(0, 0, 0, 0, v.Handle, ui.WithCardLoading())
+	xui.ItemFill(ldCard)
+	ldCard.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	ldCS := ldCard.ContentStack(8)
+	ldCh := ui.NewCardHeader(0, 0, 0, ldCS.Handle, 4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "预加载的卡片", ldCh.TitleStack().Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "标题条 40% + 三行占位, 末行 60%, 随卡片宽重算", ldCh.TitleStack().Handle))
+	ldState := ui.NewLabel(0, 0, 0, 20, "内容区已显示", ldCS.Handle).SetMuted()
+	xui.ItemFill(ldState)
+	ldFooter := ldCard.Footer(0)
+	xui.ItemFill(ui.NewLabel(0, 0, 0, 0, "页脚随内容子项一起隐藏 / 恢复", ldFooter.Content().Handle).SetMuted())
+	ldCard.Actions(ui.CardAction{
+		Icon: icons.IconRotateCw,
+		Text: "切换加载态",
+		OnClick: func() {
+			on := !ldCard.Loading()
+			ldCard.SetLoading(on)
+			if on {
+				ldState.SetText("内容区已隐藏")
+			} else {
+				ldState.SetText("内容区已显示")
+			}
+		},
+	})
+
+	// ---- actions ----
+	xui.ItemFill(hint(v.Handle, "底部操作组 actions: 等宽分格 / 顶边与项间竖分隔线 / 悬停 Accent / 禁用项不响应"))
+	acCard := ui.NewCard(0, 0, 0, 0, v.Handle)
+	xui.ItemFill(acCard)
+	acCard.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	acCS := acCard.ContentStack(4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "卡片操作", acCS.Handle))
+	acStatus := ui.NewLabel(0, 0, 0, 20, "点一个操作看看", acCS.Handle).SetMuted()
+	xui.ItemFill(acStatus)
+	acBar := acCard.Actions(
+		ui.CardAction{Icon: icons.IconHeart, Text: "收藏", OnClick: func() { acStatus.SetText("OnClick: 收藏") }},
+		ui.CardAction{Icon: icons.IconStar, Text: "评分", OnClick: func() { acStatus.SetText("OnClick: 评分") }},
+		ui.CardAction{Icon: icons.IconShare2, Text: "分享(禁用)", Disabled: true},
+	)
+	acBar.OnAction(func(i int32) {
+		if i == 0 {
+			acStatus.SetText("OnClick 收藏 → OnAction(0)")
+		} else if i == 1 {
+			acStatus.SetText("OnClick 评分 → OnAction(1)")
+		}
+	})
+
+	// ---- Card.Meta ----
+	xui.ItemFill(hint(v.Handle, "Card.Meta: 左头像槽 + 右标题 / 描述"))
+	mr := row(v.Handle, 0, 12)
+	colM1 := xui.VStack(mr.Handle, 1, 0)
+	mc1 := ui.NewCard(0, 0, 0, 0, colM1.Handle)
+	xui.ItemFill(mc1)
+	mc1.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	mcs1 := mc1.ContentStack(8)
+	m1 := ui.NewCardMeta(0, 0, 0, mcs1.Handle, "Object Card", "This is the description")
+	xui.ItemFill(m1)
+	ui.NewAvatar(0, 0, 0, 0, m1.AvatarSlot().Handle, "OC", ui.WithAvatarSize(ui.AvatarSizeLg))
+
+	colM2 := xui.VStack(mr.Handle, 1, 0)
+	mc2 := ui.NewCard(0, 0, 0, 0, colM2.Handle)
+	xui.ItemFill(mc2)
+	mc2.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	if img := mc2.ImageData(demoCover()); img == nil {
+		// 图片加载失败时不占布局; 本地生成的封面恒可用, 这里只是兜底。
+		mc2.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	}
+	mcs2 := mc2.ContentStack(8)
+	m2 := ui.NewCardMeta(0, 0, 0, mcs2.Handle, "Function Card", "封面在 Meta 上方(通栏图片槽)")
+	xui.ItemFill(m2)
+	ui.NewAvatar(0, 0, 0, 0, m2.AvatarSlot().Handle, "FC", ui.WithAvatarSize(ui.AvatarSizeLg))
+
+	// ---- Card.Grid ----
+	xui.ItemFill(hint(v.Handle, "Card.Grid: 通栏网格 3 列, 格子等宽、内距跟随卡 spacing, 悬停 Accent 高亮"))
+	gCard := ui.NewCard(0, 0, 0, 0, v.Handle)
+	xui.ItemFill(gCard)
+	gCard.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	gcs := gCard.ContentStack(8)
+	gch := ui.NewCardHeader(0, 0, 0, gcs.Handle, 4)
+	xui.ItemFill(ui.NewCardTitle(0, 0, 0, "栅格卡片", gch.TitleStack().Handle))
+	xui.ItemFill(ui.NewCardDescription(0, 0, 0, "Card.Grid + Cell: 每格可放任意控件", gch.TitleStack().Handle))
+	g := gCard.Grid()
+	g.SetCols(3)
+	for i := 1; i <= 6; i++ {
+		cell := g.Cell()
+		if i == 5 {
+			cell.SetHoverable(false)
+		}
+		xui.ItemFill(ui.NewLabel(0, 0, 0, 24, fmt.Sprintf("格 %d", i), cell.Handle).SetFontSize(14))
+		desc := "悬停高亮"
+		if i == 5 {
+			desc = "hoverable=false"
+		}
+		xui.ItemFill(ui.NewLabel(0, 0, 0, 20, desc, cell.Handle).SetMuted().SetFontSize(12))
+	}
+
+	// ---- Card + Tabs 组合(页签卡片不内建 tabList, 由现有 Tabs 承担) ----
+	xui.ItemFill(hint(v.Handle, "页签卡片: Card + Tabs 组合(不内建 tabList)"))
+	tCard := ui.NewCard(0, 0, 0, 0, v.Handle)
+	xui.ItemFill(tCard)
+	tCard.LayoutItem_SetHeight(xcc.Layout_Size_Auto, 0)
+	tcs := tCard.ContentStack(8)
+	tabs := ui.NewTabs(0, 0, 0, tcs.Handle, []string{"概览", "详情"})
+	xui.ItemFill(tabs)
+	tabs.LayoutItem_SetHeight(xcc.Layout_Size_Fixed, 32)
+	p0 := ui.NewLabel(0, 0, 0, 24, "概览内容: 卡片 + Tabs 组合, 面板由 BindPanel 显隐", tcs.Handle).SetMuted()
+	xui.ItemFill(p0)
+	p1 := ui.NewLabel(0, 0, 0, 24, "详情内容: 第二页", tcs.Handle).SetMuted()
+	xui.ItemFill(p1)
+	tabs.BindPanel(0, p0.Handle)
+	tabs.BindPanel(1, p1.Handle)
 }
 
 // buildCarouselCard 建一张轮播演示卡: 整页滑动 + 循环 + 指示点。

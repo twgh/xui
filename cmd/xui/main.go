@@ -2603,14 +2603,19 @@ func anyFileLocal(uiDir string, files []string) bool {
 	return false
 }
 
-// updateCovers 报告 update 会不会把这个组件的文件装上: 它自己已装(本地有它的文件),
+// updateCovers 报告 update 会不会把这个组件的文件装上: 它自己已装(安装清单 / 文件推断),
 // 或者是某个已装组件的依赖 —— 跨版本新增的依赖随父组件一起补装(见 updateOrder)。
+//
+// 不能只看"该组件任意一个文件是否在本地": 组件之间共享助手文件(textopt.go / group.go /
+// cursor.go …), 只装了 button 时 ui/textopt.go 已存在, 会把 card 误判成已装 / 更新会补上,
+// 答"update 会补上"等于骗人 —— update 不会替从没装过的独立组件建文件。
 func updateCovers(reg *registry, order []string, uiDir, name string) bool {
-	if anyFileLocal(uiDir, reg.Components[name].Files) {
+	installed := installedComponents(reg, uiDir)
+	if containsString(installed, name) {
 		return true
 	}
 	for _, c := range order {
-		if c == name || !anyFileLocal(uiDir, reg.Components[c].Files) {
+		if c == name || !containsString(installed, c) {
 			continue
 		}
 		if containsString(resolveNames(reg, []string{c}), name) {

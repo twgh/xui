@@ -48,6 +48,7 @@ D:\GOProject\src\ui\xui\          ← 本仓库(模块 github.com/twgh/xui)
 │                                 sidebar screentoast tray statusbar messagescroller questionnaire
                                   floatbutton(悬浮按钮 FloatButton / FloatButtonGroup)
                                   indicator(徽标数 Indicator / 缎带 Ribbon)
+                                  card(卡片容器; 含 antd Card 语义: variant / hoverable / loading / actions / Meta / Grid)
 ├── icons\                        图标资源子包: lucide 预处理数据(2130 个) + 每图标一个
 │                                 IconXxx 常量 + Path/Has/Names/Count/Version
 ├── scripts\gen_icons.py          lucide-static SVG → icons\lucide_gen.go(名字表)
