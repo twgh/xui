@@ -454,21 +454,17 @@ func imagePreviewDisplayRect(t *ImageTransform, curW, curH, viewW, viewH int32) 
 	return cx - dw/2, cy - dh/2, dw, dh
 }
 
-// imagePreviewClampPan 把平移偏移夹在"图片大于视口时的可移动范围"内; 图片装得下时归零。
+// imagePreviewClampPan 把平移偏移夹进"图片始终完整覆盖自身应在的区域"的范围:
+// 图片比视口大时可在溢出量 |显示−视口|/2 内拖动(两边不露白); 图片比视口小时同样按
+// |视口−显示|/2 允许在两侧留白内移动(所以 scale=1 的小图也能拖动, 不会一按就不动)。
 func imagePreviewClampPan(t *ImageTransform, curW, curH, viewW, viewH int32) {
 	if t == nil {
 		return
 	}
 	fw, fh := imagePreviewFitSize(curW, curH, viewW, viewH)
 	dw, dh := fw*t.Scale, fh*t.Scale
-	maxX := (dw - float64(viewW)) / 2
-	if maxX < 0 {
-		maxX = 0
-	}
-	maxY := (dh - float64(viewH)) / 2
-	if maxY < 0 {
-		maxY = 0
-	}
+	maxX := math.Abs(dw-float64(viewW)) / 2
+	maxY := math.Abs(dh-float64(viewH)) / 2
 	t.X = imgClampFloat(t.X, -maxX, maxX)
 	t.Y = imgClampFloat(t.Y, -maxY, maxY)
 }
@@ -620,6 +616,7 @@ type imagePreviewOverlay struct {
 
 	hoverHit   imgPrevHit
 	pressedHit imgPrevHit
+	overImage  bool
 	maskPress  bool
 
 	dragArmed  bool
@@ -1323,13 +1320,11 @@ func (o *imagePreviewOverlay) hitImage(x, y int32) bool {
 	return fx >= rx && fx < rx+rw && fy >= ry && fy < ry+rh
 }
 
+// canPan 报告当前图片是否可拖拽: 只要 movable 开着且图片位图有效就允许(含 scale=1 的小图,
+// 可在视口留白内移动; 不再要求图片先放大到超出视口, 否则默认倍率下按住图片完全不动).
 func (o *imagePreviewOverlay) canPan() bool {
 	s := o.session
-	if s == nil || !s.cfg.movable || s.curW <= 0 || s.curH <= 0 {
-		return false
-	}
-	fw, fh := imagePreviewFitSize(s.curW, s.curH, o.w, o.h)
-	return fw*s.t.Scale > float64(o.w) || fh*s.t.Scale > float64(o.h)
+	return s != nil && s.cfg.movable && s.curW > 0 && s.curH > 0
 }
 
 func (o *imagePreviewOverlay) updateCursor() {
@@ -1339,7 +1334,7 @@ func (o *imagePreviewOverlay) updateCursor() {
 		}
 		return
 	}
-	if o.dragging {
+	if o.dragging || (o.hoverHit == imgHitNone && o.overImage && o.canPan()) {
 		o.ele.SetCursor(linkCursor())
 		return
 	}
@@ -1352,12 +1347,14 @@ func (o *imagePreviewOverlay) updateCursor() {
 
 func (o *imagePreviewOverlay) updateHoverAt(x, y int32) {
 	hit := o.hitAt(x, y)
-	if hit == o.hoverHit {
+	over := hit == imgHitNone && o.hitImage(x, y)
+	if hit == o.hoverHit && over == o.overImage {
 		return
 	}
 	o.hoverHit = hit
+	o.overImage = over
 	if o.ele != nil && !o.destroyed {
-		if hit != imgHitNone && o.hitEnabled(hit) {
+		if (hit != imgHitNone && o.hitEnabled(hit)) || (over && o.canPan()) {
 			o.ele.SetCursor(linkCursor())
 		} else if !o.dragging {
 			o.ele.SetCursor(0)
@@ -1384,6 +1381,8 @@ func (o *imagePreviewOverlay) onDown(hEle int, nFlags int, pPt *xc.POINT, pbHand
 	if o.hitImage(pPt.X, pPt.Y) {
 		if o.canPan() {
 			o.dragArmed = true
+			o.dragging = false
+			o.overImage = true
 			o.dragStartX, o.dragStartY = pPt.X, pPt.Y
 			o.dragOrigX, o.dragOrigY = o.session.t.X, o.session.t.Y
 			if o.ele != nil {
@@ -1504,8 +1503,9 @@ func (o *imagePreviewOverlay) onLeave(hEle, hEleStay int, pbHandled *bool) int {
 	if !o.open || o.destroyed || o.dragging {
 		return 0
 	}
-	if o.hoverHit != imgHitNone {
+	if o.hoverHit != imgHitNone || o.overImage {
 		o.hoverHit = imgHitNone
+		o.overImage = false
 		if o.ele != nil {
 			o.ele.SetCursor(0)
 		}

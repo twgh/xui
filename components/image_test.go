@@ -57,11 +57,16 @@ func TestImagePreviewDisplayRectAndPan(t *testing.T) {
 		t.Fatalf("2x 显示 = (%v,%v) %v×%v, want (-300,-50) 1600×800", x, y, w, h)
 	}
 
-	// scale=1 装得下 → 平移被夹回 0
+	// scale=1 小图可在视口留白内拖动: 800×400 在 1000×700 里 X 余量 100 / Y 余量 150
 	tr = ImageTransform{Scale: 1, X: 80, Y: -40}
 	imagePreviewClampPan(&tr, 800, 400, 1000, 700)
-	if tr.X != 0 || tr.Y != 0 {
-		t.Fatalf("scale=1 平移 = (%v,%v), want (0,0)", tr.X, tr.Y)
+	if tr.X != 80 || tr.Y != -40 {
+		t.Fatalf("scale=1 留白内平移 = (%v,%v), want (80,-40)", tr.X, tr.Y)
+	}
+	tr = ImageTransform{Scale: 1, X: 999, Y: -999}
+	imagePreviewClampPan(&tr, 800, 400, 1000, 700)
+	if tr.X != 100 || tr.Y != -150 {
+		t.Fatalf("scale=1 越界平移 = (%v,%v), want (100,-150)", tr.X, tr.Y)
 	}
 	// scale=2: 显示 1600×800, 视口 1000×700 → X 上限 300, Y 上限 50
 	tr = ImageTransform{Scale: 2, X: 999, Y: -999}
@@ -69,11 +74,11 @@ func TestImagePreviewDisplayRectAndPan(t *testing.T) {
 	if tr.X != 300 || tr.Y != -50 {
 		t.Fatalf("2x 平移 = (%v,%v), want (300,-50)", tr.X, tr.Y)
 	}
-	// 只有水平超出时垂直仍夹 0
+	// 只有水平超出时, 垂直方向在视口留白内仍可移动(Y 显示 800 < 视口 1000 → 余量 100)
 	tr = ImageTransform{Scale: 2, X: 999, Y: 80}
 	imagePreviewClampPan(&tr, 800, 400, 1000, 1000)
-	if tr.X != 300 || tr.Y != 0 {
-		t.Fatalf("仅水平超出平移 = (%v,%v), want (300,0)", tr.X, tr.Y)
+	if tr.X != 300 || tr.Y != 80 {
+		t.Fatalf("仅水平超出平移 = (%v,%v), want (300,80)", tr.X, tr.Y)
 	}
 }
 
@@ -419,6 +424,15 @@ func TestImagePreviewHitGeometry(t *testing.T) {
 		t.Fatal("有变换时 Reset 应可用")
 	}
 	o.session.t.Scale = 1
+	// 可拖拽不依赖"已放大到超出视口": movable 打开且图片有像素即可(scale=1 也能在视口内拖)
+	if !o.canPan() {
+		t.Fatal("scale=1 且 movable 开启时应可拖拽")
+	}
+	o.session.cfg.movable = false
+	if o.canPan() {
+		t.Fatal("movable=false 时不应可拖拽")
+	}
+	o.session.cfg.movable = true
 	// 命中图片中心
 	if !o.hitImage(500, 350) {
 		t.Fatal("图片中心应命中")
