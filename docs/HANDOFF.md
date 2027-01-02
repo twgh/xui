@@ -11,7 +11,7 @@
 ## 当前状态(截至 2027-01-02)
 
 - **阶段**: P0 运行时 + P1/P2/P3 组件已完成并视觉验收; P4(文档站、主题画廊)骨架已起并**拆到独立仓库 `D:\GOProject\src\ui\xui-site`**, 后续扩量不在本仓库(见「待办」)。
-- **发布**: 最新 tag **v0.17.0**(2026-12-19)。`registry.json` 现为 `runtime` = v0.17.0、`cliChange` = v0.16.1(CLI 自 v0.16.1 未改)。下次发版: 组件变更走 minor、只有 CLI 变更走 patch, 先打 tag 再同批抬 `runtime`, 改了 CLI 同批抬 `cliChange`。
+- **发布**: 最新 tag **v0.18.0**(2027-01-02)。`registry.json` 现为 `runtime` = v0.18.0、`cliChange` = v0.18.0(CLI 在本周期改过 `xui update --diff` 的缺失文件提示判定)。下次发版: 组件变更走 minor、只有 CLI 变更走 patch, 先打 tag 再同批抬 `runtime`, 改了 CLI 同批抬 `cliChange`。
 - **组件特性核查**: 已收官 —— 63 个可核查组件全部核查完, 无待核查项; 结论、已拍板项与明确不做项见 [COMPONENT-AUDIT.md](COMPONENT-AUDIT.md)。
 - **组件覆盖**: 85 个可安装名(`registry.json` / `xui list`, 本地与镜像一致)= 63 个 shadcn 官方组件(上游 Components 侧栏 66 个名字, 其余 3 个明确不做)+ 22 个桌面扩展(color-picker / file-dialog / time-picker / tree / tray / window / screen-popup / screen-toast / radio / rating / steps / timeline / tag-input / status-bar / float-button / cascader / autocomplete / transfer / input-number / mentions / tree-select / indicator); context-menu 在 `menu`, form 在 `field`。上游可安装组件已全部覆盖; 剩余 3 项与侧栏 AI Elements 的不做理由见 DESIGN 第七节, 完整清单见 README / DESIGN 第七节。
 - **参照项目**: `D:\GOProject\src\ui\shadcn` 已是 **base-nova**(39 个已装组件按 base 重装, `@base-ui/react`, 另补装 combobox / questionnaire / message-scroller), `pnpm build` 通过; 既有 xui 组件不重审。

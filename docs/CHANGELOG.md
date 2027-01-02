@@ -5,6 +5,13 @@
 
 **已完成(括号里是根因/踩坑所在的 DESIGN 第八节条目号)**:
 
+- ✅ **v0.18.0 发布(2027-01-02)**: 自 v0.17.0 以来新增 5 个组件(Indicator 徽标数·状态点·缎带 / TreeSelect 树选择 / Mentions 提及输入 / InputNumber 数字输入框 / Transfer 穿梭框), Card / ColorPicker / TimePicker / Select / Tabs / Pagination·DataTable / Menu·Dropdown / Switch / Radio 按 antd 台账补齐特性; 既有问题修复: `xui update --diff` 缺失文件提示误判、Select 触发区 ↑ 焦点跳走 / 清除重开高亮残留、Pagination 快速连点丢点击 / 翻页发顿、Menu 禁用子菜单可悬停展开、Card 通栏封面盖住圆角。组件 / API 变更走 minor, 无破坏性变更; 本周期 CLI 改了一处(`updateCovers`), `cliChange` 与 `runtime` 同步抬到 v0.18.0。
+  - **顺序**: 组件与文档提交(`92c4339` 等)→ CLI 修复记录(`a0eea0b`)→ 版本示例 + `fallbackXuiVersion` 提交(`e3a8413`)→ 发布流程口径(`71f02b9`)→ 轻量 tag `v0.18.0`(指向 `71f02b9`)→ `runtime` / `cliChange` 同批抬到 v0.18.0(`c067843`, tag 之后)。
+  - **推送**: main 与 tag 推到四个远端(GitHub / Gitee / GitCode / cnb.cool)全部一次成功。
+  - **Release**: https://github.com/twgh/xui/releases/tag/v0.18.0 , 名称 `v0.18.0 — 新增 Indicator / TreeSelect / Mentions / InputNumber / Transfer + antd 组件特性批量补全`; name/body 从 `.verify/v0.18.0.name.txt` / `.verify/v0.18.0.md` 以 UTF-8 读入后 POST, 线上逐字校验一致(3850 字符), `draft=false / prerelease=false`。
+  - **下限回归**: 临时项目 `go mod edit "-require=github.com/twgh/xui@v0.18.0"` → 本地 registry `add --all --no-install` → `go mod tidy && go build -mod=mod ./ui` 通过(goproxy.cn 首次拉新 tag 报 502, 重试后拉到 v0.18.0 并编译通过)。
+  - **CI**: `c067843` 的 CI 两个 job 全 success(`71f02b9` 的 run 被后续推送取消)。
+
 - ✅ **`xui update --diff` 缺失文件提示误判未装组件(2027-01-02)**:
   - **现象**: 只装了少量组件(如 `button`)的项目里, 对从未装过的组件(如 `card`)跑 `xui update --diff`, 提示"update 会补上"它的缺失文件; 实际 update 不会替未装组件创建文件, 按提示操作后文件仍缺。
   - **根因**: `updateCovers` 用 `anyFileLocal` 判定"update 会不会补上"(组件任意一个文件在本地就算已装) —— 组件间共享助手文件(`textopt.go` / `group.go` / `cursor.go`), `ui/textopt.go` 已存在就把 `card` 误判成已装。
